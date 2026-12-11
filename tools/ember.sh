@@ -56,7 +56,8 @@ if [[ -n $verify_only ]]; then
   log=$verify_only
 else
   log=".ember/$(date +%Y%m%d-%H%M%S)-$label.jsonl"
-  opencode --standalone run --auto --archived \
+  # Hard time limit for the agent itself (default 40 min), so nothing is left running.
+  timeout --kill-after=30 "${EMBER_TIMEOUT:-2400}" opencode --standalone run --auto --archived \
     --model "$MODEL_PROVIDER/$MODEL_ID" --agent build --format json \
     "${session_args[@]}" "$prompt" > "$log" || echo "opencode exited with $?" >&2
 fi
