@@ -227,6 +227,53 @@ export const games = [
     settings: [],
     load: () => import('./tower/game.js'),
   },
+  {
+    id: 'marble',
+    title: 'Marble Run',
+    tagline: 'Roll, bump and leap down a sky obstacle course.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 150,
+    kind: 'skill',
+    dimension: '3d',
+    hidden: true,
+    settings: [
+      {
+        key: 'course',
+        label: 'Course',
+        default: 'random',
+        options: [
+          {
+            value: 'random',
+            label: 'Random'
+          },
+          {
+            value: 'candy-cliffs',
+            label: 'Candy Cliffs'
+          },
+          {
+            value: 'clockwork',
+            label: 'Clockwork'
+          },
+          {
+            value: 'sky-rails',
+            label: 'Sky Rails'
+          }
+        ]
+      }
+    ],
+    load: () => import('./marble/game.js'),
+  },
 ];
 
 /**
