@@ -10,3 +10,7 @@ Things noticed in reviews, to fix in a polish pass.
 - Golf: holes feel big and empty (meadow-1 at least); review hole layouts for more
   interesting play at this scale. The strokes panel overlaps the course's top-left
   corner.
+- Version mismatch: browsers cache modules (GitHub Pages max-age 600), so players
+  can run different versions after an update. Add a build version to the lobby
+  profile and show "Please reload the page" on a mismatch (needed before online
+  play is shared with friends).
