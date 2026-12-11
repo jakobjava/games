@@ -152,10 +152,10 @@ difficulties now sit behind it:
 
 | Track | Baseline | Optimized | Bound (gap) | Easy | Normal | Hard |
 |---|---|---|---|---|---|---|
-| Backyard Rally | 50.55 s | 47.00 s | 48.35 s (-2.8%) | 61.23 s | 52.35 s | 47.12 s |
-| Construction Site | 40.22 s | 38.65 s | 35.26 s (+9.6%) | 53.00 s | 43.47 s | 38.80 s |
+| Backyard Rally | 50.20 s | 46.73 s | 48.35 s (-3.3%) | 60.22 s | 52.13 s | 46.90 s |
+| Construction Site | 40.75 s | 38.22 s | 35.26 s (+8.4%) | 53.08 s | 45.38 s | 38.57 s |
 | Neon City | 50.68 s | 50.18 s | 54.19 s (-7.4%) | 60.40 s | 53.88 s | 50.23 s |
-| Glacier Pass | 49.53 s | 48.48 s | 48.90 s (-0.9%) | 59.95 s | 52.42 s | 48.77 s |
+| Glacier Pass | 49.57 s | 48.40 s | 48.90 s (-1.0%) | 60.48 s | 52.28 s | 48.60 s |
 | Lava Foundry | 50.60 s | 47.27 s | 45.53 s (+3.8%) | 58.42 s | 52.70 s | 51.10 s |
 | Pinball Park | 51.10 s | 45.75 s | 40.90 s (+11.9%) | 55.72 s | 52.47 s | 45.90 s |
 
