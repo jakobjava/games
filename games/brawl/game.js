@@ -120,6 +120,7 @@ export default {
     { input: 'dash', label: 'Dash' },
   ],
   showdown: true,
+  ownTimer: true,
   onLeave: 'bot',
   entities: ['players'],
 

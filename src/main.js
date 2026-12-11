@@ -1,3 +1,5 @@
+import { games } from '../games/registry.js';
+import { soloStartGameId, startSoloDevMatch } from './app/flow.js';
 import homeScene from './scenes/home.js';
 import lobbyScene from './scenes/lobby.js';
 import matchScene from './scenes/match.js';
@@ -42,4 +44,19 @@ export function goto(name, params = {}) {
 registerScene('home', homeScene);
 registerScene('lobby', lobbyScene);
 registerScene('match', matchScene);
-goto('home');
+
+// Dev shortcut only (not part of the normal flow): `#solo-start=golf` or
+// `#solo-start=brawl` starts a solo quick play match immediately, with
+// three bots, so screenshots can show the intro card and the game.
+const soloStartHash = window.location.hash;
+const soloStartId = soloStartGameId(soloStartHash);
+if (soloStartId && games.some((entry) => entry && entry.id === soloStartId)) {
+  void startSoloDevMatch({ hash: soloStartHash, games, goto })
+    .then((started) => {
+      if (!started) {
+        goto('home');
+      }
+    });
+} else {
+  goto('home');
+}

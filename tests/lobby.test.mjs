@@ -16,6 +16,7 @@ import {
   minimumPlayers,
   movePickedGame,
   removePickedGame,
+  restoreLobbyState,
   setBotDifficulty,
   setBotFillTo,
   setQuickGame,
@@ -384,6 +385,30 @@ test('match params builder assembles participants, teams, seed and settings', ()
   assert.equal(ffa.participants[0].team, null);
 });
 
+test('restoreLobbyState brings a saved solo setup back over the defaults', () => {
+  let saved = setQuickMode(lobbyWith(['p1', 'p2']), GAMES, 'teams');
+  saved = setBotFillTo(setBotDifficulty(saved, 'hard'), 6);
+  saved = setQuickSetting(saved, GAMES, 'arena', 'pit');
+  const restored = restoreLobbyState(saved, GAMES);
+  assert.equal(restored.quick.gameId, 'brawl');
+  assert.equal(restored.quick.mode, 'teams');
+  assert.deepEqual(restored.quick.settings, { arena: 'pit' });
+  assert.deepEqual(restored.bots, { fillTo: 6, difficulty: 'hard' });
+  assert.equal(restored.assignments.p1.slot, 0);
+  restored.assignments.p1.slot = 5;
+  assert.equal(saved.assignments.p1.slot, 0);
+
+  const golf = restoreLobbyState(setQuickGame(saved, GAMES, 'golf'), GAMES);
+  assert.equal(golf.quick.gameId, 'golf');
+  assert.deepEqual(golf.quick.settings, {});
+
+  assert.deepEqual(restoreLobbyState(null, GAMES), createLobbyState(GAMES));
+  assert.deepEqual(restoreLobbyState('junk', GAMES), createLobbyState(GAMES));
+  const partial = restoreLobbyState({ bots: { fillTo: 2 }, quick: { gameId: 'missing' } }, GAMES);
+  assert.deepEqual(partial.bots, { fillTo: 2, difficulty: 'normal' });
+  assert.equal(partial.quick.gameId, 'brawl');
+});
+
 test('startQuickPlay loads the game and hands off to the match scene', async () => {
   const fakeGame = { id: 'brawl' };
   const loaded = [{ ...BRAWL, load: async () => ({ default: fakeGame }) }];
@@ -436,6 +461,7 @@ test('registry metadata matches the loaded game modules', async () => {
     assert.deepEqual(entry.modes, game.modes);
     assert.deepEqual(entry.players, game.players);
     assert.equal(entry.roundSeconds, game.roundSeconds);
+    assert.equal(Boolean(entry.ownTimer), Boolean(game.ownTimer));
     assert.deepEqual(entry.settings, game.settings || []);
     if (entry.id === 'dummy') {
       // The dummy entry is a temporary dev placeholder titled "Dummy".
