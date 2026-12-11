@@ -1,9 +1,10 @@
 // Players on the island: the shared avatar with brawl expressions, gloves,
-// the block shield, dash trails, charge and block meters, and name tags
-// carrying each player's damage percentage.
+// the block shield, dash trails, charge and block meters, a small damage
+// label under the feet (always for the local player, otherwise only past
+// 100%), and the shared "you" marker on the local player. There are no
+// name tags: names live in the top-left HUD list.
 
-import { SLOT_SYMBOLS, alpha, colorFor, palette, shade, tint } from '../../../src/gfx/palette.js';
-import { drawSymbol } from '../../../src/gfx/avatar.js';
+import { alpha, colorFor, palette, shade, tint } from '../../../src/gfx/palette.js';
 import { clamp } from '../../../src/engine/math.js';
 import { drawBlockShield, drawGloves } from './gloves.js';
 import {
@@ -12,15 +13,10 @@ import {
 
 const AVATAR_SCALE = 1.02;
 const FEET_OFFSET = 26;
-const NAME_TAG_HEIGHT = 34;
-const NAME_TAG_PADDING = 12;
-// Screen-space HUD drawn over the world tags: the standings panel (top
-// left, up to 420 wide) and the timer pill (top centre). Displaced tags
-// avoid these rects so a lifted tag is not hidden under a panel.
-const TAG_HUD_BLOCKERS = [
-  { left: 24, right: 444, top: 24, bottom: 344 },
-  { left: 850, right: 1070, top: 22, bottom: 86 },
-];
+const DAMAGE_LABEL_FONT_SIZE = 24;
+const DAMAGE_LABEL_Y = 32;
+const METER_Y = 13;
+const METER_Y_BELOW_DAMAGE = 48;
 
 /**
  * Find a player's info object from the render context.
@@ -36,33 +32,6 @@ function infoOf(ctx, playerId) {
     }
   }
   return null;
-}
-
-/**
- * Shorten a display name for a name tag, with an ellipsis when cut.
- * @param {string} name - The full name.
- * @returns {string} The name to show (at most 16 characters).
- */
-function shortenName(name) {
-  const text = typeof name === 'string' ? name : '';
-  if (text.length <= 16) {
-    return text;
-  }
-  return `${text.slice(0, 15)}…`;
-}
-
-/**
- * Measure text with the renderer's text helper, tolerating fakes.
- * @param {object} r - The renderer drawing kit.
- * @param {string} text - The text to measure.
- * @param {object} opts - Text size and weight options.
- * @returns {number} The measured width in pixels.
- */
-function measureText(r, text, opts) {
-  if (r.text && typeof r.text.measure === 'function') {
-    return r.text.measure(text, opts);
-  }
-  return text.length * (opts.size || 22) * 0.52;
 }
 
 /**
@@ -251,161 +220,84 @@ function drawDashTrail(r, player, color, pose, time) {
 }
 
 /**
- * Measure one player's name tag and find its resting bottom edge.
- * @param {object} r - The renderer drawing kit.
+ * The rounded damage percentage of a player from the view.
  * @param {object} player - The player from the view.
- * @param {object} info - The player info.
- * @param {object} pose - The avatar pose.
- * @returns {object} The tag layout: texts, widths and the resting bottom y.
+ * @returns {number} The damage percentage.
  */
-function layoutDamageTag(r, player, info, pose) {
-  const name = shortenName(info.name || '');
-  const damage = Math.round(typeof player.damage === 'number' ? player.damage : 0);
-  const nameWidth = measureText(r, name, { size: 22, weight: 800 });
-  const damageWidth = measureText(r, `${damage}%`, { size: 22, weight: 800 });
-  const width = NAME_TAG_PADDING * 2 + 13 + 8 + nameWidth + 8 + damageWidth;
-  const headY = pose.feetY - 84 * pose.scale * (1 - pose.squash * 0.35);
-  return { name, damage, nameWidth, width, bottomY: headY - 12 };
+function damageFor(player) {
+  return Math.round(typeof player.damage === 'number' ? player.damage : 0);
 }
 
 /**
- * Draw one player's custom name tag with the damage percentage.
+ * Whether the small damage label under the feet should be shown: always for
+ * the local player, and for anyone else only once they are in danger.
+ * @param {object} player - The player from the view.
+ * @param {boolean} isMe - True for the local player.
+ * @returns {boolean} True when the label should be drawn.
+ */
+function showsDamageLabel(player, isMe) {
+  return isMe || damageFor(player) > 100;
+}
+
+/**
+ * Draw the small damage number under a player's feet. The local player is
+ * accent colored until they pass 100%, then danger colored like everyone.
  * @param {object} r - The renderer drawing kit.
  * @param {object} player - The player from the view.
- * @param {object} info - The player info.
  * @param {object} pose - The avatar pose.
- * @param {boolean} isMe - True for the local player.
- * @param {string} mode - The game mode.
- * @param {object} layout - The measured tag layout.
- * @param {number} bottomY - The pill bottom edge after de-overlapping.
- * @param {number} centerX - The pill center x after de-overlapping.
- * @param {number} [scale=1] - Tag scale for crowded clusters (below 1 shrinks it).
  * @returns {void}
  */
-function drawDamageTag(r, player, info, pose, isMe, mode, layout, bottomY, centerX, scale = 1) {
-  const tagAlpha = clamp(pose.alpha, 0, 1);
-  const { name, damage, nameWidth, width: fullWidth } = layout;
-  const damageText = `${damage}%`;
-  const width = fullWidth * scale;
-  const height = NAME_TAG_HEIGHT * scale;
-  const padding = NAME_TAG_PADDING * scale;
-  const symbolSize = 13 * scale;
-  const gap = 8 * scale;
-  const fontSize = 22 * scale;
-  const pillX = centerX - width / 2;
-  const pillY = bottomY - height;
-  const centerY = pillY + height / 2;
-
-  r.shape.roundRect(pillX, pillY, width, height, height / 2, {
-    fill: alpha(palette.ink, 0.65), outline: null, width: 0, alpha: tagAlpha,
+function drawDamageLabel(r, player, pose) {
+  const damage = damageFor(player);
+  r.text(`${damage}%`, pose.feetX, pose.feetY + DAMAGE_LABEL_Y, {
+    size: DAMAGE_LABEL_FONT_SIZE, weight: 800, align: 'center', baseline: 'middle',
+    color: damage > 100 ? palette.danger : palette.accent,
+    outline: { color: palette.ink, width: 4 },
+    alpha: clamp(pose.alpha, 0, 1),
   });
+}
 
-  const slot = typeof info.slot === 'number' ? info.slot : 0;
-  const symbol = SLOT_SYMBOLS[slot] || 'circle';
-  const ctx = r.ctx;
-  ctx.save();
-  ctx.globalAlpha = tagAlpha;
-  drawSymbol(ctx, symbol, pillX + padding + symbolSize / 2, centerY, symbolSize, colorFor(info, mode));
-  ctx.restore();
-
-  const nameX = pillX + padding + symbolSize + gap;
-  r.text(name, nameX, centerY, {
-    size: fontSize, weight: 800, align: 'left', baseline: 'middle',
-    color: isMe ? palette.accent : palette.text, alpha: tagAlpha,
-  });
-  r.text(damageText, nameX + nameWidth * scale + gap, centerY, {
-    size: fontSize, weight: 800, align: 'left', baseline: 'middle',
-    color: damage > 100 ? palette.danger : (isMe ? palette.accent : palette.textMuted),
-    alpha: tagAlpha,
-  });
-
-  if (isMe) {
-    const pointerWidth = 8 * scale;
-    r.shape.polygon([
-      { x: centerX - pointerWidth, y: bottomY },
-      { x: centerX + pointerWidth, y: bottomY },
-      { x: centerX, y: bottomY + 9 * scale },
-    ], { fill: palette.accent, outline: null, width: 0, alpha: tagAlpha });
+/**
+ * Draw the ground ring of the "you" marker, when the renderer offers it.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} pose - The avatar pose.
+ * @param {number} time - The render time in seconds.
+ * @returns {void}
+ */
+function drawYouGround(r, pose, time) {
+  const opts = { scale: pose.scale, alpha: pose.alpha, time };
+  if (r.youMarker && typeof r.youMarker.ground === 'function') {
+    r.youMarker.ground(pose.feetX, pose.feetY, opts);
+  } else if (typeof r.youMarker === 'function') {
+    r.youMarker(pose.feetX, pose.feetY, opts);
   }
 }
 
 /**
- * Test whether two tag rects overlap, allowing a small gap between tags.
- * @param {object} a - First rect as {left, right, top, bottom}.
- * @param {object} b - Second rect as {left, right, top, bottom}.
- * @returns {boolean} True when the rects overlap.
+ * Draw the chevron of the "you" marker, when the renderer offers it.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} pose - The avatar pose.
+ * @param {number} time - The render time in seconds.
+ * @returns {void}
  */
-function tagsOverlap(a, b) {
-  const gap = 4;
-  return a.left < b.right + gap && a.right + gap > b.left
-    && a.top < b.bottom + gap && a.bottom + gap > b.top;
-}
-
-/**
- * Find a readable spot for one name tag near its resting position.
- * Candidates step sideways or upward in a small grid, nearest first; tags
- * that still do not fit are retried smaller, so a tight cluster packs into
- * a short stack beside the heads instead of one tall tower. The resting
- * spot itself is always allowed, even under a HUD panel.
- * @param {object} layout - The measured tag layout.
- * @param {number} baseX - The resting pill center x.
- * @param {number} baseBottomY - The resting pill bottom y.
- * @param {Array} placed - Rects of tags already placed this frame.
- * @returns {object} The placement: centerX, bottomY and scale.
- */
-function findTagPlacement(layout, baseX, baseBottomY, placed) {
-  const sideStep = layout.width * 0.58 + 6;
-  for (const scale of [1, 0.84, 0.7]) {
-    const width = layout.width * scale;
-    const height = NAME_TAG_HEIGHT * scale;
-    const candidates = [];
-    for (let level = 0; level <= 4; level += 1) {
-      for (const sideSteps of [-1, 0, 1]) {
-        const dx = sideSteps * sideStep;
-        const dy = -level * (height + 4);
-        candidates.push({
-          centerX: baseX + dx,
-          bottomY: baseBottomY + dy,
-          cost: Math.hypot(dx, dy * 1.4),
-        });
-      }
-    }
-    candidates.sort((a, b) => a.cost - b.cost);
-    for (const candidate of candidates) {
-      const rect = {
-        left: candidate.centerX - width / 2,
-        right: candidate.centerX + width / 2,
-        top: candidate.bottomY - height,
-        bottom: candidate.bottomY,
-      };
-      if (rect.left < 6 || rect.right > 1914 || rect.top < 6 || rect.bottom > 1074) {
-        continue;
-      }
-      if (placed.some((other) => tagsOverlap(rect, other))) {
-        continue;
-      }
-      const displaced = candidate.centerX !== baseX || candidate.bottomY !== baseBottomY;
-      if (displaced && TAG_HUD_BLOCKERS.some((blocker) => tagsOverlap(rect, blocker))) {
-        continue;
-      }
-      return { centerX: candidate.centerX, bottomY: candidate.bottomY, scale, rect };
-    }
+function drawYouTop(r, pose, time) {
+  // The avatar's head rises and falls with squash (height factor
+  // 1 - squash * 0.35 in avatar.js); scale the chevron placement by the
+  // same factor so its tip stays just above the actual head.
+  const heightFactor = 1 - clamp(typeof pose.squash === 'number' ? pose.squash : 0, -1, 1) * 0.35;
+  const opts = { scale: pose.scale * heightFactor, alpha: pose.alpha, time };
+  if (r.youMarker && typeof r.youMarker.top === 'function') {
+    r.youMarker.top(pose.feetX, pose.feetY, opts);
+  } else if (typeof r.youMarker === 'function') {
+    r.youMarker(pose.feetX, pose.feetY, opts);
   }
-  return {
-    centerX: baseX,
-    bottomY: baseBottomY,
-    scale: 0.7,
-    rect: {
-      left: baseX - (layout.width * 0.7) / 2,
-      right: baseX + (layout.width * 0.7) / 2,
-      top: baseBottomY - NAME_TAG_HEIGHT * 0.7,
-      bottom: baseBottomY,
-    },
-  };
 }
 
 /**
- * Draw every player, back to front, then their name tags on top.
+ * Draw every player back to front, with the local player last so their
+ * avatar is never hidden behind anyone else. Damage labels go on in a
+ * second pass on top of every avatar, and the "you" chevron is drawn
+ * after them, last of all.
  * @param {object} r - The renderer drawing kit.
  * @param {object} view - The interpolated snapshot.
  * @param {object} ctx - The render context.
@@ -439,7 +331,12 @@ export function drawPlayers(r, view, ctx, time) {
   const standing = players.filter((player) => !player.out)
     .slice()
     .sort((a, b) => a.y - b.y);
-  const tags = [];
+  const localIndex = standing.findIndex((player) => Boolean(ctx) && ctx.myId === player.id);
+  if (localIndex >= 0) {
+    const [localPlayer] = standing.splice(localIndex, 1);
+    standing.push(localPlayer);
+  }
+  const entries = [];
 
   for (const player of standing) {
     const info = infoOf(ctx, player.id) || { id: player.id, slot: 0, team: null, name: '' };
@@ -449,6 +346,9 @@ export function drawPlayers(r, view, ctx, time) {
 
     if (player.charging && !player.falling) {
       drawChargeGlow(r, player, color, pose, time);
+    }
+    if (isMe) {
+      drawYouGround(r, pose, time);
     }
 
     r.avatar(pose.feetX, pose.feetY, {
@@ -461,13 +361,14 @@ export function drawPlayers(r, view, ctx, time) {
       tilt: pose.tilt,
       alpha: pose.alpha,
       time: time + pose.slotPhase,
+      highlight: isMe ? 'accent' : undefined,
     });
     drawGloves(r, player, color, { ...pose, slotPhase: pose.slotPhase }, time);
     if (player.blocking && !player.falling) {
       drawBlockShield(r, player, color, pose, time);
     }
 
-    const meterY = pose.feetY + 13;
+    const meterY = pose.feetY + (showsDamageLabel(player, isMe) ? METER_Y_BELOW_DAMAGE : METER_Y);
     if (player.blocking && !player.falling) {
       const block = clamp(typeof player.block === 'number' ? player.block : 1, 0, 1);
       drawMeter(r, pose.feetX, meterY, 66 * pose.scale, block,
@@ -481,24 +382,25 @@ export function drawPlayers(r, view, ctx, time) {
       }
     }
 
-    tags.push({ player, info, pose, isMe });
+    entries.push({ player, pose, isMe });
   }
 
-  // Place tags nearest-first (local player, then the front of the pile) so
-  // the tags closest to the action keep their resting spots, and later tags
-  // step sideways or up into free spots instead of printing on top of them.
-  const orderedTags = tags.slice().sort((a, b) => {
-    if (a.isMe !== b.isMe) return a.isMe ? -1 : 1;
-    return b.pose.feetY - a.pose.feetY;
-  });
-  const placed = [];
-  for (const tag of orderedTags) {
-    const layout = layoutDamageTag(r, tag.player, tag.info, tag.pose);
-    const placement = findTagPlacement(layout, tag.pose.feetX, layout.bottomY, placed);
-    placed.push(placement.rect);
-    drawDamageTag(
-      r, tag.player, tag.info, tag.pose, tag.isMe,
-      ctx ? ctx.mode : 'ffa', layout, placement.bottomY, placement.centerX, placement.scale,
-    );
+  // Second pass, on top of all avatars: the small damage numbers.
+  for (const entry of entries) {
+    if (showsDamageLabel(entry.player, entry.isMe)) {
+      drawDamageLabel(r, entry.player, entry.pose);
+    }
+  }
+
+  // The chevron goes after everything: queue it with afterEffects so the
+  // framework draws it after the particle bursts too (particles paint
+  // after game.render), and nothing in the pile can cover it.
+  const localEntry = entries.find((entry) => entry.isMe);
+  if (localEntry) {
+    if (typeof r.afterEffects === 'function') {
+      r.afterEffects(() => drawYouTop(r, localEntry.pose, time));
+    } else {
+      drawYouTop(r, localEntry.pose, time);
+    }
   }
 }

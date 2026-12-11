@@ -1,10 +1,12 @@
 // Bots-only preview page for any game, used for screenshots and quick
 // visual checks. URL parameters:
-//   ?game=<id>&bots=8&mode=ffa&seed=1&t=0
+//   ?game=<id>&bots=8&mode=ffa&seed=1&t=0&me=0
 // All participants are bots with mixed difficulties. `t` fast-forwards the
 // simulation (without rendering) before the first frame, so a screenshot
-// can show a later moment. Extra game settings can be passed as `course`
-// and `holes` when the game defines them.
+// can show a later moment. `me` (a slot number) treats that participant as
+// the local player for rendering only, so local-only marks such as the
+// shared "you" marker show up. Extra game settings can be passed as
+// `course` and `holes` when the game defines them.
 
 import { botNames } from '../src/bots/names.js';
 import { createLoop } from '../src/engine/loop.js';
@@ -117,10 +119,13 @@ async function main() {
 
   const { players, teams } = buildParticipants(botCount, mode);
   const simulation = createSimulation(game, { players, teams, mode, seed, settings });
+  // `me` names a slot to treat as the local player for rendering. The
+  // participant still plays as a bot; only `myId` changes.
+  const meSlot = intParam(params, 'me', -1, -1, botCount - 1);
   const renderCtx = {
     time: 0,
     dt: STEP_SECONDS,
-    myId: null,
+    myId: meSlot >= 0 && players[meSlot] ? players[meSlot].id : null,
     mode,
     players,
     teams,

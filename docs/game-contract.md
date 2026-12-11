@@ -182,3 +182,13 @@ by sharing a function. Leave out combat and collisions with other players.
   `ctx.historyAt(input.viewTick)` to test against where the targets were on the
   shooter's screen. The history is kept outside the game state.
 
+## Physics games (planck.js)
+
+Games may use planck.js (`assets/vendor/planck/planck.mjs`) for rigid-body physics in
+the simulation. A planck `World` is not plain data, so it lives outside the state: the
+game keeps a module-level `Map` from `state.physicsId` (made with `ctx.rng` in
+`setup`) to its world, creates the world in `setup`, and deletes it once `isOver`
+returns true. The state mirrors what clients need (body ids, shapes, positions,
+angles) as plain data, updated every step. Same inputs and seed must still give the
+same result (planck is deterministic within one runtime; never use wall-clock time).
+

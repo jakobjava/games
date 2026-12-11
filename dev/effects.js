@@ -69,7 +69,9 @@ function patrolTarget(time) {
 }
 
 /**
- * Draw the four avatars with shadows and name tags, in world space.
+ * Draw the four avatars with shadows and name tags, in world space. The
+ * local player gets the shared "you" marker instead of a name tag, with
+ * the ground ring under the avatar and the chevron after it.
  * @param {number} time - The animation time in seconds.
  * @returns {void}
  */
@@ -79,6 +81,9 @@ function drawPlayers(time) {
     const facing = Math.atan2(mouseWorld.y - (groundY - 80), mouseWorld.x - player.x);
     const squash = Math.sin(time * 2.2 + index * 1.3) * 0.07;
     renderer.shadow(player.x, groundY + 10, 68);
+    if (player.isMe) {
+      renderer.youMarker.ground(player.x, groundY, { scale: avatarScale, alpha: 1, time });
+    }
     renderer.avatar(player.x, groundY, {
       player: { slot: player.slot, team: player.team },
       mode: 'ffa',
@@ -88,13 +93,17 @@ function drawPlayers(time) {
       squash,
       time,
     });
-    renderer.nameTag(player.x, groundY - 84 * avatarScale - 18, {
-      name: player.name,
-      slot: player.slot,
-      team: player.team,
-      mode: 'ffa',
-      isMe: player.isMe,
-    });
+    if (player.isMe) {
+      renderer.youMarker.top(player.x, groundY, { scale: avatarScale, alpha: 1, time });
+    } else {
+      renderer.nameTag(player.x, groundY - 84 * avatarScale - 18, {
+        name: player.name,
+        slot: player.slot,
+        team: player.team,
+        mode: 'ffa',
+        isMe: false,
+      });
+    }
   });
 }
 

@@ -3,6 +3,7 @@ import { palette, SLOT_SYMBOLS, shade, tint, mix, colorFor } from './palette.js'
 const EYE_Y = -60;
 const MOUTH_Y = -41;
 const BELLY_Y = -25;
+const BODY_HIGHLIGHT_EXTRA_WIDTH = 8;
 
 /**
  * Build the bean-shaped body path, centered on x with the feet at y=0.
@@ -335,7 +336,7 @@ function avatarLayerBounds(scaleValue, widthFactor, heightFactor, tilt) {
  */
 function drawAvatarArt(ctx, x, y, pose) {
   const {
-    player, bodyColor, bodyWidth, smallWidth, faceWidth, browWidth, spiralWidth,
+    player, bodyColor, highlightColor, bodyWidth, smallWidth, faceWidth, browWidth, spiralWidth,
     widthFactor, heightFactor, scaleValue, tilt, expression, time, isBlinking,
     pupilX, pupilY,
   } = pose;
@@ -344,6 +345,16 @@ function drawAvatarArt(ctx, x, y, pose) {
   ctx.translate(x, y);
   ctx.rotate(tilt);
   ctx.scale(scaleValue * widthFactor, scaleValue * heightFactor);
+
+  // Optional silhouette highlight: a wider stroke under the body fill, so
+  // only its outer half shows, as a band outside the ink outline.
+  if (highlightColor) {
+    buildBodyPath(ctx);
+    ctx.strokeStyle = highlightColor;
+    ctx.lineWidth = bodyWidth + BODY_HIGHLIGHT_EXTRA_WIDTH;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
 
   buildBodyPath(ctx);
   ctx.fillStyle = bodyColor;
@@ -498,7 +509,7 @@ function drawAvatarArt(ctx, x, y, pose) {
  * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
  * @param {number} x - The ground contact x, between the feet.
  * @param {number} y - The ground contact y.
- * @param {object} opts - Player, mode, facing, expression, scale, squash, tilt, alpha, time and blink options.
+ * @param {object} opts - Player, mode, facing, expression, scale, squash, tilt, alpha, time, blink and highlight ('accent' for an outer accent outline) options.
  * @returns {void}
  */
 export function avatar(ctx, x, y, opts = {}) {
@@ -534,8 +545,10 @@ export function avatar(ctx, x, y, opts = {}) {
   const pupilX = facing === null ? 0 : Math.cos(facing) * 4;
   const pupilY = facing === null ? 0 : Math.sin(facing) * 4;
 
+  const highlightColor = opts.highlight === 'accent' ? palette.accent : null;
+
   const pose = {
-    player, bodyColor, bodyWidth, smallWidth, faceWidth, browWidth, spiralWidth,
+    player, bodyColor, highlightColor, bodyWidth, smallWidth, faceWidth, browWidth, spiralWidth,
     widthFactor, heightFactor, scaleValue, tilt, expression, time, isBlinking,
     pupilX, pupilY,
   };

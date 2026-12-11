@@ -4,7 +4,13 @@ import { createText } from './text.js';
 import { avatar as drawAvatar } from './avatar.js';
 import { createParticles } from './particles.js';
 import { createCamera } from './camera.js';
-import { shadow as drawShadow, nameTag as drawNameTag } from './decor.js';
+import {
+  shadow as drawShadow,
+  nameTag as drawNameTag,
+  youMarker as drawYouMarker,
+  youMarkerGround as drawYouMarkerGround,
+  youMarkerTop as drawYouMarkerTop,
+} from './decor.js';
 import { ease } from '../engine/math.js';
 
 const LOGICAL_WIDTH = 1920;
@@ -20,6 +26,7 @@ export function createRenderer(canvas) {
   const view = typeof window !== 'undefined' ? window : globalThis;
   const particles = createParticles();
   const camera = createCamera();
+  let afterEffectsQueue = [];
   let currentMedia = null;
   let logicalScale = 1;
   let logicalOffsetX = 0;
@@ -199,6 +206,50 @@ export function createRenderer(canvas) {
     stopWatchingPixelRatio();
   }
 
+  /**
+   * Draw the shared "you" marker for the local player. The combined call
+   * draws the ground ring and then the chevron; `ground` and `top` let a
+   * game put its avatar between the two halves.
+   * @param {number} x - The centre x, between the feet.
+   * @param {number} y - The ground contact y.
+   * @param {object} [opts] - Scale, alpha and time options.
+   * @returns {void}
+   */
+  function youMarker(x, y, opts) {
+    drawYouMarker(ctx, x, y, opts);
+  }
+
+  youMarker.ground = (x, y, opts) => drawYouMarkerGround(ctx, x, y, opts);
+  youMarker.top = (x, y, opts) => drawYouMarkerTop(ctx, x, y, opts);
+
+  /**
+   * Queue a callback to run right after the particle effects are drawn
+   * this frame (still in world space), then forget it. Games use this for
+   * marks that nothing may cover, such as the "you" chevron: the framework
+   * draws particles after game.render, so drawing inline would still put
+   * the chevron under the next burst of stars.
+   * @param {Function} fn - The callback to run after the effects.
+   * @returns {void}
+   */
+  function afterEffects(fn) {
+    if (typeof fn === 'function') {
+      afterEffectsQueue.push(fn);
+    }
+  }
+
+  /**
+   * Draw the particle effects, then any callbacks queued with afterEffects.
+   * @returns {void}
+   */
+  function drawEffects() {
+    particles.draw(ctx);
+    const queued = afterEffectsQueue;
+    afterEffectsQueue = [];
+    for (const fn of queued) {
+      fn();
+    }
+  }
+
   return {
     ctx,
     width: LOGICAL_WIDTH,
@@ -220,13 +271,13 @@ export function createRenderer(canvas) {
     ease,
     shadow: (x, y, radius, opts) => drawShadow(ctx, x, y, radius, opts),
     nameTag: (x, y, opts) => drawNameTag(ctx, x, y, opts),
+    youMarker,
     update: (dt) => {
       particles.update(dt);
       camera.update(dt);
     },
-    drawEffects: () => {
-      particles.draw(ctx);
-    },
+    drawEffects,
+    afterEffects,
     screenSpace,
   };
 }
