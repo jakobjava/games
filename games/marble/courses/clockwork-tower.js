@@ -14,8 +14,8 @@ export function buildClockworkTower() {
 
   // Section 1: downhill into a banked left sweeper and bumper slalom.
   b.flat(12, { width: 9.5, token: 'stone' });
-  b.ramp(18, -3.5, { width: 9.5, token: 'wood' });
-  b.seg(28, { curve: 0.75, dy: -3, width: 9, bank: 0.14, token: 'stone' });
+  b.ramp(18, -8, { width: 9.5, token: 'wood' });
+  b.seg(28, { curve: 0.75, dy: -8, width: 9.5, bank: 0.16, token: 'stone' });
   b.flat(16, { width: 9, token: 'stone' });
   b.prop('bumper', { ds: -9, lateral: 2.2, r: 0.55, minExit: 8.5 });
   b.prop('bumper', { ds: -4, lateral: -2.2, r: 0.55, minExit: 8.5 });
@@ -31,14 +31,14 @@ export function buildClockworkTower() {
 
   // Section 3: piston ferry across the gap, then a short climb.
   b.flat(12, { width: 9, token: 'stone' });
-  b.gap(8, { dy: -1 });
+  b.gap(8, { dy: -2 });
   b.movingBlock({ ds: -8, w: 5.5, d: 5, h: 0.9, period: 5.5, toDs: 8 });
   b.ramp(16, 2, { width: 9, token: 'wood' });
   b.flat(12, { width: 9, token: 'stone' });
   b.checkpoint();
 
   // Section 4: half-pipe into a faster spinner, boost away.
-  b.halfPipe(28, { dy: -3.5, width: 9.5, sideRise: 1.6, token: 'stone' });
+  b.halfPipe(28, { dy: -8, width: 9.5, sideRise: 1.6, token: 'stone' });
   b.beam(10, { width: 2, token: 'wood' });
   b.flat(22, { width: 9, token: 'wood' });
   b.prop('spinner', { ds: -3, w: 7.2, h: 0.5, speed: 1.6, phase: 2.0 });
@@ -52,7 +52,7 @@ export function buildClockworkTower() {
   b.seesaw({ ds: -3.75, len: 7.5, width: 7.5, period: 4.2, tilt: 0.19, phase: 1.1 });
   b.flat(14, { width: 9, token: 'stone' });
   b.disc({ ds: -7, r: 3.5, omega: -1.1, topOffset: 0.06 });
-  b.ramp(20, -3.5, { width: 8.5, token: 'ice' });
+  b.ramp(20, -9, { width: 8.5, token: 'ice' });
   b.prop('ice', { ds: -10, w: 14, d: 7, grip: 0.35 });
   b.checkpoint();
 
@@ -62,16 +62,16 @@ export function buildClockworkTower() {
   b.shortcutEnd();
   b.prop('conveyor', { ds: -17, w: 28, d: 8, speed: 2.8, angleOffset: Math.PI / 2 });
   b.flat(8, { width: 9, token: 'stone' });
-  b.seg(34, { curve: -1.45, dy: -4, width: 8.5, bank: -0.16, token: 'wood' });
+  b.seg(34, { curve: -1.45, dy: -14, width: 9.5, bank: -0.18, token: 'wood' });
   b.flat(10, { width: 9, token: 'stone' });
   b.checkpoint();
 
   // Section 7: jump-pad leap, funnel, guarded spiral to the finish.
   b.flat(12, { width: 9.5, token: 'wood' });
   b.prop('jumpPad', { ds: -1.6, w: 3.2, d: 3.2, power: 8.5, vy: 11 });
-  b.gap(6, { dy: -3 });
-  b.funnel(26, { dy: -4, width: 11, sideRise: 2.2, token: 'stone' });
-  b.seg(42, { curve: 5.2, dy: -6, width: 7, bank: 0.15, guard: true, token: 'wood' });
+  b.gap(6, { dy: -5 });
+  b.funnel(26, { dy: -9, width: 11, sideRise: 2.2, token: 'stone' });
+  b.seg(42, { curve: 5.2, dy: -19, width: 7, bank: 0.17, guard: true, token: 'wood' });
   b.finishHere();
   b.flat(18, { width: 9.5, token: 'stone' });
 

@@ -34,27 +34,42 @@ function patternTextureFor(three, pattern) {
   const mid = shade(base, 0.14);
   const dark = shade(base, 0.3);
   if (pattern === 'candy') {
+    // Candy stripes with sprinkles: bold diagonal bands and short
+    // capsule sprinkles at varied angles (no circles or letter shapes).
     ctx.fillStyle = mid;
-    ctx.globalAlpha = 0.7;
+    ctx.globalAlpha = 0.75;
     for (let k = -2; k < 6; k += 1) {
       ctx.beginPath();
       ctx.moveTo(k * 64, 256);
-      ctx.lineTo(k * 64 + 26, 256);
-      ctx.lineTo(k * 64 + 26 + 128, 0);
+      ctx.lineTo(k * 64 + 30, 256);
+      ctx.lineTo(k * 64 + 30 + 128, 0);
       ctx.lineTo(k * 64 + 128, 0);
       ctx.closePath();
       ctx.fill();
     }
-    ctx.globalAlpha = 0.8;
-    ctx.strokeStyle = dark;
-    ctx.lineWidth = 5;
-    for (const [cx, cy] of [[64, 64], [192, 64], [64, 192], [192, 192], [128, 128]]) {
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = dark;
+    for (let i = 0; i < 44; i += 1) {
+      const x = (i * 67 + 23) % 256;
+      const y = (i * 113 + 41) % 256;
+      const angle = i * 1.37;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
       ctx.beginPath();
-      ctx.arc(cx, cy, 22, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.arc(-6, 0, 3.2, 0, Math.PI * 2);
+      ctx.arc(6, 0, 3.2, 0, Math.PI * 2);
+      ctx.rect(-6, -3.2, 12, 6.4);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 0.55;
+    for (let i = 0; i < 26; i += 1) {
+      const x = (i * 89 + 12) % 256;
+      const y = (i * 61 + 90) % 256;
       ctx.beginPath();
-      ctx.arc(cx, cy, 10, Math.PI * 0.3, Math.PI * 1.7);
-      ctx.stroke();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
     }
   } else if (pattern === 'metal') {
     ctx.fillStyle = mid;
@@ -110,28 +125,23 @@ function patternTextureFor(three, pattern) {
       }
     }
   } else if (pattern === 'diamonds') {
-    ctx.strokeStyle = dark;
-    ctx.lineWidth = 4;
-    ctx.globalAlpha = 0.75;
-    for (let gy = -1; gy < 4; gy += 1) {
-      for (let gx = -1; gx < 4; gx += 1) {
-        const cx = gx * 86 + (gy % 2 ? 43 : 0);
-        const cy = gy * 86;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy - 30);
-        ctx.lineTo(cx + 30, cy);
-        ctx.lineTo(cx, cy + 30);
-        ctx.lineTo(cx - 30, cy);
-        ctx.closePath();
-        ctx.stroke();
+    // Pinball checkerboard with dots (filled squares, no outline glyphs).
+    ctx.fillStyle = mid;
+    ctx.globalAlpha = 0.8;
+    const cell = 64;
+    for (let gy = 0; gy < 4; gy += 1) {
+      for (let gx = 0; gx < 4; gx += 1) {
+        if ((gx + gy) % 2 === 0) ctx.fillRect(gx * cell, gy * cell, cell, cell);
       }
     }
     ctx.globalAlpha = 1;
     ctx.fillStyle = dark;
-    for (const [x, y] of [[43, 43], [172, 43], [107, 129], [43, 215], [215, 215]]) {
-      ctx.beginPath();
-      ctx.arc(x, y, 6, 0, Math.PI * 2);
-      ctx.fill();
+    for (let gy = 0; gy <= 4; gy += 1) {
+      for (let gx = 0; gx <= 4; gx += 1) {
+        ctx.beginPath();
+        ctx.arc((gx * cell) % 256, (gy * cell) % 256, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   } else {
     ctx.fillStyle = mid;

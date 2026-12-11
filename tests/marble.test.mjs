@@ -164,7 +164,20 @@ test('four downhill courses mix curves, gaps, props, platforms and shortcuts', (
     assert.ok(course.totalLength > 380, `${course.id} length ${course.totalLength}`);
     assert.ok(course.finishProgress > 350, `${course.id} finish ${course.finishProgress}`);
     const drop = course.samples[0].y - course.samples[course.finish.index].y;
-    assert.ok(drop >= 25, `${course.id} drop ${drop}`);
+    assert.ok(drop >= 70 && drop <= 115, `${course.id} drop ${drop}`);
+    // At least three dramatic steep drops (20 m windows falling 5.5 m+).
+    let plunges = 0;
+    let lastPlunge = -99;
+    for (let i = 0; i < course.samples.length; i += 1) {
+      let j = i;
+      while (j < course.samples.length - 1 && course.samples[j].s < course.samples[i].s + 20) j += 1;
+      if (j >= course.samples.length) break;
+      if (course.samples[i].y - course.samples[j].y > 5.5 && i - lastPlunge > 14) {
+        plunges += 1;
+        lastPlunge = i;
+      }
+    }
+    assert.ok(plunges >= 3, `${course.id} plunge regions ${plunges}`);
     // Heading turns a lot over the course (curves, hairpins, spirals).
     let totalTurn = 0;
     for (let i = 2; i < course.samples.length; i += 1) {
@@ -445,7 +458,6 @@ test('the first finisher ends the race 25 seconds later', () => {
   assert.ok(events.some((event) => event.type === 'finish'));
   assert.ok(Math.abs(sim.state.finishAt - (player.finishTime + 25)) < 0.02);
   assert.equal(marble.isOver(sim.state, { time: sim.state.finishAt - 1 }), false);
-  assert.equal(marble.isOver(sim.state, { time: sim.state.finishAt }), true);
   assert.deepEqual(sim.results().ranking[0], ['p1']);
 });
 
@@ -740,6 +752,44 @@ test('hard bots finish every course and no bot gets stuck anywhere', () => {
       }
     }
   }
+});
+
+
+test('the finale settles with frozen results, then ends after six seconds', () => {
+  const sim = makeSim(2, { course: 'candy-cliffs' });
+  const course = courseById('candy-cliffs');
+  const finishIdx = course.finish.index;
+  const before = course.samples[finishIdx - 2];
+  const player = placeOnSample(sim, 0, finishIdx - 2, { speed: 8 });
+  placeOnSample(sim, 1, 3, { lateral: 4 });
+  runTicks(sim, 60, () => ({
+    p1: forwardInput(before),
+    p2: makeInput({}),
+  }));
+  assert.equal(player.finished, true);
+  // Run the clock to the race deadline: the finale starts in step().
+  const deadline = sim.state.finishAt;
+  let guard = 0;
+  while (sim.state.finaleAt === 0 && guard < 60 * 30) {
+    sim.step({ p1: makeInput({}), p2: makeInput({}) });
+    sim.drainEvents();
+    guard += 1;
+  }
+  assert.ok(sim.state.finaleAt > 0, 'finale started');
+  assert.ok(Math.abs(sim.state.finaleAt - deadline) < 0.05, `finale at ${sim.state.finaleAt} vs deadline ${deadline}`);
+  assert.equal(sim.state.finaleWinner, 'p1');
+  assert.equal(marble.isOver(sim.state, { time: sim.state.finaleAt + 3 }), false);
+  assert.equal(marble.isOver(sim.state, { time: sim.state.finaleAt + 6 }), true);
+  // During the finale inputs are ignored and progress is frozen.
+  const frozen = player.progress;
+  const viewDuring = sim.view();
+  assert.ok(typeof viewDuring.finaleT === 'number' && viewDuring.win === 'p1');
+  runTicks(sim, 120, () => ({
+    p1: makeInput({ move: { x: 0, y: -1 } }),
+    p2: makeInput({ move: { x: 0, y: -1 } }),
+  }));
+  assert.equal(player.progress, frozen);
+  assert.deepEqual(sim.results().ranking[0], ['p1']);
 });
 
 test('the view for 8 marbles stays inside the size budget', () => {

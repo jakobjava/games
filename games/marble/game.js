@@ -6,13 +6,15 @@ import { moverCenterAt } from './elements.js';
 import { profileHeight } from './track.js';
 import { applyElements, collideMarbles } from './interactions.js';
 import { respawnMarble, updateRace } from './race.js';
-import { buildResults } from './results.js';
+import { buildResults, rankingOf } from './results.js';
 import { botInput } from './bot.js';
 import {
-  renderMarble, onMarbleEvent, setupMarble3d, disposeMarble3d,
+  renderMarble, onMarbleEvent, setupMarble3d, disposeMarble3d, overviewMarbleCamera,
 } from './render/index.js';
 
 const ROUND_SECONDS = 150;
+/** Finale length in seconds: 2 s settle, then the reveal to the winner. */
+export const FINALE_SECONDS = 6;
 
 // Prediction prop clones, one per course: stepped with the same library
 // calls as the host (stateless for the moving marble), so predicted boost,
@@ -117,6 +119,7 @@ export default {
     { input: 'dash', label: 'Dash' },
   ],
   showdown: true,
+  finale: true,
   settings: [
     {
       key: 'course',
@@ -147,6 +150,8 @@ export default {
       timeLimit: ROUND_SECONDS,
       finishAt: 0,
       finishCount: 0,
+      finaleAt: 0,
+      finaleWinner: null,
       props: createProps(course.propDefs, { dimension: '3d' }),
       players: ctx.players.map((info, index) => createMarble(info, index, course)),
     };
@@ -191,7 +196,8 @@ export default {
         continue;
       }
 
-      const input = marble.finished
+      const inFinale = state.finaleAt > 0;
+      const input = (marble.finished || inFinale)
         ? { look: { yaw: marble.yaw, pitch: 0 } }
         : inputs[marble.id];
       const info = applyMarbleInput(marble, input, {
@@ -224,9 +230,28 @@ export default {
     applyElements(state, course, ctx);
     collideMarbles(state, ctx);
 
+    if (state.finaleAt > 0) {
+      // Finale settle: marbles coast on friction, race state is frozen so
+      // the measured result cannot change while the reveal plays.
+      return;
+    }
     for (const marble of state.players) {
       if ((marble.respawnTimer || 0) > 0) continue;
       updateRace(state, marble, course, ctx);
+    }
+
+    const deadline = state.timeLimit || ROUND_SECONDS;
+    if (ctx.time >= deadline || (state.finishAt > 0 && ctx.time >= state.finishAt)) {
+      state.finaleAt = ctx.time;
+      const ranking = rankingOf(state.players);
+      state.finaleWinner = ranking.length > 0 && ranking[0].length > 0 ? ranking[0][0] : null;
+      const winner = state.players.find((player) => player.id === state.finaleWinner);
+      ctx.emit('finaleStart', {
+        playerId: state.finaleWinner,
+        x: winner ? winner.pos.x : 0,
+        y: winner ? winner.pos.y : 0,
+        z: winner ? winner.pos.z : 0,
+      });
     }
   },
 
@@ -249,8 +274,8 @@ export default {
    */
   isOver(state, ctx) {
     const time = ctx && typeof ctx.time === 'number' ? ctx.time : state.time || 0;
-    if (time >= (state.timeLimit || ROUND_SECONDS)) return true;
-    return state.finishAt > 0 && time >= state.finishAt;
+    if (state.finaleAt > 0) return time >= state.finaleAt + FINALE_SECONDS;
+    return false;
   },
 
   /**
@@ -306,7 +331,7 @@ export default {
     const deadline = state.finishAt > 0
       ? Math.min(state.finishAt, state.timeLimit || ROUND_SECONDS)
       : (state.timeLimit || ROUND_SECONDS);
-    return {
+    const out = {
       course: state.courseId,
       time: round1(state.time || 0),
       timeLeft: round1(Math.max(0, deadline - (state.time || 0))),
@@ -314,6 +339,11 @@ export default {
       marbles,
       props: propsView(state.props || []),
     };
+    if (state.finaleAt > 0) {
+      out.finaleT = round1((state.time || 0) - state.finaleAt);
+      if (state.finaleWinner) out.win = state.finaleWinner;
+    }
+    return out;
   },
 
   /**
@@ -339,7 +369,7 @@ export default {
    * @returns {void}
    */
   predictSelf(me, input, dt, view) {
-    if (!me || me.fin || me.wait) return;
+    if (!me || me.fin || me.wait || (view && typeof view.finaleT === 'number')) return;
     const course = courseById(view && view.course ? view.course : 'candy-cliffs');
     if (typeof me.predTime !== 'number' || !Number.isFinite(me.predTime)) {
       me.predTime = view && typeof view.time === 'number' ? view.time : 0;
@@ -413,6 +443,16 @@ export default {
    */
   render(r, view, ctx) {
     renderMarble(r, view, ctx);
+  },
+
+  /**
+   * Pose the high oblique overview camera (dev preview camera=overview).
+   * @param {object} r3d - The framework 3D renderer kit.
+   * @param {object} view - The latest snapshot.
+   * @returns {void}
+   */
+  overviewCamera(r3d, view) {
+    overviewMarbleCamera(r3d, view);
   },
 
   /**

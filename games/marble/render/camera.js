@@ -111,16 +111,20 @@ export function chasePose(state, subject, dt, snap = false, tight = false) {
   }
   const forwardX = -Math.sin(state.yaw);
   const forwardZ = -Math.cos(state.yaw);
-  const dist = clamp(6.2 + state.speed * 0.22, 6.2, 9) * (tight ? 0.72 : 1);
-  const height = 3.0 + state.speed * 0.06 + (tight ? 0.9 : 0);
+  const dist = clamp(7.0 + state.speed * 0.22, 7.0, 10) * (tight ? 0.72 : 1);
+  const height = 3.8 + state.speed * 0.06 + (tight ? 0.9 : 0);
   const desired = {
     x: subject.x - forwardX * dist,
     y: subject.y + height,
     z: subject.z - forwardZ * dist,
   };
+  // Pitch with the slope: when the track falls away ahead (lookDrop is
+  // how far the surface drops over the next samples), aim the camera
+  // down the descent so the plunge reads in the chase view.
+  const lookDrop = clamp(Number.isFinite(subject.lookDrop) ? subject.lookDrop : 0, 0, 7);
   const lookTarget = {
     x: subject.x + forwardX * 4.5,
-    y: subject.y + 0.7,
+    y: subject.y + 0.7 - lookDrop * 0.6,
     z: subject.z + forwardZ * 4.5,
   };
   if (snap || !state.ready) {

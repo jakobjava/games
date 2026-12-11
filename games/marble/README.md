@@ -64,8 +64,9 @@ Reach the finish arch before everyone else:
 
 ## Courses
 
-Four ribbon courses, each roughly 400-500 m long, dropping 25-35 m, with
-seven checkpoint sections and a 60-90 second run for a good player:
+Four ribbon courses, each roughly 430-530 m long, dropping 78-82 m with
+at least three steep plunges apiece (20 m windows falling 5.5 m or more),
+seven checkpoint sections and a 55-85 second run for a good player:
 
 - Candy Cliffs (candy swirls): wide and friendly. Gentle banked curves,
   small hops, a half-pipe, a slow disc and spinner, a bumper slalom, an
@@ -105,7 +106,9 @@ shortcut beams; easy bots are slower, vaguer on line, and fall more.
 
 ## Camera and netcode notes
 
-The chase camera is a pure damped system (`render/camera.js`): the mouse
+The chase camera is a pure damped system (`render/camera.js`): it rides
+higher than before and pitches down the slope (look target follows the
+fall of the track ahead), so plunges read in the chase view. The mouse
 yaw is followed with a first-order damp (no overshoot at any refresh
 rate), position, look target, distance and FOV are damped from a smoothed
 speed, and a gentle auto-align toward the velocity heading engages only
@@ -134,12 +137,17 @@ steps at block seams (gone with the continuous ribbon).
   run beside), checkpoint splits, finishes and falls.
 - `bot.js`: the spline bot described above.
 - `render/`: ribbon meshes with per-theme canvas patterns (candy
-  swirls, metal plates, planks, diamonds), edge trim, skirts, pillars
+  stripes and sprinkles, metal plates, wood planks, pinball
+  checkerboard), edge trim, skirts, pillars
   and flags, arches, the props library's 3D kits, disc and seesaw
   meshes, glossy marbles with avatar passengers, pooled bursts and
   rings, speed streaks at high speed, a quiet rolling tick, and the
   respawn fade. Moving elements are posed from the view time and the
-  compact snapshot prop rows.
+  compact snapshot prop rows. The finale (`finale: true`) freezes the
+  race state, coasts the marbles for a 2 second settle while the camera
+  glides to the winner, then reveals ranks last-to-first with badges,
+  a winner banner, spotlight and confetti (src/gfx/finale.js) before
+  `isOver` after 6 seconds.
 - Events: `jump`, `jumpLaunch`, `land`, `dash`, `bounce`, `bump`,
   `spinnerHit`, `bumperHit`, `boost`, `checkpoint`, `fall`, `respawn`
   and `finish`, plus `feed` lines.

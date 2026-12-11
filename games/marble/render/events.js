@@ -259,6 +259,15 @@ export function handleMarbleEvent(rig, hudState, r, event, ctx) {
     return;
   }
 
+  if (type === 'finaleStart') {
+    burstAt(data.x || 0, (data.y || 0) + 1.2, data.z || 0, {
+      color: 'accent', count: 16, shape: 'star', speed: [2, 5], life: [0.5, 0.9], size: [0.06, 0.12], gravity: 2.5, up: 2,
+    });
+    ringAt(data.x || 0, data.y || 0, data.z || 0, 'accent', 3.2);
+    sfx.play('drumroll', { volume: 0.7 });
+    return;
+  }
+
   if (type === 'finish') {
     const color = colorOfPlayer(ctx, data.playerId, r);
     burstAt(data.x || 0, (data.y || 0) + 1.2, data.z || 0, {
