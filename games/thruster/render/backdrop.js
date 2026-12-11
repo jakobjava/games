@@ -3,7 +3,7 @@
 // every machine paints the same sky; positions are pure functions of
 // the camera x, wrapped into the visible span.
 
-import { alpha, palette, shade, tint } from '../../../src/gfx/palette.js';
+import { alpha, mix, palette, shade, tint } from '../../../src/gfx/palette.js';
 import { createRng } from '../../../src/engine/rng.js';
 
 const WIDTH = 1920;
@@ -88,8 +88,8 @@ function buildSky() {
     planets.push({
       x: rng.range(0, 2700),
       y: rng.range(130, HEIGHT - 130),
-      r: rng.range(26, 64),
-      factor: rng.range(0.26, 0.4),
+      r: rng.range(17, 42),
+      factor: rng.range(0.12, 0.22),
       color: rng.pick(planetColors),
       ring: index % 3 === 0,
       bandY: rng.range(-0.3, 0.3),
@@ -114,7 +114,9 @@ function visibleRect(r) {
 }
 
 /**
- * Draw one distant planet: banded disc, soft highlight, optional ring.
+ * Draw one distant planet: a small, dim, desaturated disc with a faint
+ * band and optional ring. Planets are pure background: no ink outline,
+ * low contrast and slow parallax, so they never read as obstacles.
  * @param {object} r - The renderer drawing kit.
  * @param {number} x - Centre x (screen space).
  * @param {number} y - Centre y.
@@ -123,33 +125,33 @@ function visibleRect(r) {
  */
 function drawPlanet(r, x, y, planet) {
   const ctx = r.ctx;
+  const calm = mix(planet.color, palette.surface2, 0.62);
   if (planet.ring && typeof ctx.ellipse === 'function') {
     ctx.save();
     ctx.beginPath();
     ctx.ellipse(x, y, planet.r * 1.7, planet.r * 0.42, -0.32, 0, Math.PI * 2);
-    ctx.strokeStyle = alpha(palette.accent, 0.55);
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = alpha(mix(palette.accent, palette.surface2, 0.5), 0.3);
+    ctx.lineWidth = 4;
     ctx.stroke();
     ctx.restore();
   }
   ctx.save();
-  const calm = shade(planet.color, 0.18);
   ctx.beginPath();
   ctx.arc(x, y, planet.r, 0, Math.PI * 2);
-  ctx.fillStyle = alpha(calm, 0.55);
+  ctx.fillStyle = alpha(calm, 0.38);
   ctx.fill();
   ctx.clip();
-  ctx.fillStyle = alpha(shade(planet.color, 0.3), 0.35);
-  ctx.fillRect(x - planet.r, y + planet.bandY * planet.r - planet.r * 0.16,
-    planet.r * 2, planet.r * 0.32);
-  ctx.fillStyle = alpha(tint(planet.color, 0.35), 0.3);
-  ctx.fillRect(x - planet.r, y + planet.bandY * planet.r + planet.r * 0.2,
-    planet.r * 2, planet.r * 0.12);
+  ctx.fillStyle = alpha(shade(calm, 0.25), 0.16);
+  ctx.fillRect(x - planet.r, y + planet.bandY * planet.r - planet.r * 0.14,
+    planet.r * 2, planet.r * 0.28);
+  ctx.fillStyle = alpha(tint(calm, 0.3), 0.14);
+  ctx.fillRect(x - planet.r, y + planet.bandY * planet.r + planet.r * 0.18,
+    planet.r * 2, planet.r * 0.1);
   ctx.restore();
   ctx.save();
   ctx.beginPath();
-  ctx.arc(x - planet.r * 0.38, y - planet.r * 0.4, planet.r * 0.2, 0, Math.PI * 2);
-  ctx.fillStyle = alpha(palette.text, 0.35);
+  ctx.arc(x - planet.r * 0.38, y - planet.r * 0.4, planet.r * 0.16, 0, Math.PI * 2);
+  ctx.fillStyle = alpha(palette.text, 0.16);
   ctx.fill();
   ctx.restore();
 }
