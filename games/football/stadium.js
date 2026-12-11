@@ -10,7 +10,7 @@
 import { palette, shade, teamColor } from '../../src/gfx/palette.js';
 import { clamp } from '../../src/engine/math.js';
 import {
-  CENTER_X, GOAL_DEPTH, PITCH_BOTTOM, PITCH_LEFT, PITCH_RIGHT, PITCH_TOP,
+  GOAL_DEPTH, PITCH_BOTTOM, PITCH_LEFT, PITCH_RIGHT, PITCH_TOP,
 } from './pitch.js';
 
 const REGION_X = -340;
@@ -24,23 +24,13 @@ const OUTER_RIGHT = PITCH_RIGHT + GOAL_OUT;
 
 const TOP_ADS = [
   'Beans. Mostly harmless.',
-  'Now with 12% more running',
-  'Goals: see them here first',
-  'The ball is round. Allegedly.',
-  'Tackling permitted. Whining too.',
-  'Firmly behind the goals',
-  'Charge responsibly',
   'Net bulge protection included',
 ];
 const BOTTOM_ADS = [
   "Kickoff o'clock, every hour",
   'Your ad here. Sorry.',
-  'Why stand when you can sit?',
-  'Away fans: mind the bumpers',
   'Squeaky boots half price',
-  'Est. last Tuesday',
   'Gravity not included',
-  'Best seats in the house-ish',
 ];
 
 let crowdCache = null;
@@ -237,44 +227,35 @@ function buildCrowdCache(doc) {
 }
 
 /**
- * Draw one row of ad boards with funny, brand-free texts.
+ * Draw one wide, muted ad board with a funny, brand-free text.
  * @param {object} r - The renderer drawing kit.
- * @param {number} y - The board band top y.
- * @param {Array<string>} texts - The board texts.
- * @param {number} offset - Segment index offset for colour variety.
- * @param {boolean} [skipCentre] - Skip segments behind the score pill.
+ * @param {number} x - The board left x.
+ * @param {number} w - The board width.
+ * @param {number} y - The board top y.
+ * @param {string} text - The board text.
+ * @param {number} index - Board index, for fill variety.
  * @returns {void}
  */
-function drawAdBoards(r, y, texts, offset, skipCentre = false) {
-  const x0 = 210;
-  const x1 = 1710;
-  const count = texts.length;
-  const segW = (x1 - x0) / count;
+function drawAdBoard(r, x, w, y, text, index) {
   const fills = [
-    palette.surface2,
-    shade(teamColor(0), 0.45),
-    shade(palette.surface2, 0.2),
-    shade(teamColor(1), 0.45),
+    shade(palette.surface2, 0.15),
+    shade(teamColor(0), 0.5),
+    shade(palette.surface2, 0.35),
+    shade(teamColor(1), 0.5),
   ];
-  for (let index = 0; index < count; index += 1) {
-    const x = x0 + index * segW;
-    if (skipCentre && x + segW / 2 > CENTER_X - 330 && x + segW / 2 < CENTER_X + 330) {
-      continue;
-    }
-    r.shape.rect(x + 3, y, segW - 6, 28, {
-      fill: fills[(index + offset) % fills.length],
-      outline: null,
-      width: 0,
-    });
-    r.text(texts[index], x + segW / 2, y + 15, {
-      size: 16,
-      weight: 800,
-      align: 'center',
-      baseline: 'middle',
-      color: palette.text,
-      maxWidth: segW - 18,
-    });
-  }
+  r.shape.rect(x, y, w, 38, {
+    fill: fills[index % fills.length],
+    outline: null,
+    width: 0,
+  });
+  r.text(text, x + w / 2, y + 20, {
+    size: 22,
+    weight: 800,
+    align: 'center',
+    baseline: 'middle',
+    color: palette.textMuted,
+    maxWidth: w - 28,
+  });
 }
 
 /**
@@ -323,8 +304,14 @@ export function drawStadium(r, view, time) {
     }
   }
 
-  drawAdBoards(r, PITCH_TOP - 38, TOP_ADS, 0, true);
-  drawAdBoards(r, PITCH_BOTTOM + 10, BOTTOM_ADS, 2);
+  // Top boards sit either side of the score pill, with a clear
+  // 80 px gap on each side; bottom boards span the full width.
+  drawAdBoard(r, 170, 410, PITCH_TOP - 46, TOP_ADS[0], 0);
+  drawAdBoard(r, 1340, 410, PITCH_TOP - 46, TOP_ADS[1], 3);
+  const bottomW = 387;
+  BOTTOM_ADS.forEach((text, index) => {
+    drawAdBoard(r, 170 + index * (bottomW + 10), bottomW, PITCH_BOTTOM + 8, text, index + 1);
+  });
 }
 
 /**
