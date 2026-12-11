@@ -176,6 +176,11 @@ export function createClientSync({ room, clock = null, game = null, myId, hostId
       presses: converted.presses,
       viewTick,
     };
+    // Local-judgment games attach freshly judged hits (and held lanes) to
+    // the raw input; they ride along unchanged and count as a change, so
+    // a hit is uploaded on the next send instead of the 50 ms heartbeat.
+    if (converted.input.hits !== undefined) raw.hits = converted.input.hits;
+    if (converted.input.lanes !== undefined) raw.lanes = converted.input.lanes;
     const sample = { seq: null, input: converted.input };
     pendingInputs.push(sample);
     if (pendingInputs.length > MAX_PENDING) {

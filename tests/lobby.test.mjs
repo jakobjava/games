@@ -522,6 +522,7 @@ test('registry metadata matches the loaded game modules', async () => {
     fuse: ['simple', '2d'],
     marble: ['skill', '3d'],
     football: ['skill', '2d'],
+    beat: ['skill', '2d'],
   };
   for (const entry of registryGames) {
     assert.deepEqual([entry.kind, entry.dimension], expectedKinds[entry.id]);

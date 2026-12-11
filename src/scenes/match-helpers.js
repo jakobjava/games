@@ -95,6 +95,23 @@ export function copyTeams(teams) {
 }
 
 /**
+ * The clock handed to games: the synced host clock online, the local
+ * performance clock offline. Rhythm games (localJudge) need it to judge
+ * presses against the shared song start on their own machine.
+ * @param {object} session - The match session.
+ * @returns {{hostNow: Function}} A milliseconds clock on the host basis.
+ */
+export function sessionClock(session) {
+  if (session && session.netSetup && session.netSetup.clock
+    && typeof session.netSetup.clock.hostNow === 'function') {
+    return session.netSetup.clock;
+  }
+  return {
+    hostNow: () => (typeof performance !== 'undefined' ? performance.now() : 0),
+  };
+}
+
+/**
  * Build the render context handed to a game's render and onEvent.
  * @param {object} session - The match session.
  * @returns {object} The render context, with the local player's current
@@ -109,7 +126,44 @@ export function renderContext(session) {
     players: session.participants,
     teams: session.teams,
     input: session.isParticipant ? session.currentInput : null,
+    clock: sessionClock(session),
+    startAt: session.netSetup ? session.netSetup.startAt : null,
+    settings: session.settings || {},
   };
+}
+
+/**
+ * Let a local-judgment game stamp its freshly judged hits (and held lanes)
+ * onto the local player's input for this tick, before it is uploaded or
+ * stepped. Games without `localJudge` are untouched. The game hook is
+ * cosmetic for the frame loop: a throwing hook loses one tick of hits,
+ * never the match.
+ * @param {object} session - The match session.
+ * @param {object} input - The tick or raw input being sent this tick.
+ * @param {object} view - The current view (host/offline) or last snapshot.
+ * @returns {object} The input, with hits attached when the game adds them.
+ */
+export function prepareLocalInput(session, input, view) {
+  const game = session && session.game;
+  if (!game || game.localJudge !== true || typeof game.prepareLocalInput !== 'function' || !input) {
+    return input;
+  }
+  try {
+    const prepared = game.prepareLocalInput(input, {
+      clock: sessionClock(session),
+      myId: session.myId,
+      mode: session.mode,
+      players: session.participants,
+      teams: session.teams,
+      settings: session.settings || {},
+      view,
+      time: session.simulation ? session.simulation.time : 0,
+    });
+    return prepared || input;
+  } catch (error) {
+    console.warn('Game prepareLocalInput failed:', error);
+    return input;
+  }
 }
 
 /**
@@ -357,6 +411,24 @@ export function drawPhaseOverlay(session, renderer, view) {
       time: session.elapsed,
       alpha: ease.outCubic(clamp(session.phaseTime / 0.25, 0, 1)),
     });
+    // A game may add its own extras on the intro card (for example a
+    // rhythm game's audio-offset calibration hint and screen).
+    if (game && typeof game.drawIntroExtra === 'function') {
+      try {
+        game.drawIntroExtra(renderer, {
+          time: session.elapsed,
+          phaseTime: session.phaseTime,
+          myId,
+          mode,
+          players: participants,
+          teams,
+          clock: sessionClock(session),
+          input: session.isParticipant ? session.currentInput : null,
+        });
+      } catch (error) {
+        console.warn('Game drawIntroExtra failed:', error);
+      }
+    }
   } else if (session.phase === 'countdown') {
     const stepInfo = countdownStep(session.phaseTime);
     drawCountdown(renderer, stepInfo.label, stepInfo.progress);

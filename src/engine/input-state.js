@@ -58,6 +58,37 @@ function pressesFrom(source) {
 }
 
 /**
+ * Sanitize the optional local-judgment hits of a rhythm game: an array of
+ * `[noteIndex, offsetMs]` pairs. Returns undefined when the source carries
+ * no hits array, so ordinary inputs keep their exact shape.
+ * @param {*} value - The raw hits value.
+ * @returns {Array<Array<number>>|undefined} Cleaned hit pairs, or undefined.
+ */
+export function sanitizeHits(value) {
+  if (!Array.isArray(value)) return undefined;
+  const hits = [];
+  for (const entry of value.slice(0, 32)) {
+    if (!Array.isArray(entry)) continue;
+    const index = entry[0];
+    const offset = entry[1];
+    if (typeof index !== 'number' || !Number.isFinite(index) || index < 0) continue;
+    if (typeof offset !== 'number' || !Number.isFinite(offset)) continue;
+    hits.push([Math.trunc(index), Math.round(offset)]);
+  }
+  return hits;
+}
+
+/**
+ * Sanitize the optional held-lanes flags of a rhythm game (four lanes).
+ * @param {*} value - The raw lanes value.
+ * @returns {Array<boolean>|undefined} Four booleans, or undefined.
+ */
+export function sanitizeLanes(value) {
+  if (!Array.isArray(value) || value.length < 4) return undefined;
+  return [value[0] === true, value[1] === true, value[2] === true, value[3] === true];
+}
+
+/**
  * Create a complete, empty player input.
  * @returns {{move: {x: number, y: number}, aim: {x: number, y: number}, look: {yaw: number, pitch: number}, down: object, pressed: object}} A fresh empty input.
  */
@@ -111,16 +142,20 @@ export function rawToTickInput(raw, lastPresses) {
   for (const button of BUTTONS) {
     pressed[button] = presses[button] > previousPresses[button];
   }
-  return {
-    input: {
-      move: vectorFrom(safeRaw.move, true),
-      aim: vectorFrom(safeRaw.aim, false),
-      look: lookFrom(safeRaw.look),
-      down: buttonsFrom(safeRaw.buttons),
-      pressed,
-    },
-    presses,
+  const tickInput = {
+    move: vectorFrom(safeRaw.move, true),
+    aim: vectorFrom(safeRaw.aim, false),
+    look: lookFrom(safeRaw.look),
+    down: buttonsFrom(safeRaw.buttons),
+    pressed,
   };
+  // Rhythm games (localJudge) carry judged hits and held lanes through the
+  // same pipeline; only present when the sender provided them.
+  const hits = sanitizeHits(safeRaw.hits);
+  if (hits !== undefined) tickInput.hits = hits;
+  const lanes = sanitizeLanes(safeRaw.lanes);
+  if (lanes !== undefined) tickInput.lanes = lanes;
+  return { input: tickInput, presses };
 }
 
 /**
@@ -130,11 +165,16 @@ export function rawToTickInput(raw, lastPresses) {
  */
 export function sanitizeInput(input) {
   const safeInput = isObject(input) ? input : {};
-  return {
+  const cleaned = {
     move: vectorFrom(safeInput.move, true),
     aim: vectorFrom(safeInput.aim, false),
     look: lookFrom(safeInput.look),
     down: buttonsFrom(safeInput.down),
     pressed: buttonsFrom(safeInput.pressed),
   };
+  const hits = sanitizeHits(safeInput.hits);
+  if (hits !== undefined) cleaned.hits = hits;
+  const lanes = sanitizeLanes(safeInput.lanes);
+  if (lanes !== undefined) cleaned.lanes = lanes;
+  return cleaned;
 }
