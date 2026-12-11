@@ -197,7 +197,7 @@ export function onRaceEvent(r, event, ctx) {
   if (!r || !event || typeof event.type !== 'string') return;
   const data = event.data && typeof event.data === 'object' ? event.data : {};
   const myId = ctx && ctx.myId;
-  const mine = data.playerId === myId || data.otherId === myId;
+  const mine = data.playerId === myId || data.otherId === myId || data.bodyId === myId;
   const burst = (x, y, opts) => {
     if (r.particles && typeof r.particles.burst === 'function'
       && typeof x === 'number' && typeof y === 'number') {
@@ -249,6 +249,38 @@ export function onRaceEvent(r, event, ctx) {
       speed: [110, 260], size: [3, 6], life: [0.2, 0.4],
     });
     shake(0.11);
+  } else if (event.type === 'explode') {
+    playRoutine('propBoom', { mine, x: data.x, y: data.y, volume: 0.9 });
+    burst(data.x, data.y, {
+      count: 26,
+      colors: [palette.lava, palette.accent, palette.text, palette.props.danger],
+      shape: 'spark',
+      speed: [220, 560],
+      size: [4, 9],
+      life: [0.3, 0.6],
+    });
+    shake(0.28);
+  } else if (event.type === 'teleport') {
+    playRoutine('propTeleport', { mine, x: data.x, y: data.y, volume: 0.7 });
+    burst(data.x, data.y, {
+      count: 16,
+      colors: [palette.props.travel, palette.text],
+      shape: 'star',
+      speed: [120, 320],
+      size: [4, 8],
+      life: [0.25, 0.45],
+    });
+    if (data.bodyId) noteKartBump(data.bodyId, effectNow);
+  } else if (event.type === 'propHit') {
+    if (data.kind === 'fuse') {
+      playRoutine('propFuse', { mine, x: data.x, y: data.y, volume: 0.5 });
+    } else if (data.kind === 'bumper') {
+      playRoutine('propBoing', { mine, x: data.x, y: data.y, volume: 0.65 });
+      if (data.bodyId) noteKartBump(data.bodyId, effectNow);
+    } else if (data.kind === 'spinner') {
+      playRoutine('propClunk', { mine, x: data.x, y: data.y, volume: 0.6 });
+      if (data.bodyId) noteKartBump(data.bodyId, effectNow);
+    }
   } else if (event.type === 'lap') {
     if (mine) {
       sfx.play('pickup', { volume: 0.5 });

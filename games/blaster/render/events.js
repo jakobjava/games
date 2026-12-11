@@ -2,6 +2,7 @@ import { clamp, wrapAngle } from '../../../src/engine/math.js';
 import { colorFor } from '../../../src/gfx/palette.js';
 import { sfx } from '../../../src/audio/sfx.js';
 import { kickAvatarBlaster } from './avatars.js';
+import { handlePropEvent, propPos } from './prop-events.js';
 
 // One soft, low-to-mid sound per blaster, played well below the old levels
 // so minutes of eight-bot combat stay listenable; distant shots are scaled
@@ -18,6 +19,7 @@ const WEAPON_LABELS = {
   boomer: 'Boomer',
   longshot: 'Longshot',
   pop: 'Pop pistol',
+  barrel: 'Explosive barrel',
 };
 
 /**
@@ -52,7 +54,7 @@ export function colorOfPlayer(ctx, id, r) {
  * @param {object} [opts] - Base volume, pitch and dull flag.
  * @returns {void}
  */
-function playAt(rig, name, x, z, opts = {}) {
+export function playAt(rig, name, x, z, opts = {}) {
   let volume = opts.volume === undefined ? 0.9 : opts.volume;
   let pitch = opts.pitch || 1;
   let pan = 0;
@@ -319,17 +321,21 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
   }
 
   if (type === 'pickup') {
+    const overcharged = data.item === 'overcharge';
     if (rig) {
       rig.effects.spawnBurst(data.x || 0, (data.y || 0) + 0.8, data.z || 0, {
-        color: 'success',
-        count: 8,
+        color: overcharged ? 'accent' : 'success',
+        count: overcharged ? 12 : 8,
         speed: [0.5, 1.6],
         life: [0.35, 0.6],
         size: [0.05, 0.1],
         gravity: -1,
         up: 1.6,
       });
-      rig.effects.spawnRing(data.x || 0, data.y || 0, data.z || 0, 'success', 1.6);
+      rig.effects.spawnRing(
+        data.x || 0, data.y || 0, data.z || 0,
+        overcharged ? 'accent' : 'success', overcharged ? 2.4 : 1.6,
+      );
     }
     if (data.playerId === mine) {
       sfx.play('pickup', { volume: 0.75 });
@@ -338,6 +344,14 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
   }
 
   if (type === 'respawn') {
+    // Library props reuse this event name for crate/barrel respawns.
+    if (data.propId && data.propType) {
+      const pos = propPos(rig, data);
+      if (rig) {
+        rig.effects.spawnRing(pos.x, pos.y, pos.z, 'success', 1.4);
+      }
+      return;
+    }
     if (rig) {
       rig.effects.spawnRing(data.x || 0, data.y || 0, data.z || 0, colorOfPlayer(ctx, data.playerId, r), 2);
     }
@@ -408,5 +422,8 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
     if (data.playerId === mine) {
       sfx.play('bounce', { volume: 0.6, pitch: 1.1 });
     }
+    return;
   }
+
+  handlePropEvent(rig, event, ctx);
 }

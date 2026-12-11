@@ -4,6 +4,7 @@
 // the walls and gates are.
 
 import { segmentIntersect } from '../../src/engine/collide.js';
+import { pointInProp, propsAtPoint, surfaceAt as propsSurfaceLib } from '../../src/props/index.js';
 import { KART_RADIUS } from './kart.js';
 import { SURFACES, distanceToPolyline, nearestOnTrack, sampleAtDistance } from './track.js';
 
@@ -66,6 +67,30 @@ export function surfaceAt(track, x, y, hint) {
     shortcut: null,
     nearest,
   };
+}
+
+/**
+ * Kart surface imposed by a props surface zone or pit at a point.
+ * Ice, mud and water props report through the library query; a pit
+ * (a lava pool or a gap a jump pad clears) slows grounded karts like
+ * the lava surface. Returns null on plain ground.
+ * @param {Array<object>} props - Live props from the library.
+ * @param {number} x - Point x.
+ * @param {number} y - Point y.
+ * @returns {?{surface: string, props: object}} Kart surface info.
+ */
+export function propSurfaceAt(props, x, y) {
+  if (!Array.isArray(props) || props.length === 0) return null;
+  const zone = propsSurfaceLib(props, x, y);
+  if (zone && SURFACES[zone.type]) {
+    return { surface: zone.type, props: SURFACES[zone.type] };
+  }
+  for (const prop of propsAtPoint(props, x, y)) {
+    if (prop.type === 'pit' && pointInProp(prop, x, y, false, 0)) {
+      return { surface: 'lava', props: SURFACES.lava };
+    }
+  }
+  return null;
 }
 
 /**

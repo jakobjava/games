@@ -87,6 +87,9 @@ export function updatePose(kart, now) {
   }
   pose.wasAirborne = pose.airborne;
   pose.airborne = (kart.h || 0) > 0;
+  // Remember the longest hop of this flight (driver hops and jump-pad
+  // launches differ) so the lift arc scales to the flight actually taken.
+  pose.maxHop = pose.airborne ? Math.max(pose.maxHop || 0, kart.h || 0) : 0;
   if (pose.seen && pose.wasAirborne && !pose.airborne) pose.landAt = now;
   pose.x = kart.x;
   pose.y = kart.y;

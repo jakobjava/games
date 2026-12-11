@@ -102,16 +102,46 @@ export const frostYard = {
     { x: 22, y: 0, z: -14 },
     { x: 8, y: 0, z: 16 },
   ],
-  healthPacks: [
-    { x: 5, y: 1, z: 5 },
-    { x: -8, y: 2.5, z: -24 },
-    { x: -8, y: 2.5, z: 24 },
-    { x: 25, y: 0, z: 25 },
-  ],
-  jumpPads: [
-    { x: -8, y: 0, z: -14, yaw: 0 },
-    { x: 8, y: 0, z: 14, yaw: Math.PI },
-    { x: -11, y: 0, z: 1, yaw: Math.PI / 2 },
+  propDefs: [
+    // Overcharge on the frozen fountain deck; health on the north and
+    // south snow decks and in the south-east corner.
+    { type: 'pedestal', id: 'overcharge', x: 5, y: 1, z: 5, item: 'overcharge', respawn: 16 },
+    { type: 'pedestal', id: 'healthNorth', x: -8, y: 2.5, z: -24, item: 'health', respawn: 12 },
+    { type: 'pedestal', id: 'healthSouth', x: -8, y: 2.5, z: 24, item: 'health', respawn: 12 },
+    { type: 'pedestal', id: 'healthSe', x: 25, y: 0, z: 25, item: 'health', respawn: 12 },
+    // Jump pads flight onto the north deck, the south deck and the
+    // west platform.
+    {
+      type: 'jumpPad', id: 'padNorthDeck', x: -8, y: 0, z: -14, angle: -Math.PI / 2,
+      power: 6, vy: 13, land: { x: -8, y: 2.5, z: -20.5 },
+    },
+    {
+      type: 'jumpPad', id: 'padSouthDeck', x: 4, y: 0, z: 13, angle: Math.PI / 2,
+      power: 6, vy: 13, land: { x: 4, y: 2.5, z: 21 },
+    },
+    {
+      type: 'jumpPad', id: 'padWestPlatform', x: -13, y: 0, z: 1, angle: Math.PI,
+      power: 6, vy: 13, land: { x: -20, y: 2, z: 1 },
+    },
+    // Portals join the east and west ground lanes.
+    { type: 'teleporter', id: 'tpEast', x: 22, y: 0, z: -14, link: 'frostPair' },
+    { type: 'teleporter', id: 'tpWest', x: -22, y: 0, z: 14, link: 'frostPair' },
+    // Barrels at the fountain ramps and the east platform approach.
+    { type: 'barrel', id: 'barrelFountain', x: 5, y: 0, z: 11, blastRadius: 4.4, push: 10, respawn: 8 },
+    { type: 'barrel', id: 'barrelNorthRamp', x: 5, y: 0, z: -11, blastRadius: 4.4, push: 10, respawn: 8 },
+    { type: 'barrel', id: 'barrelEastRamp', x: 11, y: 0, z: -1, blastRadius: 4.4, push: 10, respawn: 8 },
+    // Breakable supply crates in the open lanes.
+    { type: 'crate', id: 'crateWest', x: -8, y: 0, z: 12, w: 2.2, h: 1.15, d: 2.2, hp: 3, respawn: 8 },
+    { type: 'crate', id: 'crateEast', x: 12, y: 0, z: 10, w: 2.2, h: 1.15, d: 2.2, hp: 3, respawn: 8 },
+    // The switch outside the hedge maze opens its entrance gate.
+    { type: 'switch', id: 'switchGate', x: 19, y: 0, z: 10, link: 'hedgeGate', reset: 6 },
+    { type: 'gate', id: 'gateHedge', x: 19, y: 0, z: 15, angle: 0, w: 4.8, link: 'hedgeGate' },
+    // An ice ferry rides from the east platform to the north deck
+    // across the north-east corner.
+    {
+      type: 'movingBlock', id: 'ferryFrost', x: 22, y: 1.1, z: -6.5,
+      x2: 19, y2: 1.6, z2: -19, w: 3, h: 0.9, d: 2.4, period: 9, phase: 0.35,
+    },
   ],
   highPoints: [
     { x: 5, y: 1, z: -5 },

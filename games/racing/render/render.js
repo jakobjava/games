@@ -13,6 +13,7 @@ import { drawTrackTiles } from './track-cache.js';
 import { cameraViewRect, getTrackExtras, themeForTrack } from './track.js';
 import { drawTrackDynamics } from './pads.js';
 import { drawElevated } from './track-paint.js';
+import { drawRaceProps, trackPropsForView } from './props-draw.js';
 import { updateEngineHum } from './engine-sound.js';
 
 export { onRaceEvent } from './effects.js';
@@ -72,19 +73,26 @@ export function renderRace(r, view, ctx) {
     });
   }
   drawTrackTiles(r, track, extras, viewRect);
-  // Layered crossings: ground pads, skids and karts first, then the
-  // raised road over them (hiding whatever passes beneath), then the
-  // raised pads and karts on top of it.
+  // Layered crossings: ground props, pads, skids and karts first, then
+  // the raised deck over them (hiding whatever passes beneath), then
+  // the raised props, pads and karts on top of it. Solid ground props
+  // (wrecking balls, spinners, bumpers) draw after the ground karts
+  // so a kart behind one is properly hidden.
+  const raceProps = trackPropsForView(track, view.props);
+  drawRaceProps(r, raceProps, viewRect, now, 0, false);
   drawTrackDynamics(r, extras, viewRect, now, 0);
   updateSkids(view, now);
   drawSkids(r, now, 0);
   drawKarts(r, view, ctx, now, 0);
+  drawRaceProps(r, raceProps, viewRect, now, 0, true);
   if (r.ctx && typeof r.ctx.save === 'function') {
     drawElevated(r.ctx, extras, themeForTrack(track), viewRect);
   }
+  drawRaceProps(r, raceProps, viewRect, now, 1, false);
   drawSkids(r, now, 1);
   drawTrackDynamics(r, extras, viewRect, now, 1);
   drawKarts(r, view, ctx, now, 1);
+  drawRaceProps(r, raceProps, viewRect, now, 1, true);
   drawUnderBridgeSilhouette(r, view, ctx, extras, now);
 
   const mine = ctx && ctx.myId

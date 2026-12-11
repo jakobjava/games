@@ -14,11 +14,11 @@ picked, it gets a design doc in `docs/games/<id>.md`.
 | Blaster Arena (FPS) | skill | 3D | ffa, teams (TDM) | playable (first version; needs an online playtest) |
 | Drift Derby (top-down kart racing) | skill | 2D | ffa, teams | playable |
 | Junk Tower (stack odd objects from a crane, tallest wins) | simple | 2D | ffa, teams | playable |
-
 | Bean Football | skill | 2D | teams | designed (`docs/games/football.md`) |
 | Thruster Rush (tap-to-thrust space race, the screen follows the leader) | simple | 2D | ffa, teams | designed |
 | Hook Rush (swing race on hooks) | skill | 2D | ffa, teams | designed |
 | Beat Battle (four-lane rhythm game, generated music) | skill | 2D | ffa, teams | designed |
+
 ## Next candidates
 
 | Game | Kind | Dim | Modes | Pitch |
