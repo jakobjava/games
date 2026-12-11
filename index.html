@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Game Night</title>
+    <link rel="stylesheet" href="shared/style.css" />
+    <style>
+      main {
+        max-width: 560px;
+        margin: 0 auto;
+        padding: 3rem 1rem;
+      }
+      ul {
+        display: grid;
+        gap: 0.6rem;
+        padding: 0;
+        list-style: none;
+      }
+      li a {
+        display: block;
+        padding: 1rem 1.2rem;
+        border-radius: var(--radius);
+        background: var(--panel);
+        color: var(--text);
+        font-weight: 600;
+        text-decoration: none;
+      }
+      li a:hover {
+        background: var(--panel-2);
+      }
+      .muted {
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>🎲 Game Night</h1>
+      <p class="muted">Pick a game, create a room and send the link to your friends.</p>
+      <ul>
+        <!-- games:start (new-game.sh adds games here) -->
+        <!-- games:end -->
+      </ul>
+      <p class="muted"><a href="template/">Connection test</a></p>
+    </main>
+  </body>
+</html>
