@@ -40,7 +40,7 @@ else
   task=${1:-}
   [[ -f $task ]] || { echo "usage: $0 <task-file> [\"extra instructions\"]" >&2; exit 1; }
   label=$(basename "$task" .md)
-  prompt="Implement the task described in $task. First read AGENTS.md and every document the task lists, and follow AGENTS.md strictly. Finish with the report in the format AGENTS.md section 7 requires.${2:+ $2}"
+  prompt="Implement the task described in $task. First read AGENTS.md and every document the task lists, and follow AGENTS.md strictly. Finish with the report in the format AGENTS.md section 8 requires.${2:+ $2}"
 fi
 
 # An empty global config dir: only this repo's opencode.json applies (which pins

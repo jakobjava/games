@@ -91,7 +91,18 @@ every game (see `docs/game-contract.md`):
    scoring, bot behavior.
 6. Pass `node tools/check-game.mjs <id>` once that tool exists.
 
-## 7. Before you finish
+## 7. Tools and screenshots
+
+1. Always run long-running or possibly hanging commands with a timeout, for example
+   `timeout 60 firefox ...` and `timeout 120 node ...`. Never wait on a background
+   process without a time limit.
+2. Screenshots: start the server in the background, then run
+   `timeout 45 firefox --headless --no-remote --profile "$(mktemp -d)" --window-size=1600,900 --screenshot out.png <url>`.
+   If it times out, try once more, then continue and mention it in the report. Do not
+   get stuck on screenshots.
+3. Stop every server or browser you started before you finish.
+
+## 8. Before you finish
 
 1. Run every check the task lists and fix every failure.
 2. Search the files you changed for emojis, `Math.random`, `console.log` and color
