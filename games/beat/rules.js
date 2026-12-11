@@ -10,7 +10,17 @@ import { DIFFICULTIES, getChart, gradeForOffset } from './chart.js';
 import { GRADE_POINTS, HOLD_POINTS, WINDOW_MS, comboMultiplier } from './judge.js';
 
 const GRADE_INDEX = { perfect: 1, great: 2, good: 3, miss: 4 };
-const GRACE_SEC = 0.75;
+// The song plays out a fraction past its nominal end so the last
+// notes and hold tails can expire honestly, then the finale begins.
+const PLAY_END_GRACE_SEC = 0.25;
+/** Settle after the song: the final chord rings while scores freeze. */
+export const FINALE_SETTLE_SEC = 1.4;
+/** When the last-to-first reveal begins, in seconds (the settle). */
+export const FINALE_REVEAL_SEC = FINALE_SETTLE_SEC;
+/** When the winner's moment lands in the finale, in seconds. */
+export const FINALE_WINNER_SEC = 5.4;
+/** Total finale length in seconds (settle plus reveal, within budget). */
+export const FINALE_SECONDS = 7;
 
 /**
  * Resolve the lobby settings into a song and difficulty.
@@ -78,6 +88,10 @@ export function setupRound(ctx) {
     // scene stamps the shared start here (see match.js); 0 until then.
     songStart: 0,
     time: 0,
+    phase: 'play',
+    finaleTime: 0,
+    finaleStart: 0,
+    finalOrder: [],
     playerIds: ctx.players.map((player) => player.id),
     players,
   };
@@ -207,21 +221,43 @@ function lanesOf(input) {
 }
 
 /**
+ * Player ids best first: score, then perfects, then greats. The
+ * order is stable in participant order so every machine agrees.
+ * @param {object} state - The game state.
+ * @returns {Array<string>} Ordered player ids.
+ */
+export function rankingOrder(state) {
+  return [...state.playerIds].sort((a, b) => {
+    const ra = state.players[a];
+    const rb = state.players[b];
+    return (rb.score - ra.score) || (rb.perfect - ra.perfect) || (rb.great - ra.great);
+  });
+}
+
+/**
  * Advance the round by one tick: apply every player's judgments
  * (humans judged locally, bots judged from the chart through the
- * same path) and expire what nobody hit.
+ * same path) and expire what nobody hit. When the song is done the
+ * round enters its finale: inputs are ignored from then on, the
+ * records are frozen, and only the finale clock advances.
  * @param {object} state - The game state.
  * @param {object} inputs - Sanitized inputs by player id.
  * @param {object} ctx - The simulation context.
  * @returns {void}
  */
 export function stepRound(state, inputs, ctx) {
+  state.time = ctx.time;
+  if (state.phase === 'finale') {
+    state.finaleTime += ctx.dt;
+    return;
+  }
   const chart = getChart(state.songId, state.difficulty, state.chartSeed);
   const longIndices = [];
+  let chartEnd = state.duration;
   chart.notes.forEach((note, index) => {
     if (note.dur > 0) longIndices.push(index);
+    chartEnd = Math.max(chartEnd, note.end);
   });
-  state.time = ctx.time;
   for (const player of ctx.players) {
     const record = state.players[player.id];
     if (!record) continue;
@@ -230,15 +266,23 @@ export function stepRound(state, inputs, ctx) {
     applyHits(record, chart, input.hits, ctx.time);
     expireNotes(record, chart, longIndices, ctx.time);
   }
+  // Play ends once every note and hold tail has expired: the nominal
+  // duration plus grace, and at least past the last hold's end.
+  if (ctx.time >= Math.max(state.duration + PLAY_END_GRACE_SEC, chartEnd + 0.35)) {
+    state.phase = 'finale';
+    state.finaleTime = 0;
+    state.finaleStart = ctx.time;
+    state.finalOrder = rankingOrder(state);
+  }
 }
 
 /**
- * Whether the song (plus a small grace for the last notes) is done.
+ * Whether the finale (settle plus reveal) has finished.
  * @param {object} state - The game state.
  * @returns {boolean} True when the round is over.
  */
 export function isRoundOver(state) {
-  return state.time >= state.duration + GRACE_SEC;
+  return state.phase === 'finale' && state.finaleTime >= FINALE_SECONDS;
 }
 
 /**
@@ -264,11 +308,7 @@ export function accuracyOf(record, noteCount) {
 export function computeResults(state, ctx) {
   const chart = getChart(state.songId, state.difficulty, state.chartSeed);
   const nameOf = new Map(ctx.players.map((player) => [player.id, player.name]));
-  const sorted = [...state.playerIds].sort((a, b) => {
-    const ra = state.players[a];
-    const rb = state.players[b];
-    return (rb.score - ra.score) || (rb.perfect - ra.perfect) || (rb.great - ra.great);
-  });
+  const sorted = rankingOrder(state);
   const ranking = [];
   for (const id of sorted) {
     const record = state.players[id];
@@ -374,7 +414,10 @@ export function makeView(state) {
   const scores = {};
   for (const entry of players) scores[entry.id] = entry.score;
   return {
-    phase: 'play',
+    phase: state.phase || 'play',
+    finaleTime: Math.round((state.finaleTime || 0) * 100) / 100,
+    finaleStart: Math.round((state.finaleStart || 0) * 100) / 100,
+    finalOrder: state.phase === 'finale' ? (state.finalOrder || []).slice() : [],
     songId: state.songId,
     difficulty: state.difficulty,
     chartSeed: state.chartSeed,

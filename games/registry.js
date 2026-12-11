@@ -428,6 +428,7 @@ export const games = [
     roundSeconds: 110,
     kind: 'skill',
     dimension: '2d',
+    ownTimer: true,
     settings: [
       {
         key: 'song',

@@ -32,6 +32,10 @@ export default {
   dimension: '2d',
   camera: 'fixed',
   localJudge: true,
+  // The game runs its own settle-and-reveal finale (see finale.js).
+  finale: true,
+  // The HUD draws the song progress and time left itself.
+  ownTimer: true,
   controls: [
     { input: 'D', label: 'Lane 1' },
     { input: 'F', label: 'Lane 2' },

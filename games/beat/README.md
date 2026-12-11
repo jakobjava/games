@@ -67,6 +67,30 @@ Pressing C on the intro card opens the calibration screen: tap
 D/F/J/K along with a click track (about eight taps) and the median
 error is saved in the browser as your audio offset.
 
+## Look and finale
+
+The highway is big in the centre: four lanes in four colours, and
+the notes are chunky gems shaped per lane (circle, triangle,
+square, diamond), so lanes read by shape too. Scrolling beat and
+bar lines help aim taps, holds have striped bodies with a tail cap,
+and hits burst into stars with a judgment word (Perfect, Great,
+Good, Hold, Miss) over the hit line. The other players dance on
+the side stages: they hop and sway on the beat, bigger the better
+they are playing (long combos dance high; a fresh miss slumps for
+a beat), with their score and combo underneath. Your own avatar
+dances front and centre under the highway, marked as you. The
+backdrop light swells once per beat only (a smooth pulse, never a
+faster flash). The HUD shows your score, combo multiplier and
+accuracy (top left), the song title with progress and time left
+(top centre), and your current place against the leader (top
+right).
+
+When the song ends, the final chord rings out through a short
+settle, the "Time!" banner pops, and the places are revealed last
+to first with scores counting up. The winner then gets a spotlight,
+confetti and a solo-dance moment in the centre of the stage. In
+teams the reveal shows team average accuracy instead.
+
 ## Scoring
 
 - Perfect 300, great 200, good 100, miss 0, times the combo

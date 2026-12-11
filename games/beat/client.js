@@ -20,6 +20,12 @@ export const beatClient = {
   judge: null,
   judgeKey: '',
   musicKey: '',
+  finaleKey: '',
+  finaleCueKey: '',
+  finaleCueIndex: -1,
+  lastFxAt: 0,
+  fxSeen: {},
+  fxKey: '',
   clockFn: null,
   savedOffsetMs: loadOffsetMs(),
   lastFeedback: null,
@@ -134,6 +140,12 @@ export function destroyBeatClient() {
   beatClient.judge = null;
   beatClient.judgeKey = '';
   beatClient.musicKey = '';
+  beatClient.finaleKey = '';
+  beatClient.finaleCueKey = '';
+  beatClient.finaleCueIndex = -1;
+  beatClient.fxSeen = {};
+  beatClient.fxKey = '';
+  beatClient.lastFxAt = 0;
   beatClient.eventQueue = [];
   beatClient.lastFeedback = null;
   beatClient.introPending = false;
@@ -185,6 +197,16 @@ export function ensureBeatMusic(view, ctx) {
   if (beatClient.calibration.isActive()) return;
   if (!view || !view.songId || !view.songStart) return;
   syncJudge(view);
+  // The finale begins: ring the song's final chord once (per song
+  // start), replacing the song tail that is still scheduling out.
+  if (view.phase === 'finale') {
+    const finaleKey = `${view.songStart}|${view.songId}`;
+    if (beatClient.finaleKey !== finaleKey
+      && music.playFinaleChord(view.songId)) {
+      beatClient.finaleKey = finaleKey;
+    }
+    return;
+  }
   const key = `${view.songStart}|${view.songId}`;
   if (beatClient.musicKey === key) return;
   const started = music.playSong(view.songId, {

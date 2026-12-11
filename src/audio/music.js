@@ -5,7 +5,7 @@
 // volume with soft envelopes. In Node playback is a silent no-op.
 
 import { sfx } from './sfx.js';
-import { expandSong, getSong, getSongTimeline } from './songs.js';
+import { expandSong, getSong, getSongTimeline, parseChord } from './songs.js';
 import { clamp } from '../engine/math.js';
 
 const LOOKAHEAD_SECONDS = 0.35;
@@ -27,7 +27,7 @@ function midiToFreq(midi) {
  *   audioContextClass (pass null for silence), getVolume (shared volume
  *   reader, defaults to the sfx volume and mute), setTimeoutFn and
  *   clearTimeoutFn (for tests), and a seeded rng for noise buffers.
- * @returns {{playSong: Function, playClicks: Function, stop: Function,
+ * @returns {{playSong: Function, playClicks: Function, playFinaleChord: Function, stop: Function,
  *   playing: boolean, songId: string|null}} The player.
  */
 export function createMusicPlayer(options = {}) {
@@ -402,9 +402,62 @@ export function createMusicPlayer(options = {}) {
     return times;
   }
 
+  /**
+   * Play the song's final chord: the tonic chord in two octaves over
+   * a soft kick and a gentle crash, ringing for a few seconds. Used
+   * when the finale begins; replaces any song playback still running.
+   * @param {string|object} songOrId - Catalog id or song definition.
+   * @returns {boolean} True when the chord was scheduled.
+   */
+  function playFinaleChord(songOrId) {
+    const song = typeof songOrId === 'string' ? getSong(songOrId) : songOrId;
+    if (!song || !ensureContext()) return false;
+    resumeContext();
+    stop();
+    const chord = parseChord((song.progression || ['C'])[0], song.voiceTarget || 62);
+    const rootLow = chord.tones[0] - 12;
+    const gainNode = ctx.createGain();
+    if (gainNode.gain) gainNode.gain.value = clamp(finiteOr(getVolume(), 0.6), 0, 1) * MUSIC_GAIN;
+    gainNode.connect(masterGain);
+    const at = (typeof ctx.currentTime === 'number' ? ctx.currentTime : 0) + 0.02;
+    session = {
+      kind: 'finale', song, events: [], durationSec: 3.2, startAudio: at,
+      gain: gainNode, index: 0, timer: null, atHostMs: 0,
+    };
+    // Deep root, the chord itself, and one octave of sparkle on top.
+    voice(gainNode, {
+      type: 'sine', freq: midiToFreq(rootLow), at, dur: 3, gain: 0.42,
+      attack: 0.02, sustain: 0.7,
+    });
+    for (const midi of chord.tones) {
+      voice(gainNode, {
+        type: song.padType || 'triangle', freq: midiToFreq(midi), at,
+        dur: 3, gain: 0.2, attack: 0.05, sustain: 0.7, filterFreq: 1600,
+      });
+    }
+    for (const midi of chord.tones) {
+      voice(gainNode, {
+        type: song.padType || 'triangle', freq: midiToFreq(midi + 12), at,
+        dur: 2.4, gain: 0.07, attack: 0.08, sustain: 0.6, filterFreq: 2000,
+      });
+    }
+    voice(gainNode, {
+      type: 'sine', freq: 120, freqEnd: 44, at, dur: 0.5, gain: 0.5,
+      attack: 0.002, sustain: 0.25,
+    });
+    noiseVoice(gainNode, {
+      at, dur: 1.5, gain: 0.1, filterType: 'highpass', filterFreq: 5500,
+    });
+    session.timer = setTimeoutFn(() => {
+      if (session && session.kind === 'finale') session = null;
+    }, 4200);
+    return true;
+  }
+
   return {
     playSong,
     playClicks,
+    playFinaleChord,
     stop,
     get playing() {
       return session !== null;
