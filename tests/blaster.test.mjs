@@ -1,10 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSimulation } from '../src/engine/sim.js';
-import { groundHeightAt } from '../src/engine/world3d.js';
+import { aabbOverlapsBlock, groundHeightAt, queryBox } from '../src/engine/world3d.js';
+import { PLAYER_HEIGHT, PLAYER_RADIUS } from '../src/engine/mover3d.js';
 import blaster from '../games/blaster/game.js';
-import { damageForShot } from '../games/blaster/weapons.js';
-import { MAPS, getMapWorld, getMapNav } from '../games/blaster/maps/index.js';
+import {
+  BOOMER_PATTERN, damageForShot, recoilOffset, shotOffsetFor,
+} from '../games/blaster/weapons.js';
+import { CROUCH_HEIGHT } from '../games/blaster/movement.js';
+import { MAPS, getMapWorld, getMapNav, mapById } from '../games/blaster/maps/index.js';
 import { findPath } from '../src/engine/nav3d.js';
 import { palette } from '../src/gfx/palette.js';
 import { handleBlasterEvent } from '../games/blaster/render/events.js';
@@ -155,6 +159,21 @@ function runTicks(sim, ticks, inputsForTick) {
  */
 function speedOf(player) {
   return Math.hypot(player.vel.x, player.vel.z);
+}
+
+/**
+ * Blocks a player body (crouch-aware capsule) overlaps right now.
+ * @param {object} world - The collision world.
+ * @param {object} player - The player state.
+ * @returns {Array<object>} Overlapping blocks.
+ */
+function bodyOverlaps(world, player) {
+  const height = player.crouch ? CROUCH_HEIGHT : PLAYER_HEIGHT;
+  const aabb = {
+    min: { x: player.pos.x - PLAYER_RADIUS, y: player.pos.y, z: player.pos.z - PLAYER_RADIUS },
+    max: { x: player.pos.x + PLAYER_RADIUS, y: player.pos.y + height, z: player.pos.z + PLAYER_RADIUS },
+  };
+  return queryBox(world, aabb).filter((block) => aabbOverlapsBlock(aabb, block));
 }
 
 test('maps have 12 spawns, 4 packs, jump pads and standable points', () => {
@@ -311,6 +330,54 @@ test('damage falls off with range as designed', () => {
   assert.ok(close(damageForShot('longshot', true, 30, 1), 180));
 });
 
+test('first shots are exact and sustained fire follows a fixed pattern', () => {
+  // First shot of every weapon lands on the crosshair, even while moving.
+  for (const weapon of ['zapper', 'boomer', 'longshot', 'pop']) {
+    assert.deepEqual(shotOffsetFor(weapon, 0, 1.3, 0, 1), { x: 0, y: 0 }, weapon);
+  }
+  assert.deepEqual(recoilOffset('longshot', 0, 0, 1), { x: 0, y: 0 });
+  // Boomer pellets form one fixed, repeatable pattern (centre pellet exact).
+  const again = BOOMER_PATTERN.map((entry) => ({ ...entry }));
+  assert.deepEqual(BOOMER_PATTERN, again);
+  assert.equal(new Set(BOOMER_PATTERN.map((o) => `${o.x},${o.y}`)).size, 8);
+  // Zapper sustained fire climbs deterministically and grows while moving.
+  const standing = recoilOffset('zapper', 4, 0);
+  const moving = recoilOffset('zapper', 4, 1);
+  assert.deepEqual(recoilOffset('zapper', 4, 0), standing);
+  assert.ok(standing.y > recoilOffset('zapper', 1, 0).y, 'pattern climbs');
+  assert.ok(moving.y > standing.y, 'moving spray climbs more');
+  assert.ok(recoilOffset('pop', 1, 0).y > 0, 'pop clicks climb a little');
+  // A partly charged Longshot stays exact only at full charge.
+  assert.ok(recoilOffset('longshot', 0, 0, 0.5).y > 0);
+});
+
+test('a held Zapper burst lands fixed shots and recovers after a pause', () => {
+  const sim = makeSim();
+  const shooter = place(sim, 0, { x: 0, y: 0, z: -10 });
+  const target = place(sim, 1, { x: 0, y: 0, z: -20 });
+  settle(sim);
+  const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
+  const look = lookAt(eye, { x: 0, y: 0.9, z: -20 });
+  const burst = runTicks(sim, 30, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.equal(burst.filter((e) => e.type === 'hit').length, 5);
+  assert.equal(target.hp, 40);
+  assert.equal(shooter.recoilIndex, 5);
+  runTicks(sim, 30, () => ({
+    p1: makeInput({ look }),
+    p2: makeInput({}),
+  }));
+  assert.equal(shooter.recoilIndex, 0);
+  runTicks(sim, 1, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.equal(target.hp, 28);
+  assert.equal(shooter.recoilIndex, 1);
+});
+
 test('a body shot and a headshot deal their different damage', () => {
   for (const head of [false, true]) {
     const sim = makeSim();
@@ -407,6 +474,28 @@ test('an empty magazine reloads back to full over the reload time', () => {
   assert.equal(shooter.ammo.zapper, 30);
 });
 
+test('firing an empty blaster clicks once and auto-reloads', () => {
+  const sim = makeSim();
+  const shooter = place(sim, 0, { x: 0, y: 0, z: -10 });
+  shooter.ammo.zapper = 0;
+  const first = runTicks(sim, 1, () => ({
+    p1: makeInput({ primary: true, look: { yaw: 0, pitch: 1 } }),
+    p2: makeInput({}),
+  }));
+  assert.ok(first.some((e) => e.type === 'emptyClick'), 'empty click emitted');
+  assert.ok(shooter.reloadTimer > 0, 'reload started');
+  const held = runTicks(sim, 30, () => ({
+    p1: makeInput({ primary: true, look: { yaw: 0, pitch: 1 } }),
+    p2: makeInput({}),
+  }));
+  assert.equal(held.filter((e) => e.type === 'emptyClick').length, 0);
+  runTicks(sim, 120, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(shooter.ammo.zapper, 30);
+});
+
 test('health regenerates only after 4 seconds without damage', () => {
   const sim = makeSim();
   const player = place(sim, 0, { x: 2, y: 0, z: -8 });
@@ -485,6 +574,26 @@ test('the dead pick a loadout with A/D and it locks in on respawn', () => {
   const results = sim.results();
   assert.deepEqual(results.ranking[0], ['p1']);
   assert.equal(results.bonus.p1, 2);
+});
+
+test('standing up under the rooftops water tank stays crouched until clear', () => {
+  const sim = makeSim();
+  const world = getMapWorld(mapById('rooftops'));
+  const player = place(sim, 0, { x: 23, y: 2.5, z: 23 });
+  // No crouch input: the tank body (bottom at y 3.8, only 1.3 m above the
+  // roof) must keep the player crouched instead of growing into it.
+  for (let tick = 0; tick < 90; tick += 1) {
+    sim.step({
+      p1: makeInput({ move: { x: 0, y: 1 } }),
+      p2: makeInput({}),
+    });
+    sim.drainEvents();
+    assert.equal(bodyOverlaps(world, player).length, 0, `overlap at tick ${tick}`);
+    if (tick === 0) {
+      assert.equal(player.crouch, true, 'forced to stay crouched under the tank');
+    }
+  }
+  assert.equal(player.crouch, false, 'stands once clear of the tank');
 });
 
 test('lag compensation hits where the target was, not where it is now', () => {
@@ -668,6 +777,50 @@ test('every blaster event type is handled with and without a rig', () => {
   assert.equal(calls.swaps, 1, 'my swap animates the viewmodel');
 });
 
+test('own hits stack damage numbers and a knockout fills the eliminated card', () => {
+  const { rig } = fakeRig();
+  const hudState = { hitmarkT: 0, hitmarkHead: false, damageT: 0, damageAngle: 0, hurtT: 0 };
+  const r = { palette };
+  const ctx = {
+    myId: 'p1',
+    mode: 'ffa',
+    players: [
+      { id: 'p1', slot: 0, team: null, name: 'You' },
+      { id: 'p2', slot: 1, team: null, name: 'Pickles' },
+    ],
+  };
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'hit', data: { playerId: 'p2', byId: 'p1', damage: 12, x: 5, y: 1, z: -5 },
+  }, ctx);
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'headshot', data: { playerId: 'p2', byId: 'p1', damage: 18, x: 5, y: 1.5, z: -5 },
+  }, ctx);
+  assert.deepEqual(hudState.dmgNumbers.map((n) => n.value), [12, 18]);
+  assert.equal(hudState.dmgNumbers[1].head, true);
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'ko', data: { playerId: 'p2', byId: 'p1', weapon: 'zapper', x: 5, y: 0, z: -5 },
+  }, ctx);
+  assert.equal(hudState.hitmarkKo, true, 'knockout hitmarker is the big one');
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'ko',
+    data: {
+      playerId: 'p1', byId: 'p2', byName: 'Pickles', remainingHp: 42,
+      weapon: 'longshot', headshot: true, x: 0, y: 0, z: 0,
+    },
+  }, ctx);
+  assert.equal(hudState.eliminated.name, 'Pickles');
+  assert.equal(hudState.eliminated.label, 'Longshot');
+  assert.equal(hudState.eliminated.hp, 42);
+  assert.equal(hudState.eliminated.headshot, true);
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'emptyClick', data: { playerId: 'p1', weapon: 'zapper' },
+  }, ctx);
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'respawn', data: { playerId: 'p1', x: 0, y: 0, z: 0 },
+  }, ctx);
+  assert.equal(hudState.eliminated, null, 'respawn clears the card');
+});
+
 test('a throwing onEvent handler cannot break the match loop', () => {
   const session = {
     game: {
@@ -707,6 +860,42 @@ test('a throwing onEvent handler cannot break the match loop', () => {
   }
   assert.equal(warnings, 1);
   assert.deepEqual(session.hud.lines, ['Hello.']);
+});
+
+test('bots never overlap a solid block on any map over a long run', () => {
+  const difficulties = ['easy', 'normal', 'hard', 'normal', 'hard', 'easy', 'hard', 'normal'];
+  for (const map of MAPS) {
+    const players = difficulties.map((difficulty, index) => ({
+      id: `p${index + 1}`,
+      name: `Bot ${index + 1}`,
+      slot: index,
+      team: null,
+      isBot: true,
+      difficulty,
+    }));
+    const sim = createSimulation(blaster, {
+      players, teams: [], mode: 'ffa', seed: 99, settings: { map: map.id },
+    });
+    const world = getMapWorld(map);
+    // Four minutes of eight-bot combat per map: roam, fight, strafe, slide,
+    // crouch and respawn, checking every body capsule after every tick.
+    for (let tick = 0; tick < 60 * 240; tick += 1) {
+      sim.step();
+      sim.drainEvents();
+      for (const player of sim.state.players) {
+        if (!player.alive) continue;
+        const hits = bodyOverlaps(world, player);
+        assert.equal(
+          hits.length, 0,
+          `${map.id} tick ${sim.tick} ${player.id} overlaps at `
+          + `${player.pos.x.toFixed(2)},${player.pos.y.toFixed(2)},${player.pos.z.toFixed(2)}`
+          + ` crouch=${player.crouch}`,
+        );
+      }
+    }
+    const kos = sim.state.players.reduce((sum, player) => sum + player.kos, 0);
+    assert.ok(kos > 0, `${map.id} bots actually fought (kos=${kos})`);
+  }
 });
 
 test('the view for 8 players stays inside the size budget', () => {

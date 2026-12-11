@@ -294,16 +294,71 @@ function drawKart(r, kart, ctx, now) {
 }
 
 /**
+ * Whether a ground-level kart sits beneath a raised segment, so the
+ * bridge ribbon covers it.
+ * @param {object} kart - The view kart.
+ * @param {object} extras - The track extras.
+ * @returns {boolean} True when a raised segment passes over the kart.
+ */
+export function isUnderElevated(kart, extras) {
+  if (!kart || !extras || !Array.isArray(extras.elevatedSegments)) return false;
+  if (Math.round(typeof kart.lvl === 'number' ? kart.lvl : 0) !== 0) return false;
+  for (const segment of extras.elevatedSegments) {
+    for (const point of segment.points) {
+      const reach = (point.w || 160) + 70;
+      if (Math.hypot(kart.x - point.x, kart.y - point.y) <= reach) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Draw a faint silhouette of the local kart where a bridge hides it, so
+ * its driver can still follow their own kart through the crossing.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} view - The interpolated snapshot.
+ * @param {object} ctx - The render context.
+ * @param {object} extras - The track extras.
+ * @param {number} now - The render time in seconds.
+ * @returns {void}
+ */
+export function drawUnderBridgeSilhouette(r, view, ctx, extras, now) {
+  if (!r || !view || !ctx || !ctx.myId) return;
+  const mine = (view.karts || []).find((kart) => kart.id === ctx.myId);
+  if (!mine || !isUnderElevated(mine, extras)) return;
+  const pulse = 0.55 + 0.2 * Math.sin(now * 5);
+  const ctx2d = r.ctx;
+  ctx2d.save();
+  ctx2d.translate(mine.x, mine.y);
+  ctx2d.rotate(typeof mine.a === 'number' ? mine.a : 0);
+  r.shape.roundRect(-46, -27, 92, 54, 18, {
+    fill: palette.ink, outline: palette.accent, width: 4, alpha: 0.42,
+  });
+  r.shape.line([
+    { x: 18, y: 0 },
+    { x: 58, y: 0 },
+  ], { outline: palette.accent, width: 6, alpha: pulse });
+  ctx2d.restore();
+  r.shape.circle(mine.x, mine.y, 56, {
+    fill: null, outline: palette.accent, width: 4, alpha: pulse * 0.8,
+  });
+}
+
+/**
  * Draw every kart back to front with the local kart last, then the top
  * half of its you-marker above the particle effects when possible.
  * @param {object} r - The renderer drawing kit.
  * @param {object} view - The interpolated snapshot.
  * @param {object} ctx - The render context.
  * @param {number} now - The render time in seconds.
+ * @param {number} [level] - Driving level to draw; omitted draws all.
  * @returns {void}
  */
-export function drawKarts(r, view, ctx, now) {
-  const karts = (view && view.karts) || [];
+export function drawKarts(r, view, ctx, now, level) {
+  const allKarts = (view && view.karts) || [];
+  const karts = (level === undefined || level === null)
+    ? allKarts
+    : allKarts.filter((kart) => Math.round(typeof kart.lvl === 'number' ? kart.lvl : 0) === level);
   const others = karts
     .filter((kart) => !ctx || kart.id !== ctx.myId)
     .sort((first, second) => first.y - second.y);

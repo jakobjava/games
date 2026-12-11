@@ -196,14 +196,16 @@ function drawStartLine(ctx, extras) {
 /**
  * Raised segments drawn as layered road over whatever passes beneath:
  * a soft shadow, parapet band, road surface and edge lines. This is
- * what sells bridges, flyovers and crests over the flat ribbon.
+ * what sells bridges, flyovers and crests over the flat ribbon. It is
+ * painted every frame between the ground and raised karts (never into
+ * the static tiles), so a kart under a bridge is hidden by it.
  * @param {object} ctx - The 2D context to draw with.
  * @param {object} extras - The track extras.
  * @param {object} theme - The track theme.
- * @param {object} tile - The tile rectangle.
+ * @param {object} tile - The view rectangle to cull against.
  * @returns {void}
  */
-function drawElevated(ctx, extras, theme, tile) {
+export function drawElevated(ctx, extras, theme, tile) {
   for (const segment of extras.elevatedSegments || []) {
     if (!nearTile(tile, segment.midX, segment.midY, 700)) continue;
     const points = segment.points;
@@ -311,6 +313,5 @@ export function paintTrackTile(ctx, track, extras, tile) {
   drawShortcutEdges(ctx, extras);
   drawGateMarkers(ctx, extras);
   drawStartLine(ctx, extras);
-  drawElevated(ctx, extras, theme, tile);
   ctx.restore();
 }

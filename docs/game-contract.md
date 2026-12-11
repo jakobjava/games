@@ -105,6 +105,33 @@ and zero movement.
 }
 ```
 
+## Ending: settle and finale
+
+Every game ends with a short, epic finale inside the game, before the framework's
+results card. It is part of the simulation, so every machine sees the same thing:
+
+1. **Time up or win**: when the game's end condition is met, the game enters its own
+   `finale` phase: inputs are ignored from now on, a big "Time!" or the winning moment
+   is shown, and the world keeps running so it can **settle** (falling objects land,
+   a ball rolls into the cup, a last explosion finishes). Nothing a player did before
+   the end is cut off; the final result is measured after the settle.
+2. **Reveal**: the game reveals the result in its own way, one player or team at a
+   time from last to first, with rising tension: a measuring tape running up each
+   tower, karts crossing the line in a replay of the final meters, the last tank
+   spinning out, scores counting up. The winner gets a spotlight, confetti, a sound,
+   and their avatar's `happy` expression; the others react (`sad`, `determined`).
+3. **Budget**: settle at most 3 s, reveal 3 to 6 s; the whole finale at most 8 s.
+   `isOver` returns true only when the finale is done. `results` is then final.
+
+The shared kit in `src/gfx/finale.js` gives every game the same building blocks
+(the "Time!" banner, a spotlight, a drumroll and reveal sound, number count-up, a
+winner banner, confetti), so finales feel like one family. Games use the kit and add
+their own signature moment.
+
+The framework results card after the finale is short (about 4 s, or until every human
+presses continue). In the Olympiad, the framework skips that card and goes straight to
+the standings, which already show the round's points.
+
 ## Rendering `render(r, view, ctx)`
 
 This runs every frame on every machine, the host included. `view` is the interpolated

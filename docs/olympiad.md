@@ -35,7 +35,7 @@ showdown decides the champion. It works with 1 to 8 humans, plus bots to fill.
 
 ## Voting
 
-Before each round, three eligible games are offered. Every human has 10 seconds to
+Before each round, three eligible games are offered. Every human has 8 seconds to
 vote. The most votes win, and ties are broken randomly. Bots do not vote. With
 "Random", the next game is simply drawn.
 
@@ -76,7 +76,11 @@ round wins.
 
 ## Standings screen
 
-It is shown between rounds for about 8 seconds, or until the host continues:
+It is shown between rounds for about 6 seconds, or until every human presses
+continue (or the host continues). Transitions stay short: from the end of a game's
+finale to the next game's intro card takes at most about 10 seconds, plus the vote
+when the next round is voted (8 seconds, ending early once everyone has voted). The
+per-game results card is skipped in the Olympiad. The standings screen shows:
 - Animated bars: last round's points slide onto the totals, and players overtaking
   each other swap places visibly.
 - The round's highlights (from `results.highlights`).

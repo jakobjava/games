@@ -9,17 +9,20 @@ const SETTINGS = {
   easy: {
     reactTicks: 27, aimError: 0.06, turnRate: 2.2, speedScale: 0.9,
     trackingRate: 0.35, fireAngle: 0.32, headChance: 0.1, slideChance: 0,
-    retreatChance: 0.15, crouchChance: 0.05, loadoutWeights: [0.6, 0.25, 0.15],
+    retreatChance: 0.15, crouchChance: 0.05, recoilCompensation: 0.25,
+    loadoutWeights: [0.6, 0.25, 0.15],
   },
   normal: {
     reactTicks: 17, aimError: 0.03, turnRate: 3.6, speedScale: 0.95,
     trackingRate: 0.75, fireAngle: 0.2, headChance: 0.45, slideChance: 0.15,
-    retreatChance: 0.85, crouchChance: 0.15, loadoutWeights: [0.4, 0.3, 0.3],
+    retreatChance: 0.85, crouchChance: 0.15, recoilCompensation: 0.65,
+    loadoutWeights: [0.4, 0.3, 0.3],
   },
   hard: {
     reactTicks: 11, aimError: 0.028, turnRate: 5.5, speedScale: 1,
     trackingRate: 0.9, fireAngle: 0.12, headChance: 0.55, slideChance: 0.4,
-    retreatChance: 1, crouchChance: 0.3, loadoutWeights: [0.25, 0.25, 0.5],
+    retreatChance: 1, crouchChance: 0.3, recoilCompensation: 0.95,
+    loadoutWeights: [0.25, 0.25, 0.5],
   },
 };
 

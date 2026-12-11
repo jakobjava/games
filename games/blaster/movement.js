@@ -1,5 +1,6 @@
 import { clamp, wrapAngle } from '../../src/engine/math.js';
 import { moveCharacter, PLAYER_RADIUS, PLAYER_HEIGHT } from '../../src/engine/mover3d.js';
+import { aabbOverlapsBlock, queryBox } from '../../src/engine/world3d.js';
 import { LOOK_PITCH_LIMIT } from '../../src/engine/input-state.js';
 
 export const WALK_SPEED = 6.5;
@@ -61,6 +62,26 @@ export function groundVectors(yaw) {
     forward: { x: -Math.sin(yaw), z: -Math.cos(yaw) },
     right: { x: Math.cos(yaw), z: -Math.sin(yaw) },
   };
+}
+
+/**
+ * Whether standing at full height here would put the body inside a solid
+ * (for example crouched under a water-tank body on its legs). Players who
+ * cannot stand yet stay crouched until they move clear, instead of growing
+ * their capsule into the block above them.
+ * @param {object} world - The collision world (may be null for empty space).
+ * @param {object} pos - Feet centre position.
+ * @returns {boolean} True when the full-height body would overlap a block.
+ */
+function standBlocked(world, pos) {
+  if (!world || !pos) {
+    return false;
+  }
+  const aabb = {
+    min: { x: pos.x - PLAYER_RADIUS, y: pos.y, z: pos.z - PLAYER_RADIUS },
+    max: { x: pos.x + PLAYER_RADIUS, y: pos.y + PLAYER_HEIGHT, z: pos.z + PLAYER_RADIUS },
+  };
+  return queryBox(world, aabb).some((block) => aabbOverlapsBlock(aabb, block));
 }
 
 /**
@@ -141,8 +162,8 @@ export function applyMovement(player, input, world, dt, pads = []) {
 
   const sliding = (player.slideTime || 0) > 0 && wasGrounded;
   player.sliding = sliding;
-  player.crouch = crouchDown || sliding;
-  player.sprinting = sprintCandidate && !crouchDown && !sliding;
+  player.crouch = crouchDown || sliding || standBlocked(world, player.pos);
+  player.sprinting = sprintCandidate && !player.crouch;
 
   // Jumping out of a slide keeps the slide speed: flag it so the air below
   // steers along the current velocity instead of braking toward walk speed.

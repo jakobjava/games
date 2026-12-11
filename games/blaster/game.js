@@ -66,7 +66,8 @@ function createPlayer(info, spawn) {
     readyTimer: 0,
     wasSprinting: false,
     sprinting: false,
-    heat: 0,
+    recoilIndex: 0,
+    lastShotAt: -100,
     chargeTime: 0,
     charging: false,
     zooming: false,
@@ -282,6 +283,7 @@ export default {
       }
       if (player.reloadTimer > 0) entry.reload = wire(player.reloadTimer);
       if (player.chargeTime > 0) entry.charge = wire(player.chargeTime);
+      if ((player.recoilIndex || 0) > 0) entry.recoil = player.recoilIndex;
       if (player.zooming) entry.zoom = true;
       if (player.crouch) entry.crouch = true;
       if (player.sprinting) entry.sprint = true;

@@ -225,13 +225,13 @@ function shortcutCones(shortcut) {
  * @param {number} count - How many patches to place.
  * @returns {Array<object>} The patch ellipses.
  */
-function makePatches(track, suffix, count) {
+function makePatches(track, suffix, count, margin = 80) {
   const rng = createRng(`${track.id}-patches-${suffix}`);
   const patches = [];
   for (let index = 0; index < count; index += 1) {
     patches.push({
-      x: rng.range(-80, track.bounds.width + 80),
-      y: rng.range(-80, track.bounds.height + 80),
+      x: rng.range(-margin, track.bounds.width + margin),
+      y: rng.range(-margin, track.bounds.height + margin),
       rx: rng.range(90, 240),
       ry: rng.range(38, 90),
       rot: rng.range(0, Math.PI),
@@ -248,9 +248,19 @@ function makePatches(track, suffix, count) {
  * @returns {Array<object>} Segment point lists with edge offsets.
  */
 function elevatedSegmentsFor(track) {
-  return (track.elevated || []).map((section) => {
-    const center = section.at * track.length;
-    const span = section.span || 950;
+  const bands = (track.elevatedBands && track.elevatedBands.length > 0)
+    ? track.elevatedBands.map((band) => ({
+      center: band.start + band.span / 2,
+      span: band.span,
+      level: band.level,
+    }))
+    : (track.elevated || []).map((section) => ({
+      center: section.at * track.length,
+      span: section.span || 950,
+      level: 1,
+    }));
+  return bands.map((band) => {
+    const { center, span } = band;
     const steps = 14;
     const points = [];
     for (let step = 0; step <= steps; step += 1) {
@@ -260,6 +270,7 @@ function elevatedSegmentsFor(track) {
     }
     return {
       points,
+      level: band.level,
       midX: points[Math.floor(steps / 2)].x,
       midY: points[Math.floor(steps / 2)].y,
     };
@@ -324,7 +335,9 @@ export function getTrackExtras(track) {
       ty: gate.ty,
       half: startSample.w,
     },
-    patchesOutside: makePatches(track, 'outside', 55),
+    // Outside patches reach well past the track bounds so a wider
+    // window (which shows more world) never meets a patch-free edge.
+    patchesOutside: makePatches(track, 'outside', 170, 1600),
     patchesInside: makePatches(track, 'inside', 60),
     shortcuts: track.shortcuts.map((shortcut) => {
       const outerLeft = offsetPolyline(shortcut.points, shortcut.w + shortcut.runoff);

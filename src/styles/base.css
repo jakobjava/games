@@ -42,6 +42,12 @@
   --team1: #4F7CFF;
   --team2: #FFD23F;
   --team3: #3DDC84;
+  --props-movement: #178A8C;
+  --props-travel: #7A4FD3;
+  --props-danger: #D84C2A;
+  --props-control: #E3A81C;
+  --props-bounce: #4668C9;
+  --props-reward: #2F9E5F;
   --font-display: 'Fredoka', system-ui, sans-serif;
 }
 

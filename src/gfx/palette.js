@@ -28,6 +28,17 @@ export const palette = {
   team1: '#4f7cff',
   team2: '#ffd23f',
   team3: '#3ddc84',
+  // Prop families (see docs/props.md). Deeper and less saturated than the
+  // player colors so a prop is never mistaken for a player; every prop also
+  // carries a pattern (chevrons, swirl, stripes) so it reads without color.
+  props: {
+    movement: '#178a8c',
+    travel: '#7a4fd3',
+    danger: '#d84c2a',
+    control: '#e3a81c',
+    bounce: '#4668c9',
+    reward: '#2f9e5f',
+  },
 };
 
 export const SLOT_SYMBOLS = [
