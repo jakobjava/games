@@ -59,7 +59,18 @@ test('every palette token exists as a lowercase hex color', () => {
     assert.ok(Object.hasOwn(palette, token), `missing token ${token}`);
     assert.match(palette[token], /^#[0-9a-f]{6}$/, `${token} has the wrong format`);
   }
-  assert.deepEqual(Object.keys(palette).sort(), [...expectedTokens].sort());
+  assert.deepEqual(Object.keys(palette).sort(), [...expectedTokens, 'props'].sort());
+});
+
+test('the props group has one deep, distinct color per family', () => {
+  const families = ['movement', 'travel', 'danger', 'control', 'bounce', 'reward'];
+  const playerColors = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'accent', 'danger', 'success', 'lava'];
+  const values = families.map((family) => palette.props[family]);
+  for (const [index, family] of families.entries()) {
+    assert.match(values[index], /^#[0-9a-f]{6}$/, `props.${family} has the wrong format`);
+    assert.ok(!playerColors.map((token) => palette[token]).includes(values[index]), `props.${family} duplicates a player color`);
+  }
+  assert.equal(new Set(values).size, values.length, 'prop family colors differ from each other');
 });
 
 test('every palette token matches the CSS variable of the same name', () => {
