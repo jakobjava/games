@@ -606,7 +606,7 @@ export function startOlympiad(ctx = {}) {
     const showFinal = online ? showFinalOnline : showFinalOffline;
     const initial = createOlympiad({
       type: setup.type, rounds: setup.rounds, gameChoice: setup.gameChoice,
-      pickedGames: setup.pickedGames, showdown: setup.showdown,
+      pickedGames: setup.pickedGames, filters: setup.filters, showdown: setup.showdown,
       participants, teams, seed: ctx.seed ?? 0,
     });
     const run = createOlympiadRun({

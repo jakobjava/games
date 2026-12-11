@@ -5,6 +5,7 @@ import {
   findGame,
   getActiveTeamCount,
 } from './catalog.js';
+import { normalizeOlympiadFilters, olympiadFilters } from './olympiad-setup.js';
 import { buildParticipants } from './participants.js';
 import { isValidTeam } from './teams.js';
 import { cloneLobby, cloneValue } from './util.js';
@@ -28,6 +29,7 @@ export {
   removePlayer,
   rebalanceTeams,
 } from './assignments.js';
+export { normalizeOlympiadFilters, olympiadFilters };
 export { buildParticipants, buildTeams } from './participants.js';
 export {
   updateOlympiad,
@@ -58,6 +60,7 @@ export function createLobbyState(games = []) {
       gameChoice: 'random',
       rounds: 8,
       pickedGames: [],
+      filters: { dimension: 'both', kind: 'both' },
       showdown: true,
       teamCount: 2,
     },
@@ -108,6 +111,7 @@ export function restoreLobbyState(saved, games = []) {
         ? saved.olympiad.pickedGames.slice()
         : fresh.olympiad.pickedGames,
     };
+    restored.olympiad.filters = olympiadFilters(restored.olympiad);
   }
   if (saved.bots && typeof saved.bots === 'object') {
     restored.bots = { ...fresh.bots, ...saved.bots };
@@ -325,10 +329,24 @@ export function validateStart(state, humans, games) {
       }
     } else {
       const neededMode = olympiad.type === 'teams' ? 'teams' : 'ffa';
-      const eligible = (games || []).filter((game) => game
+      const fitsSetup = (games || []).filter((game) => game
         && Array.isArray(game.modes) && game.modes.includes(neededMode)
         && (!game.players || (total >= game.players.min && total <= game.players.max)));
-      if (eligible.length === 0) return 'No games fit this Olympiad setup yet.';
+      const filters = olympiadFilters(olympiad);
+      const eligible = fitsSetup.filter((game) => (
+        (filters.dimension === 'both'
+          || String(game.dimension ?? '').toLowerCase() === filters.dimension)
+        && (filters.kind === 'both'
+          || String(game.kind ?? '').toLowerCase() === filters.kind)
+      ));
+      if (eligible.length === 0) {
+        if (fitsSetup.length === 0) return 'No games fit this Olympiad setup yet.';
+        const dimensionText = filters.dimension === '3d' ? '3D '
+          : filters.dimension === '2d' ? '2D ' : '';
+        const kindText = filters.kind === 'skill' ? 'skill '
+          : filters.kind === 'simple' ? 'simple ' : '';
+        return `No ${dimensionText}${kindText}games match these filters. Loosen the filters to start.`;
+      }
     }
     if (olympiad.type === 'teams' && total < olympiad.teamCount) {
       return `This Olympiad needs at least ${olympiad.teamCount} players. Add a bot?`;

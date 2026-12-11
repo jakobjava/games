@@ -556,6 +556,71 @@ test('online Olympiad drives matches and standings through shared state', async 
   assert.equal(shared.value.scene, 'lobby');
 });
 
+test('online Olympiad forwards lobby filters to the run', async () => {
+  const specs = [
+    ['alpha', 'simple', '2d'],
+    ['beta', 'skill', '3d'],
+    ['gamma', 'skill', '2d'],
+  ];
+  const loaded = specs.map(([id, kind, dimension]) => ({
+    id,
+    title: id,
+    tagline: 'Fake.',
+    modes: ['ffa'],
+    players: { min: 2, max: 8 },
+    roundSeconds: 60,
+    kind,
+    dimension,
+    showdown: false,
+    settings: [],
+    load: async () => ({
+      default: {
+        id, title: id, tagline: 'Fake.', modes: ['ffa'],
+        players: { min: 2, max: 8 }, roundSeconds: 60, kind, dimension, showdown: false, settings: [],
+      },
+    }),
+  }));
+  let lobby = createLobbyState(loaded);
+  lobby = updateOlympiad(lobby, {
+    type: 'solo',
+    gameChoice: 'random',
+    rounds: 1,
+    showdown: false,
+    filters: { dimension: '3d', kind: 'skill' },
+  });
+  lobby.olympiad.rounds = 1;
+  lobby = syncAssignments(setBotFillTo(lobby, 4), ['p1', 'p2']);
+  const room = fakeRoom({ players: [{ id: 'p1' }, { id: 'p2' }] });
+  const shared = fakeShared({ scene: 'lobby' });
+  room.setShared(shared);
+  let doneState = null;
+  const started = await startOlympiad({
+    lobby,
+    humans: olympiadHumans(),
+    games: loaded,
+    seed: 5,
+    myId: 'p1',
+    room,
+    clock: { hostNow: () => 1000 },
+    onDone: (state) => {
+      doneState = state;
+    },
+    goto: (name, params) => {
+      if (name === 'match') {
+        assert.equal(params.gameId, 'beta');
+        assert.equal(shared.value.match.gameId, 'beta');
+        params.onDone({ ranking: params.participants.map((player) => [player.id]) });
+      } else if (name === 'standings') {
+        params.onDone();
+      }
+    },
+    showMessage: (message) => assert.fail(`unexpected message: ${message}`),
+  });
+  assert.equal(started, true);
+  assert.deepEqual(doneState.played, ['beta']);
+  assert.deepEqual(doneState.settings.filters, { dimension: '3d', kind: 'skill' });
+});
+
 test('online Olympiad vote collects the host and client ballots', async () => {
   const loaded = olympiadGames(['alpha', 'beta', 'gamma']);
   let lobby = createLobbyState(loaded);

@@ -112,6 +112,12 @@ function validateMetadata(game, id) {
   if (typeof game.roundSeconds !== 'number' || !Number.isFinite(game.roundSeconds) || game.roundSeconds <= 0) {
     errors.push('metadata: roundSeconds must be a positive number');
   }
+  if (game.kind !== 'simple' && game.kind !== 'skill') {
+    errors.push('metadata: kind must be "simple" or "skill"');
+  }
+  if (game.dimension !== '2d' && game.dimension !== '3d') {
+    errors.push('metadata: dimension must be "2d" or "3d"');
+  }
   if (game.camera !== 'fixed' && game.camera !== 'follow') {
     errors.push('metadata: camera must be "fixed" or "follow"');
   }

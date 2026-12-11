@@ -15,6 +15,8 @@ export default {
   players: { min: 1, max: 8 },
   teams: { min: 2, max: 4 },
   roundSeconds: 150,
+  kind: 'simple',
+  dimension: '2d',
   camera: 'fixed',
   controls: [
     { input: 'aim', label: 'Aim' },
