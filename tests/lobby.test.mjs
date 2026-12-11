@@ -523,6 +523,7 @@ test('registry metadata matches the loaded game modules', async () => {
     marble: ['skill', '3d'],
     thruster: ['simple', '2d'],
     football: ['skill', '2d'],
+    beat: ['skill', '2d'],
     hook: ['skill', '2d'],
   };
   for (const entry of registryGames) {
