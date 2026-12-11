@@ -34,9 +34,13 @@ function visibleRect(r) {
  * @returns {Array<object>} Ranked entries, best first.
  */
 export function rankedMarbles(marbles) {
+  // Discrete view fields (fin, cp) can sit fractionally between two
+  // snapshots during interpolation; round them back to whole values.
   return marbles.slice().sort((a, b) => {
-    if (a.fin && b.fin) return a.fin - b.fin;
-    if (a.fin !== b.fin) return a.fin ? -1 : 1;
+    const aFin = Math.round(a.fin || 0);
+    const bFin = Math.round(b.fin || 0);
+    if (aFin && bFin) return aFin - bFin;
+    if (aFin !== bFin) return aFin ? -1 : 1;
     return (b.prog || 0) - (a.prog || 0);
   });
 }
@@ -99,12 +103,14 @@ export function drawHud(r, view, ctx, course, ranked, hudState) {
     size: 26, weight: 700, align: 'left', baseline: 'middle', color: r.palette.textMuted,
   });
   let hint;
-  if ((subject.fin || 0) > 0) {
-    hint = `Finished ${ordinal(subject.fin)}`;
+  const subjectCp = Math.round(subject.cp || 0);
+  const subjectFin = Math.round(subject.fin || 0);
+  if (subjectFin > 0) {
+    hint = `Finished ${ordinal(subjectFin)}`;
   } else {
-    const nextCp = course.checkpoints[(subject.cp || 0) + 1];
+    const nextCp = course.checkpoints[subjectCp + 1];
     const target = nextCp ? nextCp.progress : total;
-    const label = nextCp ? `Next checkpoint ${(subject.cp || 0) + 1}` : 'Finish';
+    const label = nextCp ? `Next checkpoint ${subjectCp + 1}` : 'Finish';
     hint = `${label} · ${Math.max(0, Math.round(target - subjectProg))} m`;
   }
   r.text(hint, panelX + 24, panelY + 96, {
@@ -200,6 +206,35 @@ export function drawHud(r, view, ctx, course, ranked, hudState) {
       size: 28, weight: 800, align: 'right', baseline: 'middle', color: r.palette.textMuted,
       outline: { color: r.palette.ink, width: 5 },
     });
+  }
+
+  // Speed streaks at high speed: short lines streaming past the edges.
+  if (local) {
+    const speed = Math.hypot(local.vx || 0, local.vz || 0);
+    if (speed > 13) {
+      const strength = clamp((speed - 13) / 8, 0, 1);
+      const cx = centerX;
+      const cy = rect.y + rect.h * 0.42;
+      r.ctx.save();
+      r.ctx.globalAlpha = 0.1 + strength * 0.3;
+      r.ctx.strokeStyle = r.palette.text;
+      r.ctx.lineWidth = 5;
+      r.ctx.lineCap = 'round';
+      for (let i = 0; i < 10; i += 1) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const frac = (i / 10) * 0.8 + 0.08;
+        const y = rect.y + rect.h * (0.12 + frac * 0.55)
+          + Math.sin(i * 12.9898 + Math.floor((ctx.time || 0) * 9) * 2.7) * 14;
+        const len = 70 + strength * 190;
+        const x0 = cx + side * (rect.w * 0.34 + Math.abs(Math.sin(i * 7.13)) * 90);
+        r.ctx.beginPath();
+        r.ctx.moveTo(x0, y);
+        r.ctx.lineTo(x0 + side * len, y);
+        r.ctx.stroke();
+      }
+      r.ctx.restore();
+      void cy;
+    }
   }
 
   // Centre flash message (checkpoint reached, finished).

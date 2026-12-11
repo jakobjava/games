@@ -344,19 +344,46 @@ export const games = [
             label: 'Candy Cliffs'
           },
           {
-            value: 'clockwork',
-            label: 'Clockwork'
+            value: 'clockwork-tower',
+            label: 'Clockwork Tower'
           },
           {
             value: 'sky-rails',
             label: 'Sky Rails'
+          },
+          {
+            value: 'pinball-plunge',
+            label: 'Pinball Plunge'
           }
         ]
       }
     ],
     thumb: () => import('./marble/thumb.js'),
-    hidden: true,
     load: () => import('./marble/game.js'),
+  },
+  {
+    id: 'thruster',
+    title: 'Thruster Rush',
+    tagline: 'Tap to thrust through the asteroid field. Do not fall off the left edge.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 150,
+    kind: 'simple',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [],
+    load: () => import('./thruster/game.js'),
+    thumb: () => import('./thruster/thumb.js'),
   },
   {
     id: 'football',
@@ -404,7 +431,6 @@ export const games = [
     ],
     load: () => import('./football/game.js'),
     thumb: () => import('./football/thumb.js'),
-    hidden: true,
   },
   {
     id: 'hook',

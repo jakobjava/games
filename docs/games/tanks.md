@@ -1,7 +1,7 @@
 # Ricochet Tanks
 
-Small cartoon tanks in a maze. Shells bounce off walls, often back at you. One hit
-knocks a tank out. Kind: **skill**. Dimension: **2d**.
+Small cartoon tanks in an arena. Shells bounce off walls, often back at you. Three
+hits knock a tank out. Kind: **skill**. Dimension: **2d**.
 
 - id `tanks`; modes `ffa`, `teams`; players 2-8 (bots fill to 2); `roundSeconds: 180`;
   camera fixed; `showdown: true`; `entities: ['tanks', 'shells']`; `predictSelf` for
@@ -13,7 +13,7 @@ knocks a tank out. Kind: **skill**. Dimension: **2d**.
 |---|---|
 | move | drive (twin-stick: WASD moves in that direction; the hull turns smoothly toward it) |
 | aim | the turret follows the mouse |
-| primary | fire a shell (at most 4 of your own shells alive at once, 0.25 s cooldown) |
+| primary | fire a shell (at most 2 of your own shells alive at once, about 1 s reload) |
 | secondary | lay a mine (at most 2; it arms after 1 s and explodes on touch or when shot) |
 
 ## Rules
