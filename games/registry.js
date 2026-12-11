@@ -204,7 +204,6 @@ export const games = [
         ]
       }
     ],
-    hidden: true,
     load: () => import('./racing/game.js'),
   },
   {
@@ -227,7 +226,6 @@ export const games = [
     kind: 'simple',
     dimension: '2d',
     settings: [],
-    hidden: true,
     load: () => import('./tower/game.js'),
   },
 ];
