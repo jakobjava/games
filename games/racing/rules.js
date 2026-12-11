@@ -4,13 +4,17 @@
 import { round1, round2 } from '../../src/engine/math.js';
 import { createProps, propsView, stepProps } from '../../src/props/index.js';
 import {
-  JUMP_PAD_TIME, KART_RADIUS, applyBoost, startHop, stepKart,
+  JUMP_PAD_TIME, KART_RADIUS, TRICK_TIME, applyBoost, startHop, stepKart,
 } from './kart.js';
 import { levelAtDistance, nearestOnTrack } from './track.js';
 import { ordinal, playerName } from './results.js';
 import {
   collideWalls, crossedGate, jumpAt, padAt, propSurfaceAt, spawnPoint, surfaceAt,
 } from './track-query.js';
+import {
+  ITEM_CODE, collectItemBox, updateBoostGate, updateOils, updateShells,
+  updateSlipstreamMagnet, useItem,
+} from './mechanics.js';
 
 export const HARD_LIMIT = 240;
 export const FINISH_WINDOW = 20;
@@ -87,6 +91,20 @@ function createKart(track, info, index) {
     bumpCd: 0,
     shortcutCd: 0,
     inShortcut: false,
+    // New mechanics: tricks, spins, items, slipstream, magnet.
+    trickT: 0,
+    trickDone: false,
+    airTime: 0,
+    spinTime: 0,
+    spinDir: 1,
+    item: null,
+    shieldTime: 0,
+    magnetTime: 0,
+    slipTime: 0,
+    slipCd: 0,
+    oilCd: 0,
+    cutId: null,
+    cutArc: -1,
     prevX: spawn.x,
     prevY: spawn.y,
   };
@@ -132,6 +150,13 @@ export function setupRound(ctx, track) {
     lapsTotal: LAP_CHOICES.includes(wantedLaps) ? wantedLaps : 3,
     time: 0,
     props: createProps(track.propDefs || [], { dimension: '2d' }),
+    // Item boxes (static layout from the track, respawn timers
+    // here), dropped oils and fired shells: all plain data.
+    itemBoxes: (track.itemBoxes || []).map((box) => ({ ...box, readyAt: 0 })),
+    oils: [],
+    shells: [],
+    oilSeq: 0,
+    shellSeq: 0,
     karts: (ctx.players || []).map((info, index) => createKart(track, info, index)),
     leaderFinishAt: null,
     finishCount: 0,
@@ -329,6 +354,8 @@ export function stepRound(state, inputs, track, ctx) {
     kart.wallCd = Math.max(0, kart.wallCd - dt);
     kart.bumpCd = Math.max(0, kart.bumpCd - dt);
     kart.shortcutCd = Math.max(0, kart.shortcutCd - dt);
+    kart.oilCd = Math.max(0, (kart.oilCd || 0) - dt);
+    useItem(state, track, kart, inputs ? inputs[kart.id] : null, ctx);
 
     const found = surfaceAt(track, kart.x, kart.y, kart.sampleIndex);
     kart.sampleIndex = found.nearest.index;
@@ -344,6 +371,17 @@ export function stepRound(state, inputs, track, ctx) {
     if (outcome.boostLevel > 0) {
       kart.boosts += 1;
       ctx.emit('boost', { playerId: kart.id, level: outcome.boostLevel, x: kart.x, y: kart.y });
+    }
+    if (outcome.trickSuccess) {
+      kart.boosts += 1;
+      ctx.emit('trick', {
+        playerId: kart.id, ok: true, level: outcome.trickLevel, x: kart.x, y: kart.y,
+      });
+      ctx.emit('boost', {
+        playerId: kart.id, level: outcome.trickLevel, x: kart.x, y: kart.y, trick: true,
+      });
+    } else if (outcome.trickFailed) {
+      ctx.emit('trick', { playerId: kart.id, ok: false, x: kart.x, y: kart.y });
     }
 
     const wall = collideWalls(track, kart);
@@ -393,9 +431,15 @@ export function stepRound(state, inputs, track, ctx) {
   }
   collideKarts(state, ctx);
 
+  updateSlipstreamMagnet(state, ctx, dt);
+  updateOils(state, ctx);
+  updateShells(state, track, ctx, dt);
+
   for (const kart of state.karts) {
     updateProgress(track, kart, ctx, state.props);
     applyPads(track, kart, ctx);
+    collectItemBox(state, kart, ctx);
+    updateBoostGate(track, kart, ctx);
     if (!kart.finished && crossedGate(track, kart.nextGate, kart.prevX, kart.prevY, kart.x, kart.y, kart.level || 0)) {
       const gateIndex = kart.nextGate;
       kart.nextGate = (kart.nextGate + 1) % track.checkpoints.length;
@@ -443,29 +487,48 @@ export function makeView(state) {
     timeLeft: round1(left),
     scores,
     props: propRows,
-    karts: state.karts.map((kart) => ({
-      id: kart.id,
-      x: round1(kart.x),
-      y: round1(kart.y),
-      vx: round1(kart.vx),
-      vy: round1(kart.vy),
-      a: round2(kart.angle),
-      drift: Boolean(kart.drifting),
-      d: round2(kart.driftTime),
-      b: round2(kart.boostTime),
-      bl: kart.boostLevel,
-      h: round2(kart.hopTime),
-      surf: kart.surface,
-      lvl: kart.level || 0,
-      lt: round1(Math.max(0, state.time - kart.lapStartTime)),
-      best: kart.bestLapTime === null || kart.bestLapTime === undefined
-        ? null : round2(kart.bestLapTime),
-      lap: Math.min(kart.lap + 1, state.lapsTotal),
-      cp: kart.nextGate,
-      pos: kart.place,
-      prog: round1(kart.totalProgress),
-      fin: Boolean(kart.finished),
-    })),
+    boxes: (state.itemBoxes || []).map((box) => (state.time >= box.readyAt ? 1 : 0)),
+    oils: (state.oils || []).map((oil) => [round1(oil.x), round1(oil.y)]),
+    shells: (state.shells || []).map((shell) => [round1(shell.x), round1(shell.y)]),
+    karts: state.karts.map((kart) => {
+      const entry = {
+        id: kart.id,
+        x: round1(kart.x),
+        y: round1(kart.y),
+        vx: round1(kart.vx),
+        vy: round1(kart.vy),
+        a: round2(kart.angle),
+        drift: Boolean(kart.drifting),
+        d: round2(kart.driftTime),
+        b: round2(kart.boostTime),
+        bl: kart.boostLevel,
+        h: round2(kart.hopTime),
+        surf: kart.surface,
+        lvl: kart.level || 0,
+        lt: round1(Math.max(0, state.time - kart.lapStartTime)),
+        best: kart.bestLapTime === null || kart.bestLapTime === undefined
+          ? null : round2(kart.bestLapTime),
+        lap: Math.min(kart.lap + 1, state.lapsTotal),
+        cp: kart.nextGate,
+        pos: kart.place,
+        prog: round1(kart.totalProgress),
+        fin: Boolean(kart.finished),
+      };
+      // Mechanics fields ride along only while active, keeping the
+      // snapshot small in normal play (interpolation reads the
+      // newer snapshot's keys, renderers default missing to 0).
+      if (kart.item) entry.it = ITEM_CODE[kart.item] || kart.item;
+      const slip = round2(Math.max(0, Math.min(1, kart.slipTime || 0)));
+      if (slip > 0) entry.ss = slip;
+      if (kart.shieldTime > 0) entry.sh = round2(kart.shieldTime);
+      if (kart.magnetTime > 0) entry.mg = round2(kart.magnetTime);
+      if (kart.spinTime > 0) entry.sp = round2(kart.spinTime);
+      // Trick state in one field: 0..1 progress while tricking,
+      // 2 = trick completed and waiting for the landing.
+      if (kart.trickDone) entry.tr = 2;
+      else if (kart.trickT > 0) entry.tr = round2(Math.min(1, kart.trickT / TRICK_TIME));
+      return entry;
+    }),
   };
 }
 

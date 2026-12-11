@@ -11,7 +11,7 @@
 
 import { clamp, wrapAngle } from '../../src/engine/math.js';
 import { movingBlockPosition } from '../../src/props/index.js';
-import { TOP_SPEED } from './kart.js';
+import { TOP_SPEED, TRICK_TIME } from './kart.js';
 import { getTrack } from './tracks/index.js';
 import { settingsFor, settingsWithOverride } from './bot-settings.js';
 import {
@@ -197,6 +197,38 @@ function applyHazards(state, me, track, pack, ctx, settings) {
       memory.hazardCap = Math.min(memory.hazardCap || Infinity, slowCap);
     }
   }
+  // Dropped oils and travelling shells are hazards too: shift the
+  // target aside when one lies on the line ahead.
+  const movers = [];
+  for (const oil of (state && state.oils) || []) {
+    if ((ctx.time || 0) < (oil.armAt || 0)) continue;
+    movers.push({ x: oil.x, y: oil.y, radius: 54 });
+  }
+  for (const shell of (state && state.shells) || []) {
+    if (shell.ownerId === me.id && (shell.age || 0) < 0.6) continue;
+    movers.push({ x: shell.x, y: shell.y, radius: 58 });
+  }
+  for (const hazard of movers) {
+    const dx = hazard.x - me.x;
+    const dy = hazard.y - me.y;
+    const dist = Math.hypot(dx, dy);
+    const reach = range + hazard.radius;
+    if (dist >= reach) continue;
+    const dot = dist > 1 ? (dx * dirX + dy * dirY) / dist : 1;
+    if (dist > 190 && dot < 0.18) continue;
+    const strength = clamp(1 - dist / reach, 0, 1);
+    if (strength <= 0) continue;
+    const hazardLat = (hazard.x - here.x) * here.nx + (hazard.y - here.y) * here.ny;
+    const side = hazardLat >= myLat ? -1 : 1;
+    const push = side * strength * (200 + hazard.radius * 0.9);
+    if (typeof memory.targetX === 'number') {
+      memory.targetX += here.nx * push;
+      memory.targetY += here.ny * push;
+    }
+    if (dist < hazard.radius + 200) {
+      memory.hazardCap = Math.min(memory.hazardCap || Infinity, TOP_SPEED * 0.85);
+    }
+  }
 }
 
 /**
@@ -240,6 +272,46 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
   memory.lastThinkTick = ctx.tick;
   updateBias(memory, ctx, settings);
 
+  // Item judgement: spend a held item when the race picture says
+  // it pays (a rival close behind for oil or shield, one ahead in
+  // range for a shell or magnet, a straight for a boost, a boost
+  // gate ahead on a shortcut for the boost item). Easier bots
+  // hesitate: the chance roll is their difficulty.
+  memory.useItem = false;
+  if (me.item && (settings.itemChance || 0) > 0 && ctx.rng.chance(settings.itemChance)) {
+    let aheadGap = Infinity;
+    let behindGap = Infinity;
+    for (const other of state.karts || []) {
+      if (other.id === me.id) continue;
+      if ((other.level || 0) !== (me.level || 0)) continue;
+      const otherDist = toPackDistance(pack, other.distAlong);
+      aheadGap = Math.min(aheadGap, packForwardDistance(pack, myDist, otherDist));
+      behindGap = Math.min(behindGap, packForwardDistance(pack, otherDist, myDist));
+    }
+    const kappaAhead = Math.abs(lineAtDistance(track, pack, myDist + 350).kappa);
+    let gateAhead = false;
+    if (me.inShortcut) {
+      for (const candidate of pack.shortcuts) {
+        if (typeof candidate.boostGateArc !== 'number') continue;
+        const arc = shortcutArcAt(candidate, me.x, me.y);
+        if (arc < candidate.boostGateArc && candidate.boostGateArc - arc < 650) gateAhead = true;
+      }
+    }
+    if (me.item === 'boost') {
+      memory.useItem = (speed > 260 && kappaAhead < 0.0011)
+        || gateAhead
+        || ((me.place || 1) >= 6 && speed > 320);
+    } else if (me.item === 'shield') {
+      memory.useItem = behindGap < 520;
+    } else if (me.item === 'oil') {
+      memory.useItem = behindGap < 420;
+    } else if (me.item === 'shell') {
+      memory.useItem = aheadGap < 950;
+    } else if (me.item === 'magnet') {
+      memory.useItem = aheadGap < 780;
+    }
+  }
+
   const profileKey = [
     difficulty,
     Math.round(settings.cornerScale * 100),
@@ -271,6 +343,31 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
     return;
   }
 
+  // Boost gate recovery: a kart inside a gated shortcut without a
+  // boost (committed to the shortcut or merely clipped through its
+  // mouth) aims for the gate pad first, because the gate ahead
+  // only lets boosted karts through and bouncing off it forever
+  // would loop. This wins over the shortcut and main-line plans.
+  if (me.inShortcut && (me.boostTime || 0) <= 0 && me.hopTime <= 0) {
+    for (const candidate of pack.shortcuts) {
+      if (typeof candidate.boostGateArc !== 'number') continue;
+      const arc = shortcutArcAt(candidate, me.x, me.y);
+      if (arc >= candidate.boostGateArc - 10) continue;
+      const onCut = pointOnShortcut(candidate, arc);
+      if (Math.hypot(me.x - onCut.x, me.y - onCut.y) > candidate.w + candidate.runoff) continue;
+      memory.shortcutMode = true;
+      const padPoint = pointOnShortcut(candidate, candidate.gatePadArc || 0);
+      memory.targetX = padPoint.x;
+      memory.targetY = padPoint.y;
+      memory.targetSpeed = candidate.capSpeed * settings.shortcutSpeedScale;
+      applyHazards(state, me, track, pack, ctx, settings);
+      if (memory.hazardCap) {
+        memory.targetSpeed = Math.min(memory.targetSpeed, memory.hazardCap);
+      }
+      return;
+    }
+  }
+
   // Shortcut mode wins over the main line while it is active.
   const plan = activeShortcut(me, pack, memory, settings, myDist);
   if (plan) {
@@ -293,6 +390,17 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
         memory.targetY = ahead.y;
       }
       memory.targetSpeed = plan.capSpeed * settings.shortcutSpeedScale;
+      // Boost gate: an unboosted kart aims for the gate pad just
+      // before the gate, because the gate only lets boosted karts
+      // through.
+      if (typeof plan.boostGateArc === 'number' && (me.boostTime || 0) <= 0 && me.hopTime <= 0) {
+        const arc = shortcutArcAt(plan, me.x, me.y);
+        if (arc < plan.boostGateArc - 10) {
+          const padPoint = pointOnShortcut(plan, plan.gatePadArc || 0);
+          memory.targetX = padPoint.x;
+          memory.targetY = padPoint.y;
+        }
+      }
     }
     applyHazards(state, me, track, pack, ctx, settings);
     if (memory.hazardCap) {
@@ -327,7 +435,28 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
     blockerLat = otherLat;
   }
   if (blocker) {
-    if (memory.overtakeFor !== blocker.id || ctx.tick >= (memory.overtakeUntil || 0)) {
+    // Draft first: tuck in behind for a second to charge the
+    // slipstream boost, then overtake with the extra pace. The
+    // roll is per rival and per difficulty, so easy bots often
+    // just dive past without drafting.
+    let drafting = false;
+    if ((settings.draftChance || 0) > 0 && blockerDist > 115 && blockerDist < 340
+      && (me.slipTime || 0) < 1 && (me.slipCd || 0) <= 0) {
+      if (memory.draftFor !== blocker.id) {
+        memory.draftFor = blocker.id;
+        memory.draftRoll = ctx.rng.chance(settings.draftChance);
+      }
+      drafting = Boolean(memory.draftRoll);
+    } else {
+      memory.draftFor = null;
+    }
+    if (drafting) {
+      extra += blockerLat - at.offset;
+      memory.overtakeExtra = extra - (memory.bias || 0);
+      if (blockerDist < 210) {
+        followSpeed = Math.hypot(blocker.vx, blocker.vy) + 25;
+      }
+    } else if (memory.overtakeFor !== blocker.id || ctx.tick >= (memory.overtakeUntil || 0)) {
       const inside = Math.sign(at.kappa);
       const scorePos = (limit - blockerLat) + (inside > 0 ? 70 : -30);
       const scoreNeg = (blockerLat + limit) + (inside < 0 ? 70 : -30);
@@ -335,14 +464,16 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
       memory.overtakeFor = blocker.id;
       memory.overtakeUntil = ctx.tick + 110;
     }
-    const side = memory.overtakeSide || 1;
-    const desired = clamp(
-      blockerLat + side * (settings.overtakeOffset + 55), -limit, limit,
-    );
-    extra += desired - at.offset;
-    memory.overtakeExtra = extra - (memory.bias || 0);
-    if (blockerDist < 180) {
-      followSpeed = Math.hypot(blocker.vx, blocker.vy) + 30;
+    if (!drafting) {
+      const side = memory.overtakeSide || 1;
+      const desired = clamp(
+        blockerLat + side * (settings.overtakeOffset + 55), -limit, limit,
+      );
+      extra += desired - at.offset;
+      memory.overtakeExtra = extra - (memory.bias || 0);
+      if (blockerDist < 180) {
+        followSpeed = Math.hypot(blocker.vx, blocker.vy) + 30;
+      }
     }
   } else {
     memory.overtakeExtra = (memory.overtakeExtra || 0) * 0.5;
@@ -389,6 +520,24 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
   if (padTarget) {
     memory.targetX = padTarget.x;
     memory.targetY = padTarget.y;
+  }
+
+  // Empty hands? Aim for the next item box row like a boost pad.
+  if (!me.item && pack.boxes) {
+    let boxTarget = null;
+    let boxFwd = Infinity;
+    for (const box of pack.boxes) {
+      if ((box.trackLevel || 0) !== (me.level || 0)) continue;
+      const fwd = packForwardDistance(pack, myDist, box.distAlongPack);
+      if (fwd > 0 && fwd < (settings.boxAimRange || 300) && fwd < boxFwd) {
+        boxTarget = box;
+        boxFwd = fwd;
+      }
+    }
+    if (boxTarget) {
+      memory.targetX = boxTarget.x;
+      memory.targetY = boxTarget.y;
+    }
   }
 
   // Solid hazards on or near the line (moving blocks, spinners,
@@ -607,5 +756,30 @@ export function botInputWith(state, playerId, ctx, override) {
   }
   const input = { move: { x: moveX, y: moveY } };
   if (dash) input.down = { dash: true };
+
+  // Spend the held item when the last think said the moment pays.
+  // (Pressed edges are what the rules read, so set both down and
+  // pressed; a held button alone would never fire the item.)
+  if (me.item && memory.useItem) {
+    input.down = { ...(input.down || {}), ability: true };
+    input.pressed = { ...(input.pressed || {}), ability: true };
+    memory.useItem = false;
+  }
+
+  // Air tricks: on entering a flight, roll once per hop; press
+  // jump early enough in the air for the trick to complete before
+  // landing (landing mid-trick fails it, so late presses are held).
+  const airNow = me.airTime || 0;
+  if (airNow > 0 && !(memory.prevAirTime > 0)) {
+    const chance = settings.trickChance || 0;
+    memory.wantTrick = chance >= 1 || (chance > 0 && ctx.rng.chance(chance));
+  }
+  memory.prevAirTime = airNow;
+  if (memory.wantTrick && me.hopTime > TRICK_TIME + 0.06 && !me.trickT && !me.trickDone) {
+    input.down = { ...(input.down || {}), jump: true };
+    input.pressed = { ...(input.pressed || {}), jump: true };
+    memory.wantTrick = false;
+  }
+
   return input;
 }

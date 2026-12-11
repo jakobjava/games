@@ -8,6 +8,7 @@ import { drawSymbol } from '../../../src/gfx/avatar.js';
 import { SLOT_SYMBOLS, alpha, colorFor, palette, shade, tint } from '../../../src/gfx/palette.js';
 import { HOP_TIME, driftBoostLevel } from '../kart.js';
 import { boostLevelColor } from './track.js';
+import { ITEM_COLORS, ITEM_LABELS } from './pads.js';
 import { updatePose } from './skids.js';
 
 const KART_LENGTH = 92;
@@ -179,6 +180,53 @@ function infoOf(ctx, id) {
 }
 
 /**
+ * Status dressing drawn over a kart: the shield bubble while a
+ * shield holds, a pulsing magnet icon while magnetised, and a
+ * badge showing the item currently carried.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} kart - The view kart.
+ * @param {number} avatarX - Driver x.
+ * @param {number} feetY - Driver feet y.
+ * @param {number} now - The render time in seconds.
+ * @returns {void}
+ */
+function drawKartStatus(r, kart, avatarX, feetY, now) {
+  if ((kart.sh || 0) > 0) {
+    const pulse = 0.65 + 0.2 * Math.sin(now * 5 + kart.x * 0.01);
+    r.shape.circle(kart.x, kart.y - 12, 62, {
+      fill: alpha(palette.p6, 0.14), outline: palette.p6, width: 4, alpha: pulse,
+    });
+  }
+  if ((kart.mg || 0) > 0) {
+    const bob = Math.sin(now * 6) * 3;
+    const mx = kart.x;
+    const my = kart.y - 86 + bob;
+    r.shape.roundRect(mx - 17, my - 14, 34, 15, 7, {
+      fill: palette.danger, outline: palette.ink, width: 3,
+    });
+    r.shape.roundRect(mx - 17, my - 14, 12, 28, 5, {
+      fill: palette.danger, outline: palette.ink, width: 3,
+    });
+    r.shape.roundRect(mx + 5, my - 14, 12, 28, 5, {
+      fill: tint(palette.danger, 0.25), outline: palette.ink, width: 3,
+    });
+  }
+  const code = typeof kart.it === 'string' ? kart.it : null;
+  if (code && ITEM_LABELS[code]) {
+    const bx = avatarX + 40;
+    const by = feetY - 72;
+    const scalePulse = 1 + Math.sin(now * 4 + avatarX * 0.02) * 0.06;
+    r.shape.circle(bx, by, 17 * scalePulse, {
+      fill: ITEM_COLORS[code] || palette.accent, outline: palette.ink, width: 3.5,
+    });
+    r.text(ITEM_LABELS[code].charAt(0), bx, by + 1, {
+      size: 20, font: 'display', weight: 700, align: 'center', baseline: 'middle',
+      color: palette.ink,
+    });
+  }
+}
+
+/**
  * Draw one kart with its driver, and return where the local player's
  * you-marker top belongs when this is the local kart.
  * @param {object} r - The renderer drawing kit.
@@ -209,12 +257,41 @@ function drawKart(r, kart, ctx, now) {
     r.youMarker.ground(kart.x, kart.y + 14 - lift * 0.5, { scale: 1.28, time: now });
   }
 
+  // Slipstream wind lines: streaks trailing the kart grow as the
+  // draft charge builds toward the boost payout.
+  const slip = typeof kart.ss === 'number' ? kart.ss : 0;
+  if (slip > 0.04 && !pose.airborne) {
+    const px = -headingY;
+    const py = headingX;
+    for (const side of [-1, 0, 1]) {
+      const off = side * 30;
+      const back = 52 + slip * 46;
+      r.shape.line([
+        {
+          x: kart.x - headingX * back + px * off,
+          y: kart.y - headingY * back + py * off,
+        },
+        {
+          x: kart.x - headingX * (back + 60 + slip * 90) + px * off * 1.5,
+          y: kart.y - headingY * (back + 60 + slip * 90) + py * off * 1.5,
+        },
+      ], {
+        outline: palette.ice, width: 4, alpha: 0.22 + slip * 0.55,
+      });
+    }
+  }
+
   emitKartEffects(r, kart, pose, now);
 
   const ctx2d = r.ctx;
   ctx2d.save();
   ctx2d.translate(kart.x, kart.y - lift * 0.55);
-  ctx2d.rotate(pose.a);
+  // Air trick: the kart spins fully around while the trick runs;
+  // a completed trick (tr 2) lands back at rest orientation.
+  const trickRot = typeof kart.tr === 'number' && kart.tr > 0 && kart.tr < 2
+    ? kart.tr * Math.PI * 2
+    : 0;
+  ctx2d.rotate(pose.a + trickRot);
   const bodySquash = 1 + Math.abs(pose.slip) * 0.07;
   ctx2d.scale(1, bodySquash);
 
@@ -269,7 +346,7 @@ function drawKart(r, kart, ctx, now) {
   if (wallAge < 0.2) squash = Math.max(squash, (1 - wallAge / 0.2) * 0.45);
   if (landAge < 0.25) squash = Math.max(squash, (1 - landAge / 0.25) * 0.5);
   let expression = 'normal';
-  if (kart.fin) expression = 'happy';
+  if (kart.fin || kart.tr === 2) expression = 'happy';
   else if (bumpAge < 0.3 || wallAge < 0.25) expression = 'hurt';
   else if (kart.drift) expression = 'determined';
 
@@ -289,6 +366,8 @@ function drawKart(r, kart, ctx, now) {
     highlight: isMine ? 'accent' : undefined,
     time: now,
   });
+
+  drawKartStatus(r, kart, avatarX, feetY, now);
 
   if (!isMine) return null;
   return { x: avatarX, feetY };

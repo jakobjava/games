@@ -233,6 +233,28 @@ function buildPack(track, params) {
   // Kart distAlong values use the sample.dist numbering of track.js,
   // which starts at the closing segment; pack distances start at
   // sample 0. Keep the offset so bots convert with toPackDistance.
+  // Item boxes in pack distances, so bots can aim for a box row
+  // exactly like a boost pad when their hands are empty.
+  const boxes = (track.itemBoxes || []).map((box) => {
+    let bestIndex = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const dx = samples[i].x - box.x;
+      const dy = samples[i].y - box.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestIndex = i;
+      }
+    }
+    const line = points[bestIndex];
+    return {
+      ...box,
+      distAlongPack: cum[bestIndex],
+      lineDist: Math.hypot(box.x - line.x, box.y - line.y),
+    };
+  });
+
   const stateOffset = samples[0].dist;
   const toPack = (stateDist) => ((stateDist - stateOffset) % loopLength + loopLength) % loopLength;
   const indexAtPackDist = (packDist) => {
@@ -369,6 +391,7 @@ function buildPack(track, params) {
     kappa,
     cornerSpeed,
     pads,
+    boxes,
     shortcuts,
     teleporters,
     profiles: new Map(),

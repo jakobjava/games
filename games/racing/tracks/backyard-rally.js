@@ -29,6 +29,7 @@ export const backyardRallyTrack = {
     0.9433
   ],
   "elevated": [],
+  "itemBoxes": [0.1, 0.32, 0.55, 0.78],
   "points": [
     {
       "x": 4386,
@@ -170,6 +171,7 @@ export const backyardRallyTrack = {
   "shortcuts": [
     {
       "id": "garden-cut",
+      "boostGate": true,
       "w": 74,
       "runoff": 42,
       "surface": "dirt",

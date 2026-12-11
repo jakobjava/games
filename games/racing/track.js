@@ -254,19 +254,110 @@ export function buildTrack(def) {
     });
   }
 
+  const gatePads = [];
   const shortcuts = (def.shortcuts || []).map((shortcut, index) => {
-    const points = shortcut.points.map((point) => ({ x: point.x, y: point.y }));
+    // Corner-cut the shortcut polyline (Chaikin smoothing, endpoints
+    // kept) so its walls are rounded arcs instead of sharp kinks a
+    // sliding kart could snag on.
+    let points = shortcut.points.map((point) => ({ x: point.x, y: point.y }));
+    for (let round = 0; round < 2 && points.length > 2; round += 1) {
+      const cut = [points[0]];
+      for (let i = 0; i < points.length - 1; i += 1) {
+        const a = points[i];
+        const b = points[i + 1];
+        cut.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 });
+        cut.push({ x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 });
+      }
+      cut.push(points[points.length - 1]);
+      points = cut;
+    }
     const entry = nearestOnPoints(samples, points[0].x, points[0].y);
     const exit = nearestOnPoints(samples, points[points.length - 1].x, points[points.length - 1].y);
-    return {
+    const cum = [0];
+    for (let i = 1; i < points.length; i += 1) {
+      cum.push(cum[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
+    }
+    const cutLength = cum[cum.length - 1];
+    const built = {
       id: shortcut.id || `shortcut-${index}`,
       points,
+      cum,
+      cutLength,
       w: shortcut.w || 78,
       runoff: typeof shortcut.runoff === 'number' ? shortcut.runoff : 45,
       surface: shortcut.surface || 'dirt',
       entryDist: entry.distAlong,
       exitDist: exit.distAlong,
+      boostGateArc: null,
+      gatePoint: null,
+      gatePadArc: null,
     };
+    if (shortcut.boostGate) {
+      // A boost-gated shortcut: a striped gate partway along the cut
+      // lets only boosted (or airborne) karts through, and a boost
+      // pad just before it is the intended key. Unboosted karts
+      // bounce off the gate and can retry over the pad.
+      const pointAt = (arc) => {
+        const clamped = Math.max(0, Math.min(cutLength, arc));
+        let seg = 0;
+        while (seg < cum.length - 2 && cum[seg + 1] < clamped) seg += 1;
+        const segLen = Math.max(1, cum[seg + 1] - cum[seg]);
+        const t = Math.max(0, Math.min(1, (clamped - cum[seg]) / segLen));
+        const a = points[seg];
+        const b = points[seg + 1];
+        let tx = b.x - a.x;
+        let ty = b.y - a.y;
+        const len = Math.hypot(tx, ty) || 1;
+        tx /= len;
+        ty /= len;
+        return {
+          x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t,
+          tx, ty, nx: -ty, ny: tx,
+        };
+      };
+      built.boostGateArc = cutLength * 0.45;
+      built.gatePoint = pointAt(built.boostGateArc);
+      built.gatePadArc = Math.max(60, built.boostGateArc - 150);
+      const padPoint = pointAt(built.gatePadArc);
+      gatePads.push({
+        // Deliberately narrower than the shortcut: threading the
+        // pad is the skill the gate rewards.
+        id: `${built.id}-gate-pad`,
+        x: padPoint.x, y: padPoint.y, r: 54, level: 2, trackLevel: 0,
+      });
+    }
+    return built;
+  });
+
+  // Item box rows: each declared row (a centerline fraction, or an
+  // explicit point) places three boxes across the road. Box respawn
+  // state lives in the game state; this static layout rides along
+  // with the built track every client already rebuilds.
+  const itemBoxes = [];
+  (def.itemBoxes || []).forEach((row, rowIndex) => {
+    if (row && typeof row.x === 'number' && typeof row.y === 'number') {
+      itemBoxes.push({
+        id: `box-${rowIndex}-1`,
+        x: row.x, y: row.y, r: row.r || 58,
+        trackLevel: levelForDist(
+          elevatedBands, length, nearestOnPoints(samples, row.x, row.y).distAlong,
+        ),
+      });
+      return;
+    }
+    const fraction = typeof row === 'number' ? row : (row && typeof row.at === 'number' ? row.at : 0);
+    const dist = fraction * length;
+    const at = sampleAtDistance({ samples, length }, dist);
+    [-0.62, -0.31, 0, 0.31, 0.62].forEach((side, column) => {
+      itemBoxes.push({
+        id: `box-${rowIndex}-${column}`,
+        x: at.x + at.nx * side * at.w,
+        y: at.y + at.ny * side * at.w,
+        r: 58,
+        trackLevel: levelForDist(elevatedBands, length, dist),
+        distAlong: dist,
+      });
+    });
   });
 
   let minX = Infinity;
@@ -297,13 +388,17 @@ export function buildTrack(def) {
     length,
     checkpoints,
     elevatedBands,
-    pads: (def.pads || []).map((pad, index) => ({
-      id: pad.id || `pad-${index}`,
-      x: pad.x, y: pad.y, r: pad.r || 85, level: pad.level || 2,
-      trackLevel: levelForDist(
-        elevatedBands, length, nearestOnPoints(samples, pad.x, pad.y).distAlong,
-      ),
-    })),
+    pads: [
+      ...(def.pads || []).map((pad, index) => ({
+        id: pad.id || `pad-${index}`,
+        x: pad.x, y: pad.y, r: pad.r || 85, level: pad.level || 2,
+        trackLevel: levelForDist(
+          elevatedBands, length, nearestOnPoints(samples, pad.x, pad.y).distAlong,
+        ),
+      })),
+      ...gatePads,
+    ],
+    itemBoxes,
     jumps: (def.jumps || []).map((jump, index) => ({
       id: jump.id || `jump-${index}`,
       x: jump.x, y: jump.y, r: jump.r || 95,
