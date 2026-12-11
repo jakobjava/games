@@ -9,11 +9,11 @@ picked, it gets a design doc in `docs/games/<id>.md`.
 
 | Game | Kind | Dim | Modes | Status |
 |---|---|---|---|---|
-| Chaos Golf | simple | 2D | ffa, teams | playable; playtest fixes in progress |
+| Chaos Golf | simple | 2D | ffa, teams | playable (playtest fixes done) |
 | Brawl Ring | skill | 2D | ffa, teams | playable |
-| Blaster Arena (FPS) | skill | 3D | ffa, teams (TDM) | logic done; graphics in progress |
-| Drift Derby (top-down kart racing) | skill | 2D | ffa, teams | logic in progress |
-| Junk Tower (stack odd objects from a crane, tallest wins) | simple | 2D | ffa, teams | logic in progress |
+| Blaster Arena (FPS) | skill | 3D | ffa, teams (TDM) | playable (first version; needs an online playtest) |
+| Drift Derby (top-down kart racing) | skill | 2D | ffa, teams | playable |
+| Junk Tower (stack odd objects from a crane, tallest wins) | simple | 2D | ffa, teams | playable |
 
 ## Next candidates
 
