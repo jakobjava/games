@@ -64,3 +64,16 @@ Ideas pool (ffa / teams):
 - Sheep herding: teams
 - Hot fuse (bomb tag): ffa
 - Quick one-button breathers: quickdraw, pump, hop
+
+## Phase 5: 3D
+
+| # | Task | Result |
+|---|---|---|
+| 020 | 3D foundation | three.js vendored in `assets/vendor/` (MIT, pinned version), a WebGL layer under the 2D canvas (HUD, name tags and cards stay 2D), toon materials (3-step shading) with ink outlines, the palette in 3D, and a dev page |
+| 021 | 3D avatar | the bean avatar as a 3D model with the same eyes, expressions, slot symbols and squash, matching the 2D avatar side by side |
+| 022 | First-person input | pointer lock, `look: {yaw, pitch}` in the input (client-owned angles), a sensitivity setting, a contract update |
+| 023 | 3D engine helpers | AABB world collision, capsule movement with jumping and stepping, raycasts against the world and players, a waypoint graph for bots |
+| 024 | Lag compensation | the host keeps 1 s of player position history and checks hitscan shots against the shooter's view time; 30 Hz snapshots for games that ask for it |
+| 025+ | Blaster Arena | the FPS: design in `docs/games/blaster.md` |
+
+3D game ideas after that: marble race, kart racing, 3D platformer race, 3D sumo.
