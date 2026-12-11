@@ -144,3 +144,34 @@ body.
 
 Short, soft, synthesized sound effects (`src/audio/sfx.js`): click, hit, knockout,
 pickup, countdown tick, start, win. Nothing harsh or loud, one shared volume setting.
+
+- Sounds that repeat often (shots, footsteps, engine, bounces) are the quietest, low
+  to mid pitched, with a soft attack, and vary slightly in pitch each time so they
+  never drill. Nothing above about 4 kHz carries the main energy of a repeating sound.
+- Rare, important sounds (knockout, goal, win) may stand out more.
+- Every game is played for minutes: listen for fatigue, not only for the first shot.
+
+## Fun and game feel
+
+Every game must feel engaging and fun from the first second, with friends shouting at
+the screen. "It works" is not enough. Check each game against this list:
+
+1. **Clear goal, instant start**: a new player understands what to do within seconds
+   of the intro card. Controls respond on the same frame.
+2. **Feedback for everything**: every action has a visible and audible answer (a hit
+   marker, a squash, a spark, a sound). Hits, knockouts and scores feel satisfying.
+3. **Skill matters, luck is small**: outcomes come from decisions and aim, not dice.
+   Randomness only creates situations (maps, spawns), never decides a duel.
+4. **Moments**: the game creates stories (a last-second save, a chain explosion, a
+   trick shot, an overtake on the line). Design for them and make them visible.
+5. **Close until the end**: no runaway leaders; the end is tense (a final lap, an
+   overtime, a shrinking arena, a double-points finale), but nothing feels unfair.
+6. **Variety and choices**: interesting decisions every few seconds (risk or safe,
+   which route, which weapon, when to use the ability).
+7. **Rounds stay short**: about 2 to 4 minutes per game; nobody waits long while
+   knocked out.
+8. **Bots are good company**: they play like people (mistakes on easy, sharp on hard),
+   never cheat, never get stuck, and never walk through walls.
+
+When a task touches gameplay, the report says which points of this list it improved
+and how.
