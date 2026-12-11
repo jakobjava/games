@@ -25,12 +25,21 @@ export default {
   entities: ['balls'],
   settings: [
     {
-      id: 'course', label: 'Course',
-      options: ['meadow', 'desert', 'glacier', 'random'], default: 'random',
+      key: 'course', label: 'Course', default: 'random',
+      options: [
+        { value: 'meadow', label: 'Meadow' },
+        { value: 'desert', label: 'Desert' },
+        { value: 'glacier', label: 'Glacier' },
+        { value: 'random', label: 'Random' },
+      ],
     },
     {
-      id: 'holes', label: 'Holes',
-      options: [3, 6, 9], default: 3,
+      key: 'holes', label: 'Holes', default: 3,
+      options: [
+        { value: 3, label: '3 holes' },
+        { value: 6, label: '6 holes' },
+        { value: 9, label: '9 holes' },
+      ],
     },
   ],
 
