@@ -2,6 +2,10 @@ import { createRng } from './rng.js';
 import { emptyInput, sanitizeInput } from './input-state.js';
 
 const DT = 1 / 60;
+// Lag-compensation history keeps the last 60 ticks (one second) outside
+// the game state, in a ring buffer indexed by tick.
+const HISTORY_TICKS = 60;
+const VIEW_TICK_WINDOW = 60;
 
 /**
  * Create a headless simulation for one game round.
@@ -32,6 +36,66 @@ export function createSimulation(game, options = {}) {
   let tick = 0;
   let events = [];
   let inStep = false;
+  const lagCompensation = Boolean(game.lagCompensation && typeof game.history === 'function');
+  const historySlots = new Array(HISTORY_TICKS).fill(null);
+  let historyCount = 0;
+  let historyNewestTick = -1;
+
+  /**
+   * Record one history snapshot in the ring buffer, replacing the oldest.
+   * @param {number} atTick - The tick the snapshot belongs to.
+   * @param {*} data - The game's history object for that tick.
+   * @returns {void}
+   */
+  function recordHistory(atTick, data) {
+    historySlots[atTick % HISTORY_TICKS] = { tick: atTick, data };
+    if (historyCount < HISTORY_TICKS) {
+      historyCount += 1;
+    }
+    historyNewestTick = atTick;
+  }
+
+  /**
+   * Read the recorded history for a tick, clamped to the ticks available:
+   * older requests get the oldest entry, newer ones the newest.
+   * @param {number} requestedTick - The tick to look up.
+   * @returns {*} The recorded history object, or null when nothing is recorded.
+   */
+  function historyAt(requestedTick) {
+    if (!lagCompensation || historyCount === 0) {
+      return null;
+    }
+    const wanted = Number.isFinite(requestedTick) ? Math.trunc(requestedTick) : tick;
+    const newest = historyNewestTick;
+    const oldest = newest - historyCount + 1;
+    const target = Math.min(newest, Math.max(oldest, wanted));
+    const entry = historySlots[target % HISTORY_TICKS];
+    if (entry && entry.tick === target) {
+      return entry.data;
+    }
+    const oldestEntry = historySlots[oldest % HISTORY_TICKS];
+    return oldestEntry && oldestEntry.tick === oldest ? oldestEntry.data : null;
+  }
+
+  /**
+   * Stamp a sanitized input with its view tick. Bots and host-local inputs
+   * (which carry no usable view tick) see the current tick; remote inputs
+   * keep theirs, clamped to the last 60 ticks.
+   * @param {object} input - The sanitized tick input to stamp.
+   * @param {object} raw - The input before sanitizing (for its view tick).
+   * @param {boolean} isBot - True for bot inputs.
+   * @returns {object} The stamped input.
+   */
+  function stampViewTick(input, raw, isBot) {
+    const rawViewTick = raw && typeof raw === 'object' ? raw.viewTick : undefined;
+    if (isBot || !Number.isFinite(rawViewTick)) {
+      input.viewTick = tick;
+      return input;
+    }
+    const wanted = Math.trunc(rawViewTick);
+    input.viewTick = Math.min(tick, Math.max(tick - VIEW_TICK_WINDOW, wanted));
+    return input;
+  }
 
   /**
    * Record a one-shot event for clients. Only valid while the game steps.
@@ -62,6 +126,7 @@ export function createSimulation(game, options = {}) {
       tick,
       time: tick * DT,
       emit,
+      historyAt,
       settings,
     };
     if (memory !== undefined) {
@@ -71,6 +136,9 @@ export function createSimulation(game, options = {}) {
   }
 
   state = game.setup(makeContext(gameRng));
+  if (lagCompensation) {
+    recordHistory(0, game.history(state));
+  }
 
   /**
    * Advance the simulation by one tick.
@@ -85,14 +153,16 @@ export function createSimulation(game, options = {}) {
       if (isBotPlayer(player)) {
         if (typeof game.bot === 'function') {
           const botContext = makeContext(botRngs.get(player.id), botMemory.get(player.id));
-          inputs[player.id] = sanitizeInput(game.bot(state, player.id, botContext));
+          const botInput = game.bot(state, player.id, botContext);
+          inputs[player.id] = stampViewTick(sanitizeInput(botInput), botInput, true);
         } else {
-          inputs[player.id] = emptyInput();
+          inputs[player.id] = stampViewTick(emptyInput(), null, true);
         }
       } else if (Object.prototype.hasOwnProperty.call(provided, player.id)) {
-        inputs[player.id] = sanitizeInput(provided[player.id]);
+        const providedInput = provided[player.id];
+        inputs[player.id] = stampViewTick(sanitizeInput(providedInput), providedInput, false);
       } else {
-        inputs[player.id] = emptyInput();
+        inputs[player.id] = stampViewTick(emptyInput(), null, false);
       }
     }
 
@@ -103,6 +173,9 @@ export function createSimulation(game, options = {}) {
       inStep = false;
     }
     tick += 1;
+    if (lagCompensation) {
+      recordHistory(tick, game.history(state));
+    }
   }
 
   /**

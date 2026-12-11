@@ -75,6 +75,8 @@ export default {
   players: { min: 1, max: 8 },
   teams: { min: 2, max: 4 },
   roundSeconds: ROUND_SECONDS,
+  kind: 'simple',
+  dimension: '2d',
   camera: 'fixed',
   controls: [
     { input: 'move', label: 'Move' },

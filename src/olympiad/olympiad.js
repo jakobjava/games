@@ -55,6 +55,119 @@ function normalizeGameChoice(value) {
   return 'random';
 }
 
+const FILTER_DIMENSIONS = ['both', '2d', '3d'];
+const FILTER_KINDS = ['both', 'simple', 'skill'];
+
+/**
+ * Normalize a game filter object to {dimension, kind}, with 'both' for
+ * anything missing or invalid.
+ * @param {*} raw - A filters object, if any.
+ * @param {*} [fallback] - Values to keep when raw has none.
+ * @returns {{dimension: string, kind: string}} The normalized filters.
+ */
+export function normalizeFilters(raw, fallback) {
+  const base = plainObject(fallback) ? fallback : {};
+  const source = plainObject(raw) ? raw : {};
+  const dimension = String(source.dimension ?? source.filterDimension ?? '').toLowerCase();
+  const kind = String(source.kind ?? source.filterKind ?? '').toLowerCase();
+  const baseDimension = String(base.dimension ?? '').toLowerCase();
+  const baseKind = String(base.kind ?? '').toLowerCase();
+  return {
+    dimension: FILTER_DIMENSIONS.includes(dimension)
+      ? dimension
+      : (FILTER_DIMENSIONS.includes(baseDimension) ? baseDimension : 'both'),
+    kind: FILTER_KINDS.includes(kind)
+      ? kind
+      : (FILTER_KINDS.includes(baseKind) ? baseKind : 'both'),
+  };
+}
+
+function filtersOf(state) {
+  const settings = plainObject(state?.settings) || {};
+  let filters = { dimension: 'both', kind: 'both' };
+  const sources = [
+    { dimension: state?.dimension, kind: state?.kind },
+    { dimension: settings.dimension, kind: settings.kind },
+    settings.filters,
+    state?.filters,
+  ];
+  for (const source of sources) {
+    if (plainObject(source)) filters = normalizeFilters(source, filters);
+  }
+  return filters;
+}
+
+function knownKind(value) {
+  const raw = String(value ?? '').toLowerCase();
+  return raw === 'simple' || raw === 'skill' ? raw : null;
+}
+
+function knownDimension(value) {
+  const raw = String(value ?? '').toLowerCase();
+  return raw === '2d' || raw === '3d' ? raw : null;
+}
+
+function lastPlayedEntry(state, catalog) {
+  const played = toIdList(state?.played, true);
+  if (played.length === 0 || !Array.isArray(catalog)) return null;
+  const lastId = played[played.length - 1];
+  return catalog.find((entry) => plainObject(entry) && toId(entry) === lastId) || null;
+}
+
+// Random draws prefer a game unlike the previous one: the best pool is
+// the one whose kind and dimension differ most from the last game played,
+// so alternation happens where the eligible games allow it.
+function alternationPool(state, catalog, eligible) {
+  const last = lastPlayedEntry(state, catalog);
+  if (!last) return eligible;
+  const lastKind = knownKind(last.kind);
+  const lastDimension = knownDimension(last.dimension);
+  if (!lastKind && !lastDimension) return eligible;
+  const scored = eligible.map((entry) => {
+    let score = 0;
+    if (lastKind && knownKind(entry.kind) && knownKind(entry.kind) !== lastKind) score += 1;
+    if (lastDimension && knownDimension(entry.dimension)
+      && knownDimension(entry.dimension) !== lastDimension) score += 1;
+    return { entry, score };
+  });
+  const best = Math.max(...scored.map((item) => item.score), 0);
+  if (best <= 0) return eligible;
+  return scored.filter((item) => item.score === best).map((item) => item.entry);
+}
+
+// Vote offers are shuffled, then greedily topped up with the games that
+// add a new kind or dimension, so the three choices mix where possible.
+function mixedVoteOffers(state, eligible) {
+  const remaining = rngFor(state, `next-vote-${currentOf(state)}`).shuffle(eligible);
+  const offers = [];
+  const seenKinds = new Set();
+  const seenDimensions = new Set();
+  while (offers.length < 3 && remaining.length > 0) {
+    let index = 0;
+    if (offers.length > 0) {
+      let bestScore = -1;
+      remaining.forEach((entry, candidateIndex) => {
+        let score = 0;
+        const kind = knownKind(entry.kind);
+        const dimension = knownDimension(entry.dimension);
+        if (kind && !seenKinds.has(kind)) score += 1;
+        if (dimension && !seenDimensions.has(dimension)) score += 1;
+        if (score > bestScore) {
+          bestScore = score;
+          index = candidateIndex;
+        }
+      });
+    }
+    const [picked] = remaining.splice(index, 1);
+    offers.push(picked);
+    const kind = knownKind(picked.kind);
+    const dimension = knownDimension(picked.dimension);
+    if (kind) seenKinds.add(kind);
+    if (dimension) seenDimensions.add(dimension);
+  }
+  return offers;
+}
+
 // Teams may be given as contract-shaped {id, members} objects, arrays of
 // members, a {teamId: members} map, or derived from participant objects
 // carrying a team field. Output is always [{id, members: [playerId]}].
@@ -237,6 +350,7 @@ function prepareState(state) {
   settings.left = left;
   settings.pickedGames = pickedGamesOf(state);
   settings.gameChoice = gameChoiceOf(state);
+  settings.filters = filtersOf(state);
   settings.seed = seedOf(state);
   settings.showdown = showdownOn(state);
   const champion = toId(settings.champion);
@@ -257,7 +371,8 @@ function prepareState(state) {
 /**
  * Create the initial Olympiad state described in docs/olympiad.md.
  * @param {object} options - type, rounds, gameChoice ('pick'|'random'|'vote'),
- *   pickedGames, showdown (boolean, default true), participants, teams, seed.
+ *   pickedGames, filters ({dimension, kind}), showdown (boolean, default true),
+ *   participants, teams, seed.
  * @returns {object} The initial Olympiad state.
  */
 export function createOlympiad(options = {}) {
@@ -285,6 +400,9 @@ export function createOlympiad(options = {}) {
     settings: {
       gameChoice,
       pickedGames,
+      filters: normalizeFilters(
+        plainObject(opts.filters) ? opts.filters : { dimension: opts.dimension, kind: opts.kind },
+      ),
       showdown: Boolean(opts.showdown ?? opts.showdownEnabled ?? true),
       participants,
       teams,
@@ -298,29 +416,44 @@ export function createOlympiad(options = {}) {
 
 /**
  * Catalog games playable now: matching type, fitting the active
- * participant count, and not yet played in the current cycle (the cycle
- * resets once every eligible game has been played).
+ * participant count and the dimension/kind filters, and not yet played
+ * in the current cycle (the cycle resets once every eligible game has
+ * been played).
  * @param {object} state - The Olympiad state.
- * @param {object[]} catalog - Game metadata ({id, modes, players, showdown}).
+ * @param {object[]} catalog - Game metadata ({id, modes, players, showdown, kind, dimension}).
  * @returns {object[]} Eligible catalog entries (copies), in catalog order.
  */
 export function eligibleGames(state, catalog) {
   const neededMode = state?.type === 'teams' ? 'teams' : 'ffa';
   const count = activeParticipants(state).length;
+  const filters = filtersOf(state);
   const eligible = (Array.isArray(catalog) ? catalog : [])
     .filter((entry) => plainObject(entry))
     .filter((entry) => !Array.isArray(entry.modes) || entry.modes.length === 0 || entry.modes.includes(neededMode))
     .filter((entry) => typeof entry.players?.min !== 'number' || count >= entry.players.min)
     .filter((entry) => typeof entry.players?.max !== 'number' || count <= entry.players.max)
+    .filter((entry) => filters.dimension === 'both' || knownDimension(entry.dimension) === filters.dimension)
+    .filter((entry) => filters.kind === 'both' || knownKind(entry.kind) === filters.kind)
     .map((entry) => clonePlain(entry) ?? { ...entry });
-  const played = new Set(toIdList(state?.played));
-  const fresh = eligible.filter((entry) => !played.has(toId(entry) ?? ''));
+  // Walk the played history keeping only the current cycle: the set
+  // clears each time it covers every eligible game, so later cycles
+  // exclude only the games played since the last reset.
+  const eligibleIds = eligible.map((entry) => toId(entry)).filter((id) => id !== null);
+  const inCycle = new Set();
+  for (const id of toIdList(state?.played, true)) {
+    if (!eligibleIds.includes(id)) continue;
+    inCycle.add(id);
+    if (inCycle.size >= eligibleIds.length && eligibleIds.length > 0) inCycle.clear();
+  }
+  const fresh = eligible.filter((entry) => !inCycle.has(toId(entry) ?? ''));
   return fresh.length > 0 ? fresh : eligible;
 }
 
 /**
  * Next game: pick returns the next picked id, random a seeded draw from
- * the eligible games, vote returns {vote: [three ids]}. Null if none.
+ * the eligible games (preferring a kind/dimension unlike the previous
+ * game), vote returns {vote: [three ids]} offering a mix where possible.
+ * Null if none.
  * @param {object} state - The Olympiad state.
  * @param {object[]} catalog - Game metadata objects.
  * @returns {string|object|null} A game id, a vote offer, or null.
@@ -331,11 +464,12 @@ export function nextGame(state, catalog) {
   if (choice === 'pick') return pickedGamesOf(state)[current] ?? null;
   const eligible = eligibleGames(state, catalog);
   if (choice === 'vote') {
-    const offered = rngFor(state, `next-vote-${current}`).shuffle(eligible);
-    return { vote: offered.slice(0, 3).map((entry) => toId(entry)).filter((id) => id !== null) };
+    const offered = mixedVoteOffers(state, eligible);
+    return { vote: offered.map((entry) => toId(entry)).filter((id) => id !== null) };
   }
   if (eligible.length === 0) return null;
-  return toId(rngFor(state, `next-${current}`).pick(eligible));
+  const pool = alternationPool(state, catalog, eligible);
+  return toId(rngFor(state, `next-${current}`).pick(pool));
 }
 
 /**

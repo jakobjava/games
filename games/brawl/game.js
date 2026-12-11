@@ -111,6 +111,8 @@ export default {
   players: { min: 2, max: 8 },
   teams: { min: 2, max: 4 },
   roundSeconds: ROUND_SECONDS,
+  kind: 'skill',
+  dimension: '2d',
   camera: 'fixed',
   controls: [
     { input: 'move', label: 'Move' },

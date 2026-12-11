@@ -25,9 +25,20 @@ function playerIds(count) {
   return ids;
 }
 
-function catalogGame(id, modes, min, max, showdown = false) {
-  return { id, modes, players: { min, max }, showdown };
+function catalogGame(id, modes, min, max, showdown = false, kind, dimension) {
+  const game = { id, modes, players: { min, max }, showdown };
+  if (kind !== undefined) game.kind = kind;
+  if (dimension !== undefined) game.dimension = dimension;
+  return game;
 }
+
+const filterCatalog = [
+  catalogGame('s2', ['ffa'], 1, 8, false, 'simple', '2d'),
+  catalogGame('s3', ['ffa'], 1, 8, false, 'simple', '3d'),
+  catalogGame('k2', ['ffa'], 1, 8, false, 'skill', '2d'),
+  catalogGame('k3', ['ffa'], 1, 8, false, 'skill', '3d'),
+  catalogGame('tk3', ['teams'], 1, 8, false, 'skill', '3d'),
+];
 
 function singleRanking(ids) {
   return ids.map((id) => [id]);
@@ -130,6 +141,177 @@ test('eligibleGames avoids repeats until every eligible game was played', () => 
   const exhausted = { ...base, played: ['brawl', 'stack', 'tiny'] };
   assert.deepEqual(eligibleGames(exhausted, catalog).map((game) => game.id), ['brawl', 'stack', 'tiny']);
   assert.deepEqual(base.played, []);
+});
+
+test('createOlympiad stores normalized dimension and kind filters', () => {
+  const plain = createOlympiad({ participants: playerIds(4), seed: 1 });
+  assert.deepEqual(plain.settings.filters, { dimension: 'both', kind: 'both' });
+
+  const filtered = createOlympiad({
+    participants: playerIds(4),
+    filters: { dimension: '3d', kind: 'skill' },
+    seed: 1,
+  });
+  assert.deepEqual(filtered.settings.filters, { dimension: '3d', kind: 'skill' });
+
+  const partial = createOlympiad({
+    participants: playerIds(4),
+    filters: { dimension: '2d', kind: 'arcade' },
+    seed: 1,
+  });
+  assert.deepEqual(partial.settings.filters, { dimension: '2d', kind: 'both' });
+
+  const ids = playerIds(4);
+  const after = applyRound(filtered, 'k3', { ranking: singleRanking(ids) }, ids);
+  assert.deepEqual(after.settings.filters, { dimension: '3d', kind: 'skill' });
+  assertJsonSafe(after);
+});
+
+test('eligibleGames applies dimension and kind filters', () => {
+  const both = createOlympiad({ participants: playerIds(4), seed: 1 });
+  assert.deepEqual(
+    eligibleGames(both, filterCatalog).map((game) => game.id),
+    ['s2', 's3', 'k2', 'k3'],
+  );
+
+  const dimensionOnly = createOlympiad({
+    participants: playerIds(4), filters: { dimension: '3d' }, seed: 1,
+  });
+  assert.deepEqual(
+    eligibleGames(dimensionOnly, filterCatalog).map((game) => game.id),
+    ['s3', 'k3'],
+  );
+
+  const kindOnly = createOlympiad({
+    participants: playerIds(4), filters: { kind: 'skill' }, seed: 1,
+  });
+  assert.deepEqual(
+    eligibleGames(kindOnly, filterCatalog).map((game) => game.id),
+    ['k2', 'k3'],
+  );
+
+  const bothFilters = createOlympiad({
+    participants: playerIds(4), filters: { dimension: '3d', kind: 'skill' }, seed: 1,
+  });
+  assert.deepEqual(
+    eligibleGames(bothFilters, filterCatalog).map((game) => game.id),
+    ['k3'],
+  );
+
+  const manual = {
+    ...both,
+    settings: { ...both.settings, filters: { dimension: '2d', kind: 'simple' } },
+  };
+  assert.deepEqual(eligibleGames(manual, filterCatalog).map((game) => game.id), ['s2']);
+  assert.deepEqual(eligibleGames(bothFilters, [filterCatalog[0]]), []);
+});
+
+test('random draw alternates kind and dimension where possible', () => {
+  const ids = playerIds(4);
+  function playKinds(catalog, rounds, seed) {
+    let state = createOlympiad({ rounds, participants: ids, seed });
+    const drawn = [];
+    for (let round = 0; round < rounds; round++) {
+      const gameId = nextGame(state, catalog);
+      drawn.push(gameId);
+      state = applyRound(state, gameId, { ranking: singleRanking(ids) }, ids);
+    }
+    return drawn;
+  }
+
+  const kindCatalog = [
+    catalogGame('s1', ['ffa'], 1, 8, false, 'simple', '2d'),
+    catalogGame('s2', ['ffa'], 1, 8, false, 'simple', '2d'),
+    catalogGame('k1', ['ffa'], 1, 8, false, 'skill', '2d'),
+    catalogGame('k2', ['ffa'], 1, 8, false, 'skill', '2d'),
+  ];
+  const kindById = new Map(kindCatalog.map((game) => [game.id, game.kind]));
+  for (const seed of [1, 7, 42]) {
+    const drawn = playKinds(kindCatalog, 8, seed);
+    const kinds = drawn.map((id) => kindById.get(id));
+    for (let index = 1; index < kinds.length; index++) {
+      assert.notEqual(kinds[index], kinds[index - 1]);
+    }
+  }
+
+  const dimensionCatalog = [
+    catalogGame('d1', ['ffa'], 1, 8, false, 'simple', '2d'),
+    catalogGame('d2', ['ffa'], 1, 8, false, 'simple', '2d'),
+    catalogGame('t1', ['ffa'], 1, 8, false, 'simple', '3d'),
+    catalogGame('t2', ['ffa'], 1, 8, false, 'simple', '3d'),
+  ];
+  const dimensionById = new Map(dimensionCatalog.map((game) => [game.id, game.dimension]));
+  for (const seed of [2, 11, 42]) {
+    const drawn = playKinds(dimensionCatalog, 8, seed);
+    const dimensions = drawn.map((id) => dimensionById.get(id));
+    for (let index = 1; index < dimensions.length; index++) {
+      assert.notEqual(dimensions[index], dimensions[index - 1]);
+    }
+  }
+});
+
+test('random draw prefers games unlike the last one, and copes with one kind', () => {
+  const comboCatalog = [
+    catalogGame('s2', ['ffa'], 1, 8, false, 'simple', '2d'),
+    catalogGame('s2b', ['ffa'], 1, 8, false, 'simple', '2d'),
+    catalogGame('s3', ['ffa'], 1, 8, false, 'simple', '3d'),
+    catalogGame('k2', ['ffa'], 1, 8, false, 'skill', '2d'),
+    catalogGame('k3', ['ffa'], 1, 8, false, 'skill', '3d'),
+  ];
+  for (const seed of [1, 2, 3, 42, 99]) {
+    const base = createOlympiad({ rounds: 8, participants: playerIds(4), seed });
+    const afterSimple2d = { ...base, played: ['s2'], current: 1 };
+    assert.equal(nextGame(afterSimple2d, comboCatalog), 'k3');
+
+    const withoutOpposite = comboCatalog.filter((game) => game.id !== 'k3');
+    assert.ok(['s3', 'k2'].includes(nextGame(afterSimple2d, withoutOpposite)));
+  }
+
+  const oneKindCatalog = [
+    catalogGame('only1', ['ffa'], 1, 8, false, 'simple', '2d'),
+    catalogGame('only2', ['ffa'], 1, 8, false, 'simple', '3d'),
+    catalogGame('only3', ['ffa'], 1, 8, false, 'simple', '2d'),
+    catalogGame('only4', ['ffa'], 1, 8, false, 'simple', '3d'),
+  ];
+  const ids = playerIds(4);
+  let state = createOlympiad({ rounds: 4, participants: ids, seed: 5 });
+  const drawn = [];
+  for (let round = 0; round < 4; round++) {
+    const gameId = nextGame(state, oneKindCatalog);
+    assert.ok(oneKindCatalog.some((game) => game.id === gameId));
+    drawn.push(gameId);
+    state = applyRound(state, gameId, { ranking: singleRanking(ids) }, ids);
+  }
+  assert.equal(new Set(drawn).size, 4);
+});
+
+test('vote offers a mix of kinds and dimensions where possible', () => {
+  const mixedCatalog = [
+    ...filterCatalog.slice(0, 4),
+    catalogGame('s2b', ['ffa'], 1, 8, false, 'simple', '2d'),
+    catalogGame('k3b', ['ffa'], 1, 8, false, 'skill', '3d'),
+  ];
+  const byId = new Map(mixedCatalog.map((game) => [game.id, game]));
+  for (let seed = 1; seed <= 10; seed++) {
+    const state = createOlympiad({
+      gameChoice: 'vote', rounds: 8, participants: playerIds(4), seed,
+    });
+    const offer = nextGame(state, mixedCatalog).vote;
+    assert.equal(offer.length, 3);
+    assert.equal(new Set(offer.map((id) => byId.get(id).kind)).size, 2);
+    assert.equal(new Set(offer.map((id) => byId.get(id).dimension)).size, 2);
+  }
+
+  const twoDimensional = createOlympiad({
+    gameChoice: 'vote',
+    rounds: 8,
+    participants: playerIds(4),
+    filters: { dimension: '2d' },
+    seed: 4,
+  });
+  const offer = nextGame(twoDimensional, mixedCatalog).vote;
+  assert.ok(offer.every((id) => byId.get(id).dimension === '2d'));
+  assert.equal(new Set(offer.map((id) => byId.get(id).kind)).size, 2);
 });
 
 test('nextGame with pick returns the picked games in order, repeats included', () => {

@@ -8,9 +8,13 @@ import { createHud } from '../match/hud.js';
 import { COUNTDOWN_SECONDS } from '../match/cards.js';
 import { createMatchMenu } from './match-menu.js';
 import {
-  copyParticipants, copyTeams, drawPhaseOverlay, playSound, processGameEvents,
-  renderContext, resultSound,
+  copyParticipants, copyTeams, drawPhaseOverlay, localViewTick, playSound,
+  processGameEvents, releasePointerLock, renderContext, resultSound,
 } from './match-helpers.js';
+import {
+  attachPointerLockMenu, clear2dFor3d, create3dLayer, destroySession3d,
+  is3dGame, isFirstPersonGame, startSession3d,
+} from './match-3d.js';
 import {
   HOST_LEFT_SECONDS,
   applyLeftPlayers,
@@ -63,6 +67,11 @@ function startPlay(session) {
  */
 function toggleMenu(session) {
   if (session.destroyed || session.done || !session.menu) {
+    return;
+  }
+  // While a first-person game holds pointer lock, Esc only releases the
+  // lock in the browser; the lock-change handler opens the menu instead.
+  if (session.firstPerson && session.input && session.input.locked) {
     return;
   }
   session.menu.toggle();
@@ -119,6 +128,12 @@ function teardownSession(session) {
     session.offMenu();
     session.offMenu = null;
   }
+  if (session.offLock) {
+    session.offLock();
+    session.offLock = null;
+  }
+  // Give the mouse back before the input reader and its lock go away.
+  releasePointerLock(session);
   if (session.input) {
     session.input.destroy();
   }
@@ -132,6 +147,7 @@ function teardownSession(session) {
     session.menu.destroy();
     session.menu = null;
   }
+  destroySession3d(session);
   if (session.renderer) {
     session.renderer.destroy();
   }
@@ -226,9 +242,19 @@ export default {
     if (game && game.camera === 'follow') {
       renderer.camera.setMode('follow');
     }
+    const localPlayer = participants.find((player) => player.id === myId);
+    const isParticipant = Boolean(localPlayer && !localPlayer.isBot);
+    const is3d = is3dGame(game);
+    const firstPerson = isFirstPersonGame(game);
+    let layer3d = null;
+    if (is3d) {
+      layer3d = create3dLayer(app.canvas);
+      renderer.r3d = layer3d ? layer3d.r3d : null;
+    }
     const input = createInput({
       keyTarget: typeof window !== 'undefined' ? window : undefined,
       pointerTarget: app.canvas,
+      pointerLock: firstPerson && isParticipant,
       toLogical(clientX, clientY) {
         const logical = renderer.toLogical(clientX, clientY);
         return renderer.camera.toWorld(logical.x, logical.y);
@@ -241,8 +267,6 @@ export default {
       seed: params.seed,
       settings: params.settings || {},
     });
-    const localPlayer = participants.find((player) => player.id === myId);
-    const isParticipant = Boolean(localPlayer && !localPlayer.isBot);
     // Seed the render input from the first read so frames before the first
     // tick already hand the game a current input (aim in world coordinates,
     // via the camera mapping in createInput above).
@@ -276,7 +300,13 @@ export default {
       hud: createHud(),
       loop: null,
       offMenu: null,
+      offLock: null,
       menu: null,
+      layer3d,
+      is3d,
+      firstPerson,
+      wasPointerLocked: false,
+      setup3dCalled: false,
       phase: params.skipIntro ? 'play' : 'intro',
       phaseTime: 0,
       elapsed: 0,
@@ -325,6 +355,9 @@ export default {
       },
     });
     session.offMenu = input.onMenu(() => toggleMenu(session));
+
+    attachPointerLockMenu(session);
+    startSession3d(session, renderContext(session));
 
     session.onSkipKey = (event) => {
       // Online phases are timed by the shared start time, never skipped.
@@ -377,8 +410,18 @@ export default {
       const context = renderContext(session);
 
       renderer.begin();
+      if (session.is3d) {
+        // The 2D canvas is transparent this frame; the game's 3D scene
+        // shows through underneath its 2D HUD drawing.
+        clear2dFor3d(renderer);
+      }
       if (typeof game.render === 'function') {
         game.render(renderer, view, context);
+      }
+      if (session.is3d && session.layer3d && session.layer3d.r3d) {
+        // After the game has posed its scene, draw 3D first; the 2D
+        // effects and overlay below still paint on top of it.
+        session.layer3d.r3d.render();
       }
       renderer.drawEffects();
       renderer.screenSpace(() => drawPhaseOverlay(session, renderer, view));
@@ -391,6 +434,7 @@ export default {
         // are never lost, even while intro and countdown run.
         const converted = rawToTickInput(input.read(), session.lastPresses);
         session.lastPresses = converted.presses;
+        converted.input.viewTick = localViewTick(session);
         session.currentInput = session.isParticipant ? converted.input : null;
         if (session.destroyed || session.phase !== 'play') {
           return;
@@ -438,6 +482,8 @@ export default {
           }
           session.phase = 'results';
           session.phaseTime = 0;
+          // Free the mouse for the results card; this unlock must not pause.
+          releasePointerLock(session);
           if (!session.resultsSoundPlayed) {
             session.resultsSoundPlayed = true;
             const sound = resultSound(session, session.resultsData);

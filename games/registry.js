@@ -1,7 +1,7 @@
 // Games are loaded lazily. Lobby metadata lives here so the lobby never has
 // to load every game just to show its cards. tests/lobby.test.mjs checks that
 // it matches each game module.
-// Entry format: { id, title, tagline, modes, players, teams, roundSeconds, settings, load }
+// Entry format: { id, title, tagline, modes, players, teams, roundSeconds, kind, dimension, settings, load }
 export const games = [
   {
     id: 'golf',
@@ -20,6 +20,8 @@ export const games = [
       max: 4
     },
     roundSeconds: 150,
+    kind: 'simple',
+    dimension: '2d',
     ownTimer: true,
     settings: [
       {
@@ -84,6 +86,8 @@ export const games = [
       max: 4
     },
     roundSeconds: 90,
+    kind: 'skill',
+    dimension: '2d',
     ownTimer: true,
     settings: [],
     load: () => import('./brawl/game.js'),

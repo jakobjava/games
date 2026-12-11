@@ -13,8 +13,8 @@ export const glacierHoles = [
     tee: { x: 220, y: 850 },
     cup: { x: 1340, y: 300 },
     outline: [
-      { x: 70, y: 140 }, { x: 1850, y: 140 },
-      { x: 1850, y: 1010 }, { x: 70, y: 1010 },
+      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
+      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
     ],
     elements: [
       { type: 'ice', shape: rect(360, 690, 1080, 200) },
@@ -36,8 +36,8 @@ export const glacierHoles = [
     tee: { x: 220, y: 580 },
     cup: { x: 1650, y: 300 },
     outline: [
-      { x: 70, y: 140 }, { x: 1850, y: 140 },
-      { x: 1850, y: 1010 }, { x: 70, y: 1010 },
+      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
+      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
     ],
     elements: [
       { type: 'conveyor', shape: rect(420, 500, 1120, 160), angle: 0, strength: 620 },
@@ -46,6 +46,7 @@ export const glacierHoles = [
       { type: 'water', shape: rect(700, 210, 570, 110) },
       { type: 'water', shape: rect(700, 840, 570, 110) },
       { type: 'wall', a: { x: 1540, y: 660 }, b: { x: 1540, y: 1010 } },
+      { type: 'bumper', x: 1430, y: 890, r: 30 },
     ],
   },
   {
@@ -58,8 +59,8 @@ export const glacierHoles = [
     tee: { x: 220, y: 300 },
     cup: { x: 1720, y: 320 },
     outline: [
-      { x: 70, y: 140 }, { x: 1850, y: 140 },
-      { x: 1850, y: 1010 }, { x: 70, y: 1010 },
+      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
+      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
     ],
     elements: [
       { type: 'ice', shape: rect(420, 430, 1160, 300) },
@@ -77,6 +78,8 @@ export const glacierHoles = [
         period: 3.1, phase: 0.3, w: 52, h: 150,
       },
       { type: 'bumper', x: 1020, y: 580, r: 30 },
+      { type: 'bumper', x: 1100, y: 185, r: 28 },
+      { type: 'bumper', x: 900, y: 860, r: 30 },
     ],
   },
 ];

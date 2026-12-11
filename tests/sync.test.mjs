@@ -80,9 +80,10 @@ test('host sync turns raw inputs into tick inputs and tracks presses once', () =
   let nowMs = 1000;
   const sync = createHostSync({ room, sim, clock: { hostNow: () => nowMs } });
 
-  // No input yet: every human gets an empty input, bots are not our concern.
-  assert.deepEqual(sync.getInputs().p2, emptyInput());
-  assert.deepEqual(sync.getInputs().host, emptyInput());
+  // No input yet: every human gets an empty input stamped with the
+  // current tick, bots are not our concern.
+  assert.deepEqual(sync.getInputs().p2, { ...emptyInput(), viewTick: 0 });
+  assert.deepEqual(sync.getInputs().host, { ...emptyInput(), viewTick: 0 });
 
   room.emit('in', { seq: 1, ...rawInput({ x: 1, y: 0 }, { presses: { jump: 1 } }) }, { id: 'p2' });
   const first = sync.getInputs();
@@ -139,7 +140,7 @@ test('host sync counts a silent human as idle after 3 s, without removing them',
   sim.tick += 1;
   nowMs = 4001;
   const idle = sync.getInputs();
-  assert.deepEqual(idle.p2, emptyInput());
+  assert.deepEqual(idle.p2, { ...emptyInput(), viewTick: 2 });
   assert.ok('p2' in idle);
 
   // Input resumes normally afterwards, with press counters intact.
@@ -192,6 +193,53 @@ test('host sync sends a snapshot every 3rd tick with ack, view and drained event
   sync.destroy();
 });
 
+test('host sync honors netRate 30 from the game (snapshot every 2 ticks)', () => {
+  const room = createFakeRoom({ myId: 'host', players: HOST_PLAYERS });
+  const sim = createFakeSim();
+  const sync = createHostSync({ room, sim, clock: { hostNow: () => 1000 }, game: { netRate: 30 } });
+  assert.equal(sync.snapshotEveryTicks, 2);
+  for (let index = 0; index < 6; index += 1) {
+    sim.step(sync.getInputs());
+    sync.tick();
+  }
+  assert.deepEqual(
+    room.sent.filter((s) => s.type === 'snap').map((s) => s.data.tick),
+    [2, 4, 6],
+  );
+  sync.destroy();
+
+  const fallback = createHostSync({ room: createFakeRoom({ players: HOST_PLAYERS }), sim: createFakeSim() });
+  assert.equal(fallback.snapshotEveryTicks, 3);
+  fallback.destroy();
+});
+
+test('host sync sanitizes look and clamps viewTick to the last 60 ticks', () => {
+  const room = createFakeRoom({ myId: 'host', players: HOST_PLAYERS });
+  const sim = createFakeSim();
+  sim.tick = 100;
+  const sync = createHostSync({ room, sim, clock: { hostNow: () => 1000 } });
+  const lookLimit = Math.PI / 2 - 0.01;
+
+  room.emit('in', {
+    seq: 1, ...rawInput({ x: 0, y: 0 }), look: { yaw: 10, pitch: 99 }, viewTick: 0,
+  }, { id: 'p2' });
+  let inputs = sync.getInputs();
+  assert.equal(inputs.p2.viewTick, 40);
+  assert.ok(Math.abs(inputs.p2.look.yaw - (10 - Math.PI * 4)) < 1e-9);
+  assert.equal(inputs.p2.look.pitch, lookLimit);
+
+  sim.tick = 101;
+  room.emit('in', { seq: 2, ...rawInput({ x: 0, y: 0 }), viewTick: 99999 }, { id: 'p2' });
+  inputs = sync.getInputs();
+  assert.equal(inputs.p2.viewTick, 101);
+
+  sim.tick = 102;
+  room.emit('in', { seq: 3, ...rawInput({ x: 0, y: 0 }), viewTick: 'soon' }, { id: 'p2' });
+  inputs = sync.getInputs();
+  assert.equal(inputs.p2.viewTick, 102);
+  sync.destroy();
+});
+
 test('host sync ignores unknown senders gracefully and destroy unsubscribes', () => {
   const room = createFakeRoom({ myId: 'host', players: HOST_PLAYERS });
   const sim = createFakeSim();
@@ -231,10 +279,8 @@ test('client sync sends on change and at least every 50 ms, with increasing seq'
   assert.equal(room.sent.length, 1);
   assert.equal(room.sent[0].type, 'in');
   assert.equal(room.sent[0].to, 'host');
-  // Sent raw omits look until the net wiring task forwards it.
-  const expectedSent = rawInput({ x: 1, y: 0 });
-  delete expectedSent.look;
-  assert.deepEqual(room.sent[0].data, { seq: 1, ...expectedSent });
+  // Sent raw forwards look, and viewTick is null until snapshots arrive.
+  assert.deepEqual(room.sent[0].data, { seq: 1, ...rawInput({ x: 1, y: 0 }), viewTick: null });
 
   // Unchanged input inside 50 ms is not resent.
   nowMs = 1049;
@@ -249,6 +295,33 @@ test('client sync sends on change and at least every 50 ms, with increasing seq'
   assert.equal(sync.sendInput(rawInput({ x: 0, y: 1 })), 3);
   assert.equal(room.sent[2].data.seq, 3);
   assert.deepEqual(room.sent[2].data.move, { x: 0, y: 1 });
+  sync.destroy();
+});
+
+test('client sync sends look and the interpolation render tick as viewTick', () => {
+  const room = createFakeRoom({ myId: 'p2' });
+  let nowMs = 1100;
+  const clock = { hostNow: () => nowMs };
+  const sync = createClientSync({
+    room, clock, game: { entities: ['players'] }, myId: 'p2', hostId: 'host',
+  });
+  assert.equal(sync.getViewTick(), null);
+  const view = { players: [{ id: 'p2', x: 0, y: 0 }] };
+  room.emit('snap', { tick: 60, sentAt: 1000, ack: {}, view, events: [] }, { id: 'host' });
+  room.emit('snap', { tick: 63, sentAt: 1050, ack: {}, view, events: [] }, { id: 'host' });
+
+  // Render time 1025 (now 1125 minus the 100 ms delay) is halfway between
+  // the snapshots: tick 61.5 rounds to 62.
+  nowMs = 1125;
+  assert.equal(sync.getViewTick(), 62);
+  sync.sendInput({ ...rawInput({ x: 1, y: 0 }), look: { yaw: 0.5, pitch: -0.25 } });
+  assert.equal(room.sent.length, 1);
+  assert.deepEqual(room.sent[0].data.look, { yaw: 0.5, pitch: -0.25 });
+  assert.equal(room.sent[0].data.viewTick, 62);
+
+  // Past the newest snapshot the render tick holds at its tick.
+  nowMs = 5000;
+  assert.equal(sync.getViewTick(), 63);
   sync.destroy();
 });
 

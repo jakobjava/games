@@ -45,6 +45,96 @@ export function renderContext(session) {
 }
 
 /**
+ * The view tick for the local human this tick: the interpolation render
+ * tick for an online client, the current simulation tick everywhere else
+ * (offline and host-local play look at the live state).
+ * @param {object} session - The match session.
+ * @returns {number} The local view tick.
+ */
+export function localViewTick(session) {
+  const net = session.netSetup;
+  if (net && !net.isHost && net.sync && typeof net.sync.getViewTick === 'function') {
+    const viewTick = net.sync.getViewTick();
+    if (typeof viewTick === 'number' && Number.isFinite(viewTick)) {
+      return viewTick;
+    }
+  }
+  return session.simulation ? session.simulation.tick : 0;
+}
+
+/**
+ * Release pointer lock when the session holds it (results, teardown), so
+ * DOM buttons and the next scene are clickable again. Releasing during
+ * the results phase does not open the menu: the lock-change handler only
+ * pauses out of live play.
+ * @param {object} session - The match session.
+ * @returns {void}
+ */
+export function releasePointerLock(session) {
+  if (!session || !session.input || !session.input.locked) {
+    return;
+  }
+  const doc = typeof document !== 'undefined' ? document : null;
+  if (doc && typeof doc.exitPointerLock === 'function') {
+    doc.exitPointerLock();
+  }
+}
+
+/**
+ * Whether the first-person "Click to play" prompt should be showing: a
+ * participant in a first-person game whose pointer is not locked, while
+ * the Esc menu is closed and the match is before the results.
+ * @param {object} session - The match session.
+ * @returns {boolean} True when the prompt belongs on screen.
+ */
+export function needsClickToPlay(session) {
+  if (!session || !session.firstPerson || !session.isParticipant || !session.input) {
+    return false;
+  }
+  if (session.menu && session.menu.isOpen) {
+    return false;
+  }
+  if (!['intro', 'countdown', 'play'].includes(session.phase)) {
+    return false;
+  }
+  return !session.input.locked;
+}
+
+/**
+ * Draw the first-person "Click to play" prompt near the bottom center:
+ * clicking the canvas requests pointer lock in the input reader.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {void}
+ */
+export function drawClickToPlay(r) {
+  const panelWidth = 560;
+  const panelHeight = 118;
+  const panelX = (r.width - panelWidth) / 2;
+  const panelY = r.height - 196;
+  r.shape.roundRect(panelX, panelY, panelWidth, panelHeight, 16, {
+    fill: r.palette.surface,
+    outline: null,
+    width: 0,
+    alpha: 0.94,
+  });
+  r.text('Click to play', r.width / 2, panelY + 40, {
+    font: 'display',
+    size: 44,
+    weight: 700,
+    align: 'center',
+    baseline: 'middle',
+    color: r.palette.accent,
+  });
+  r.text('Click the arena to grab the mouse. Esc opens the menu.', r.width / 2, panelY + 86, {
+    size: 24,
+    align: 'center',
+    baseline: 'middle',
+    color: r.palette.textMuted,
+    maxWidth: panelWidth - 64,
+  });
+}
+
+/**
  * Play one-shot game events on the local screen: effects through the
  * game's `onEvent`, and feed lines into the HUD.
  * @param {object} session - The match session.
@@ -136,6 +226,9 @@ export function drawPhaseOverlay(session, renderer, view) {
       ownTimer: Boolean(game && game.ownTimer),
       showScoreboard: Boolean(session.input && session.input.scoreboard),
     });
+  }
+  if (needsClickToPlay(session)) {
+    drawClickToPlay(renderer);
   }
 }
 

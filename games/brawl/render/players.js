@@ -14,6 +14,13 @@ const AVATAR_SCALE = 1.02;
 const FEET_OFFSET = 26;
 const NAME_TAG_HEIGHT = 34;
 const NAME_TAG_PADDING = 12;
+// Screen-space HUD drawn over the world tags: the standings panel (top
+// left, up to 420 wide) and the timer pill (top centre). Displaced tags
+// avoid these rects so a lifted tag is not hidden under a panel.
+const TAG_HUD_BLOCKERS = [
+  { left: 24, right: 444, top: 24, bottom: 344 },
+  { left: 850, right: 1070, top: 22, bottom: 86 },
+];
 
 /**
  * Find a player's info object from the render context.
@@ -272,19 +279,24 @@ function layoutDamageTag(r, player, info, pose) {
  * @param {object} layout - The measured tag layout.
  * @param {number} bottomY - The pill bottom edge after de-overlapping.
  * @param {number} centerX - The pill center x after de-overlapping.
+ * @param {number} [scale=1] - Tag scale for crowded clusters (below 1 shrinks it).
  * @returns {void}
  */
-function drawDamageTag(r, player, info, pose, isMe, mode, layout, bottomY, centerX) {
+function drawDamageTag(r, player, info, pose, isMe, mode, layout, bottomY, centerX, scale = 1) {
   const tagAlpha = clamp(pose.alpha, 0, 1);
-  const { name, damage, nameWidth, width } = layout;
+  const { name, damage, nameWidth, width: fullWidth } = layout;
   const damageText = `${damage}%`;
-  const symbolSize = 13;
-  const gap = 8;
+  const width = fullWidth * scale;
+  const height = NAME_TAG_HEIGHT * scale;
+  const padding = NAME_TAG_PADDING * scale;
+  const symbolSize = 13 * scale;
+  const gap = 8 * scale;
+  const fontSize = 22 * scale;
   const pillX = centerX - width / 2;
-  const pillY = bottomY - NAME_TAG_HEIGHT;
-  const centerY = pillY + NAME_TAG_HEIGHT / 2;
+  const pillY = bottomY - height;
+  const centerY = pillY + height / 2;
 
-  r.shape.roundRect(pillX, pillY, width, NAME_TAG_HEIGHT, NAME_TAG_HEIGHT / 2, {
+  r.shape.roundRect(pillX, pillY, width, height, height / 2, {
     fill: alpha(palette.ink, 0.65), outline: null, width: 0, alpha: tagAlpha,
   });
 
@@ -293,27 +305,103 @@ function drawDamageTag(r, player, info, pose, isMe, mode, layout, bottomY, cente
   const ctx = r.ctx;
   ctx.save();
   ctx.globalAlpha = tagAlpha;
-  drawSymbol(ctx, symbol, pillX + NAME_TAG_PADDING + symbolSize / 2, centerY, symbolSize, colorFor(info, mode));
+  drawSymbol(ctx, symbol, pillX + padding + symbolSize / 2, centerY, symbolSize, colorFor(info, mode));
   ctx.restore();
 
-  const nameX = pillX + NAME_TAG_PADDING + symbolSize + gap;
+  const nameX = pillX + padding + symbolSize + gap;
   r.text(name, nameX, centerY, {
-    size: 22, weight: 800, align: 'left', baseline: 'middle',
+    size: fontSize, weight: 800, align: 'left', baseline: 'middle',
     color: isMe ? palette.accent : palette.text, alpha: tagAlpha,
   });
-  r.text(damageText, nameX + nameWidth + gap, centerY, {
-    size: 22, weight: 800, align: 'left', baseline: 'middle',
+  r.text(damageText, nameX + nameWidth * scale + gap, centerY, {
+    size: fontSize, weight: 800, align: 'left', baseline: 'middle',
     color: damage > 100 ? palette.danger : (isMe ? palette.accent : palette.textMuted),
     alpha: tagAlpha,
   });
 
   if (isMe) {
+    const pointerWidth = 8 * scale;
     r.shape.polygon([
-      { x: pose.feetX - 8, y: bottomY },
-      { x: pose.feetX + 8, y: bottomY },
-      { x: pose.feetX, y: bottomY + 9 },
+      { x: centerX - pointerWidth, y: bottomY },
+      { x: centerX + pointerWidth, y: bottomY },
+      { x: centerX, y: bottomY + 9 * scale },
     ], { fill: palette.accent, outline: null, width: 0, alpha: tagAlpha });
   }
+}
+
+/**
+ * Test whether two tag rects overlap, allowing a small gap between tags.
+ * @param {object} a - First rect as {left, right, top, bottom}.
+ * @param {object} b - Second rect as {left, right, top, bottom}.
+ * @returns {boolean} True when the rects overlap.
+ */
+function tagsOverlap(a, b) {
+  const gap = 4;
+  return a.left < b.right + gap && a.right + gap > b.left
+    && a.top < b.bottom + gap && a.bottom + gap > b.top;
+}
+
+/**
+ * Find a readable spot for one name tag near its resting position.
+ * Candidates step sideways or upward in a small grid, nearest first; tags
+ * that still do not fit are retried smaller, so a tight cluster packs into
+ * a short stack beside the heads instead of one tall tower. The resting
+ * spot itself is always allowed, even under a HUD panel.
+ * @param {object} layout - The measured tag layout.
+ * @param {number} baseX - The resting pill center x.
+ * @param {number} baseBottomY - The resting pill bottom y.
+ * @param {Array} placed - Rects of tags already placed this frame.
+ * @returns {object} The placement: centerX, bottomY and scale.
+ */
+function findTagPlacement(layout, baseX, baseBottomY, placed) {
+  const sideStep = layout.width * 0.58 + 6;
+  for (const scale of [1, 0.84, 0.7]) {
+    const width = layout.width * scale;
+    const height = NAME_TAG_HEIGHT * scale;
+    const candidates = [];
+    for (let level = 0; level <= 4; level += 1) {
+      for (const sideSteps of [-1, 0, 1]) {
+        const dx = sideSteps * sideStep;
+        const dy = -level * (height + 4);
+        candidates.push({
+          centerX: baseX + dx,
+          bottomY: baseBottomY + dy,
+          cost: Math.hypot(dx, dy * 1.4),
+        });
+      }
+    }
+    candidates.sort((a, b) => a.cost - b.cost);
+    for (const candidate of candidates) {
+      const rect = {
+        left: candidate.centerX - width / 2,
+        right: candidate.centerX + width / 2,
+        top: candidate.bottomY - height,
+        bottom: candidate.bottomY,
+      };
+      if (rect.left < 6 || rect.right > 1914 || rect.top < 6 || rect.bottom > 1074) {
+        continue;
+      }
+      if (placed.some((other) => tagsOverlap(rect, other))) {
+        continue;
+      }
+      const displaced = candidate.centerX !== baseX || candidate.bottomY !== baseBottomY;
+      if (displaced && TAG_HUD_BLOCKERS.some((blocker) => tagsOverlap(rect, blocker))) {
+        continue;
+      }
+      return { centerX: candidate.centerX, bottomY: candidate.bottomY, scale, rect };
+    }
+  }
+  return {
+    centerX: baseX,
+    bottomY: baseBottomY,
+    scale: 0.7,
+    rect: {
+      left: baseX - (layout.width * 0.7) / 2,
+      right: baseX + (layout.width * 0.7) / 2,
+      top: baseBottomY - NAME_TAG_HEIGHT * 0.7,
+      bottom: baseBottomY,
+    },
+  };
 }
 
 /**
@@ -396,40 +484,21 @@ export function drawPlayers(r, view, ctx, time) {
     tags.push({ player, info, pose, isMe });
   }
 
-  // Nudge tags sideways or lift them when they would land on an already
-  // placed tag, so a brawl pile stays readable instead of printing pills
-  // on top of each other. Lifting stops above the HUD timer band.
+  // Place tags nearest-first (local player, then the front of the pile) so
+  // the tags closest to the action keep their resting spots, and later tags
+  // step sideways or up into free spots instead of printing on top of them.
+  const orderedTags = tags.slice().sort((a, b) => {
+    if (a.isMe !== b.isMe) return a.isMe ? -1 : 1;
+    return b.pose.feetY - a.pose.feetY;
+  });
   const placed = [];
-  for (const tag of tags) {
+  for (const tag of orderedTags) {
     const layout = layoutDamageTag(r, tag.player, tag.info, tag.pose);
-    let bottomY = layout.bottomY;
-    let centerX = tag.pose.feetX;
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const left = centerX - layout.width / 2;
-      const right = centerX + layout.width / 2;
-      const top = bottomY - NAME_TAG_HEIGHT;
-      const clash = placed.find((rect) => left < rect.right && right > rect.left
-        && top < rect.bottom && bottomY > rect.top);
-      if (!clash) {
-        break;
-      }
-      const overlapX = Math.min(right, clash.right) - Math.max(left, clash.left);
-      const overlapY = Math.min(bottomY, clash.bottom) - Math.max(top, clash.top);
-      const clashCenterX = (clash.left + clash.right) / 2;
-      if (overlapX < overlapY && Math.abs(centerX - tag.pose.feetX) < 80) {
-        centerX += (centerX < clashCenterX ? -1 : 1) * (overlapX + 6);
-      } else if (bottomY - (NAME_TAG_HEIGHT + 4) - NAME_TAG_HEIGHT >= 100) {
-        bottomY -= NAME_TAG_HEIGHT + 4;
-      } else {
-        break;
-      }
-    }
-    placed.push({
-      left: centerX - layout.width / 2,
-      right: centerX + layout.width / 2,
-      top: bottomY - NAME_TAG_HEIGHT,
-      bottom: bottomY,
-    });
-    drawDamageTag(r, tag.player, tag.info, tag.pose, tag.isMe, ctx ? ctx.mode : 'ffa', layout, bottomY, centerX);
+    const placement = findTagPlacement(layout, tag.pose.feetX, layout.bottomY, placed);
+    placed.push(placement.rect);
+    drawDamageTag(
+      r, tag.player, tag.info, tag.pose, tag.isMe,
+      ctx ? ctx.mode : 'ffa', layout, placement.bottomY, placement.centerX, placement.scale,
+    );
   }
 }
