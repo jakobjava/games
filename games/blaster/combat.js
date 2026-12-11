@@ -23,9 +23,10 @@ export function eyePosition(player) {
 }
 
 /**
- * Snapshot of where everyone stood, for lag compensation. Prefer the
- * framework history (ctx.historyAt) when the simulation provides it, then
- * fall back to the buffer recorded in the state, then to current positions.
+ * Snapshot of where everyone stood, for lag compensation: the framework
+ * history at the shooter's view tick (recorded by the simulation outside
+ * the state). Falls back to current positions when there is no recorded
+ * history (for example when step runs outside a simulation).
  * @param {object} state - The game state.
  * @param {object} ctx - The simulation context.
  * @param {number} tick - The tick the shooter was looking at.
@@ -35,15 +36,6 @@ export function historyPositions(state, ctx, tick) {
   if (ctx && typeof ctx.historyAt === 'function') {
     const recorded = ctx.historyAt(tick);
     if (recorded) return recorded;
-  }
-  const buffer = state.positionHistory || [];
-  if (buffer.length > 0) {
-    let chosen = buffer[0];
-    for (const entry of buffer) {
-      if (entry.tick <= tick) chosen = entry;
-      else break;
-    }
-    return chosen.positions;
   }
   return snapshotPositions(state);
 }
@@ -65,21 +57,6 @@ export function snapshotPositions(state) {
     };
   }
   return positions;
-}
-
-/**
- * Record one tick of positions in the state's fallback history buffer
- * (kept to just over a second, mirroring the framework's 60 tick ring).
- * @param {object} state - The game state.
- * @param {number} tick - The tick being recorded.
- * @returns {void}
- */
-export function recordHistory(state, tick) {
-  if (!state.positionHistory) state.positionHistory = [];
-  state.positionHistory.push({ tick, positions: snapshotPositions(state) });
-  while (state.positionHistory.length > 61) {
-    state.positionHistory.shift();
-  }
 }
 
 /**

@@ -47,8 +47,8 @@ between the host `step` and client `predictSelf`.
 
 All blasters are hitscan with lag compensation: shots test against the
 target positions from the tick the shooter was looking at (the framework's
-`ctx.historyAt(input.viewTick)`, with an in-state buffer as a fallback while
-that support is missing). A headshot is a hit on the head sphere.
+`ctx.historyAt(input.viewTick)`, recorded outside the state by the
+simulation). A headshot is a hit on the head sphere.
 
 | Blaster | Fire | Damage (body / head) | Magazine, reload | Notes |
 |---|---|---|---|---|

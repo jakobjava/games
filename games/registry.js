@@ -109,6 +109,8 @@ export const games = [
       max: 2
     },
     roundSeconds: 360,
+    kind: 'skill',
+    dimension: '3d',
     ownTimer: true,
     settings: [
       {

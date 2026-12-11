@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSimulation } from '../src/engine/sim.js';
-import { createRng } from '../src/engine/rng.js';
 import { groundHeightAt } from '../src/engine/world3d.js';
 import blaster from '../games/blaster/game.js';
 import { damageForShot } from '../games/blaster/weapons.js';
@@ -89,6 +88,29 @@ function place(sim, index, pos, look = { yaw: 0, pitch: 0 }) {
   player.chargeTime = 0;
   player.charging = false;
   return player;
+}
+
+/**
+ * Step a few idle ticks so the simulation's lag-compensation history
+ * records the placed positions. The sim snapshots history after each step
+ * (tick 0 is the setup state at the spawn points), so a shot fired on the
+ * very first tick would test against spawn positions, not placed ones.
+ * Idle inputs keep each player's current heading.
+ * @param {object} sim - The simulation.
+ * @param {number} [ticks=2] - How many idle ticks to run.
+ * @returns {void}
+ */
+function settle(sim, ticks = 2) {
+  for (let tick = 0; tick < ticks; tick += 1) {
+    const inputs = {};
+    for (const player of sim.state.players) {
+      inputs[player.id] = makeInput({
+        look: { yaw: player.yaw || 0, pitch: player.pitch || 0 },
+      });
+    }
+    sim.step(inputs);
+    sim.drainEvents();
+  }
 }
 
 /**
@@ -264,6 +286,7 @@ test('a body shot and a headshot deal their different damage', () => {
     const sim = makeSim();
     const shooter = place(sim, 0, { x: 0, y: 0, z: -10 });
     const target = place(sim, 1, { x: 0, y: 0, z: -20 });
+    settle(sim);
     const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
     const aimY = target.pos.y + (head ? 1.48 : 0.9);
     const look = lookAt(eye, { x: target.pos.x, y: aimY, z: target.pos.z });
@@ -283,6 +306,7 @@ test('spawn protection blocks damage and ends when the owner shoots', () => {
   const sim = makeSim();
   const shooter = place(sim, 0, { x: 0, y: 0, z: -10 });
   const target = place(sim, 1, { x: 0, y: 0, z: -20 });
+  settle(sim);
   target.protection = 1.5;
   const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
   const look = lookAt(eye, { x: 0, y: 0.9, z: -20 });
@@ -305,6 +329,7 @@ test('a full-charge Longshot headshot knocks out a full-health player', () => {
   const sim = makeSim();
   const shooter = place(sim, 0, { x: 0, y: 0, z: -10 });
   const target = place(sim, 1, { x: 0, y: 0, z: -20 });
+  settle(sim);
   shooter.currentWeapon = 'longshot';
   shooter.weaponMain = 'longshot';
   const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
@@ -394,6 +419,7 @@ test('the dead pick a loadout with A/D and it locks in on respawn', () => {
   const sim = makeSim();
   const shooter = place(sim, 0, { x: 0, y: 0, z: -10 });
   const victim = place(sim, 1, { x: 0, y: 0, z: -20 });
+  settle(sim);
   victim.hp = 12;
   const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
   const look = lookAt(eye, { x: 0, y: 0.9, z: -20 });
@@ -435,53 +461,35 @@ test('lag compensation hits where the target was, not where it is now', () => {
   const sim = makeSim();
   const shooter = place(sim, 0, { x: 0, y: 0, z: -10 });
   const target = place(sim, 1, { x: 0, y: 0, z: -20 });
-  // Record a few ticks with the target standing at the old spot.
-  runTicks(sim, 3, () => ({
+  // Record a few ticks with the target standing at the old spot. The sim
+  // snapshots the history after each step, so historyAt(oldTick) below is
+  // the target at x=0, even though it will have walked away by then.
+  settle(sim);
+  const oldTick = sim.tick;
+  runTicks(sim, 30, () => ({
     p1: makeInput({}),
-    p2: makeInput({}),
+    p2: makeInput({ move: { x: 1, y: 0 }, look: { yaw: 0, pitch: 0 } }),
   }));
-  sim.drainEvents();
-
-  // The target steps aside; from now on only the recorded past has it north.
-  target.pos = { x: 10, y: 0, z: -20 };
-  target.vel = { x: 0, y: 0, z: 0 };
-
-  const rng = createRng(7);
-  const players = [
-    { id: 'p1', name: 'Player 1' },
-    { id: 'p2', name: 'Player 2' },
-  ];
-  const directStep = (tick, shooterInput) => {
-    const events = [];
-    const ctx = {
-      mode: 'ffa',
-      players,
-      teams: [],
-      rng,
-      dt: DT,
-      tick,
-      time: tick * DT,
-      emit(type, data) { events.push({ type, data }); },
-      settings: {},
-    };
-    blaster.step(sim.state, { p1: shooterInput, p2: makeInput({ viewTick: tick }) }, ctx);
-    return events;
-  };
+  assert.ok(target.pos.x > 1.5, `target walked east to ${target.pos.x}`);
 
   const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
   const look = lookAt(eye, { x: 0, y: 0.9, z: -20 });
-  let tick = sim.tick;
   // Control shot at the current tick: aims north, target is east, so a miss.
-  directStep(tick, makeInput({ primary: true, look, viewTick: tick }));
-  tick += 1;
+  runTicks(sim, 1, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
   assert.equal(target.hp, 100);
   // Let the fire cooldown clear, still recording the new position.
-  for (let i = 0; i < 6; i += 1) {
-    directStep(tick, makeInput({}));
-    tick += 1;
-  }
+  runTicks(sim, 6, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
   // The same aim with an old viewTick hits the recorded past position.
-  const events = directStep(tick, makeInput({ primary: true, look, viewTick: 1 }));
+  const events = runTicks(sim, 1, () => ({
+    p1: makeInput({ primary: true, look, viewTick: oldTick }),
+    p2: makeInput({}),
+  }));
   assert.equal(target.hp, 88);
   assert.ok(events.some((event) => event.type === 'hit'));
 });

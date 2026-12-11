@@ -515,6 +515,7 @@ test('registry metadata matches the loaded game modules', async () => {
   const expectedKinds = {
     golf: ['simple', '2d'],
     brawl: ['skill', '2d'],
+    blaster: ['skill', '3d'],
   };
   for (const entry of registryGames) {
     assert.deepEqual([entry.kind, entry.dimension], expectedKinds[entry.id]);

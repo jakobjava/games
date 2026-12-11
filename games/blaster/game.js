@@ -3,9 +3,7 @@ import { applyMovement } from './movement.js';
 import {
   resetWeapons, updateProjectiles, updateWeapons,
 } from './weapons.js';
-import {
-  recordHistory, resolveShot, snapshotPositions,
-} from './combat.js';
+import { resolveShot, snapshotPositions } from './combat.js';
 import {
   isRoundOver, limitsFor, updateFalls,
   updateHealth, updateLoadout, updatePacks, updateRespawns, MAX_HP,
@@ -151,7 +149,6 @@ export default {
       projectiles: [],
       nextPadId: 1,
       nextProjectileId: 1,
-      positionHistory: [],
     };
   },
 
@@ -204,8 +201,6 @@ export default {
         });
       }
     }
-
-    recordHistory(state, ctx.tick);
 
     for (const player of state.players) {
       if (!player.alive) continue;
