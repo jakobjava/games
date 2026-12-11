@@ -5,8 +5,7 @@ import { createLoop } from '../engine/loop.js';
 import { clamp } from '../engine/math.js';
 import { sfx } from '../audio/sfx.js';
 import { drawThumbCropped, getThumbCanvas } from '../lobby/thumbs.js';
-
-const VOTE_SECONDS = 10;
+import { VOTE_SECONDS, allHumansVoted } from '../match/transitions.js';
 const CARD_WIDTH = 520;
 const CARD_HEIGHT = 560;
 const CARD_GAP = 40;
@@ -141,7 +140,8 @@ function castVote(session, index) {
   if (typeof session.onVote === 'function') {
     try { session.onVote(entry.id, { ...session.votes }); } catch { /* listener is optional */ }
   }
-  if (session.solo) finishSession(session);
+  // End early once every human has voted; well before the countdown.
+  if (session.solo || allHumansVoted(session.participants, session.votes)) finishSession(session);
 }
 
 /**
@@ -276,7 +276,9 @@ function drawVote(r, session) {
     });
   }
   session.rects.forEach((rect, index) => drawCard(r, session, session.options[index], rect, index));
-  const footer = session.myVote ? 'Vote counted. Waiting for everyone else.' : 'Click a card to vote';
+  const footer = session.myVote
+    ? 'Vote counted. Waiting for everyone else.'
+    : 'Click a card or press 1 to 3 to vote';
   r.text(footer, centreX, CARD_Y + CARD_HEIGHT + 28, {
     size: 27, align: 'center', baseline: 'top', color: palette.textMuted,
   });
@@ -316,7 +318,7 @@ export default {
       sfx: params.sfx && typeof params.sfx.play === 'function' ? params.sfx : sfx,
       onKey: null, onClick: null, onMove: null,
     };
-    // A dev hold (infinite duration) must not be clamped back to 10 s.
+    // A dev hold (infinite duration) must not be clamped back to 8 s.
     if (duration === Infinity) session.duration = Infinity;
     activeSession = session;
     // Load each option's cached thumbnail in the background; cards show
