@@ -126,6 +126,66 @@ function buildSamples(def) {
 }
 
 /**
+ * Normalize the elevated (bridge) declarations of a track definition
+ * into distance bands along the centerline. A section may give a center
+ * fraction `at` with a pixel `span`, or `start`/`end` positions (each a
+ * fraction of the loop when at most 1, otherwise pixels along it). This
+ * is the generic crossing contract: any track can declare raised
+ * sections and every system (simulation, bots, renderer, minimap)
+ * reads the same bands from the built track.
+ * @param {object} def - The track definition.
+ * @param {number} length - The centerline loop length.
+ * @returns {Array<object>} Bands with start distance, span and level.
+ */
+function elevatedBandsFor(def, length) {
+  const toDist = (value) => (value <= 1 ? value * length : value);
+  return (def.elevated || []).map((section) => {
+    let start;
+    let span;
+    if (typeof section.start === 'number' && typeof section.end === 'number') {
+      start = toDist(section.start);
+      const end = toDist(section.end);
+      span = ((end - start) % length + length) % length;
+    } else {
+      const center = toDist(typeof section.at === 'number' ? section.at : 0);
+      span = typeof section.span === 'number' ? section.span : 950;
+      start = center - span / 2;
+    }
+    return {
+      start: ((start % length) + length) % length,
+      span: Math.max(0, Math.min(length, span)),
+      level: typeof section.level === 'number' ? Math.round(section.level) : 1,
+    };
+  });
+}
+
+/**
+ * The driving level at a distance along the loop (0 ground, 1 raised).
+ * @param {Array<object>} bands - Normalized elevated bands.
+ * @param {number} length - The centerline loop length.
+ * @param {number} dist - Distance along the centerline.
+ * @returns {number} The level.
+ */
+function levelForDist(bands, length, dist) {
+  for (const band of bands) {
+    const forward = ((dist - band.start) % length + length) % length;
+    if (forward <= band.span) return band.level;
+  }
+  return 0;
+}
+
+/**
+ * The driving level at a distance along a built track.
+ * @param {object} track - The runtime track.
+ * @param {number} distAlong - Distance along the centerline.
+ * @returns {number} The level, 0 for the ground level.
+ */
+export function levelAtDistance(track, distAlong) {
+  if (!track || !track.elevatedBands || track.elevatedBands.length === 0) return 0;
+  return levelForDist(track.elevatedBands, track.length, distAlong);
+}
+
+/**
  * Closest distance from a point to a polyline, with the closest point.
  * @param {Array<object>} points - Polyline points.
  * @param {number} x - Point x.
@@ -160,6 +220,7 @@ export function buildTrack(def) {
   for (const sample of samples) {
     sample.wall = sample.w + runoff;
   }
+  const elevatedBands = elevatedBandsFor(def, length);
 
   const gateCount = Math.max(4, def.checkpoints || 8);
   const checkpoints = [];
@@ -183,6 +244,7 @@ export function buildTrack(def) {
       ty: sample.ty,
       half: sample.wall,
       dist: sample.dist,
+      level: levelForDist(elevatedBands, length, sample.dist),
     });
   }
 
@@ -222,13 +284,20 @@ export function buildTrack(def) {
     samples,
     length,
     checkpoints,
+    elevatedBands,
     pads: (def.pads || []).map((pad, index) => ({
       id: pad.id || `pad-${index}`,
       x: pad.x, y: pad.y, r: pad.r || 85, level: pad.level || 2,
+      trackLevel: levelForDist(
+        elevatedBands, length, nearestOnPoints(samples, pad.x, pad.y).distAlong,
+      ),
     })),
     jumps: (def.jumps || []).map((jump, index) => ({
       id: jump.id || `jump-${index}`,
       x: jump.x, y: jump.y, r: jump.r || 95,
+      trackLevel: levelForDist(
+        elevatedBands, length, nearestOnPoints(samples, jump.x, jump.y).distAlong,
+      ),
     })),
     zones: (def.zones || []).map((zone) => ({
       x: zone.x, y: zone.y, r: zone.r, surface: zone.surface,

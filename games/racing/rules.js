@@ -5,6 +5,7 @@ import { round1, round2 } from '../../src/engine/math.js';
 import {
   KART_RADIUS, applyBoost, startHop, stepKart,
 } from './kart.js';
+import { levelAtDistance } from './track.js';
 import { ordinal, playerName } from './results.js';
 import {
   collideWalls, crossedGate, jumpAt, padAt, spawnPoint, surfaceAt,
@@ -44,6 +45,7 @@ function createKart(track, info, index) {
     surface: track.roadSurface,
     sampleIndex: spawn.sampleIndex,
     distAlong: spawn.distAlong,
+    level: levelAtDistance(track, spawn.distAlong),
     totalProgress: -spawn.behind,
     lap: 0,
     nextGate: 1,
@@ -131,6 +133,8 @@ function collideKarts(state, ctx) {
     for (let j = i + 1; j < karts.length; j += 1) {
       const a = karts[i];
       const b = karts[j];
+      // Karts on different levels (bridge over ground road) never meet.
+      if ((a.level || 0) !== (b.level || 0)) continue;
       let dx = b.x - a.x;
       let dy = b.y - a.y;
       let dist = Math.hypot(dx, dy);
@@ -200,6 +204,7 @@ function updateProgress(track, kart, ctx) {
   }
   kart.totalProgress += delta;
   kart.distAlong = found.nearest.distAlong;
+  kart.level = kart.inShortcut ? 0 : levelAtDistance(track, kart.distAlong);
 }
 
 /**
@@ -210,7 +215,7 @@ function updateProgress(track, kart, ctx) {
  * @returns {void}
  */
 function applyPads(track, kart, ctx) {
-  const pad = padAt(track, kart.x, kart.y);
+  const pad = padAt(track, kart.x, kart.y, kart.level || 0);
   if (pad && kart.padId !== pad.id && kart.padCd <= 0) {
     applyBoost(kart, pad.level);
     kart.boosts += 1;
@@ -219,7 +224,7 @@ function applyPads(track, kart, ctx) {
   }
   kart.padId = pad ? pad.id : null;
 
-  const jump = jumpAt(track, kart.x, kart.y);
+  const jump = jumpAt(track, kart.x, kart.y, kart.level || 0);
   if (jump && kart.jumpCd <= 0 && kart.hopTime <= 0) {
     if (startHop(kart)) kart.jumpCd = 2.5;
   }
@@ -320,7 +325,7 @@ export function stepRound(state, inputs, track, ctx) {
   for (const kart of state.karts) {
     updateProgress(track, kart, ctx);
     applyPads(track, kart, ctx);
-    if (!kart.finished && crossedGate(track, kart.nextGate, kart.prevX, kart.prevY, kart.x, kart.y)) {
+    if (!kart.finished && crossedGate(track, kart.nextGate, kart.prevX, kart.prevY, kart.x, kart.y, kart.level || 0)) {
       const gateIndex = kart.nextGate;
       kart.nextGate = (kart.nextGate + 1) % track.checkpoints.length;
       if (gateIndex === 0) {
@@ -376,6 +381,10 @@ export function makeView(state) {
       bl: kart.boostLevel,
       h: round2(kart.hopTime),
       surf: kart.surface,
+      lvl: kart.level || 0,
+      lt: round1(Math.max(0, state.time - kart.lapStartTime)),
+      best: kart.bestLapTime === null || kart.bestLapTime === undefined
+        ? null : round2(kart.bestLapTime),
       lap: Math.min(kart.lap + 1, state.lapsTotal),
       cp: kart.nextGate,
       pos: kart.place,

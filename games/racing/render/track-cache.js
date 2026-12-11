@@ -6,6 +6,7 @@ import { clamp } from '../../../src/engine/math.js';
 import { paintTrackTile } from './track-paint.js';
 
 const TILE_SIZE = 1024;
+const TILE_BLEED = 6;
 const MAX_TILES = 16;
 const tileCache = new Map();
 
@@ -62,14 +63,26 @@ function cacheScaleFor(r, track) {
  */
 function buildTile(r, track, extras, scale, tile) {
   const hostCanvas = r && r.ctx ? r.ctx.canvas : null;
-  const pixelW = Math.max(1, Math.round(tile.w * scale));
-  const pixelH = Math.max(1, Math.round(tile.h * scale));
+  // Paint a few pixels past every edge and blit only the inner tile:
+  // antialiased strokes crossing a seam then finish inside the canvas
+  // instead of being clipped to a half-transparent edge pixel.
+  const pixelW = Math.max(1, Math.round((tile.w + TILE_BLEED * 2) * scale));
+  const pixelH = Math.max(1, Math.round((tile.h + TILE_BLEED * 2) * scale));
   const canvas = makeCanvas(hostCanvas, pixelW, pixelH);
   if (!canvas || typeof canvas.getContext !== 'function') return null;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  ctx.setTransform(scale, 0, 0, scale, -tile.x * scale, -tile.y * scale);
-  paintTrackTile(ctx, track, extras, tile);
+  const paintTile = {
+    x: tile.x - TILE_BLEED,
+    y: tile.y - TILE_BLEED,
+    w: tile.w + TILE_BLEED * 2,
+    h: tile.h + TILE_BLEED * 2,
+  };
+  ctx.setTransform(
+    scale, 0, 0, scale,
+    -(tile.x - TILE_BLEED) * scale, -(tile.y - TILE_BLEED) * scale,
+  );
+  paintTrackTile(ctx, track, extras, paintTile);
   for (const [key, entry] of tileCache) {
     if (entry.trackId !== track.id || entry.scale !== scale) tileCache.delete(key);
   }
@@ -94,33 +107,51 @@ function buildTile(r, track, extras, scale, tile) {
 export function drawTrackTiles(r, track, extras, viewRect) {
   if (!r || !r.ctx || !track) return;
   const scale = cacheScaleFor(r, track);
-  const totalW = Math.ceil(track.bounds.width);
-  const totalH = Math.ceil(track.bounds.height);
-  const firstX = Math.max(0, Math.floor(viewRect.x / TILE_SIZE));
-  const firstY = Math.max(0, Math.floor(viewRect.y / TILE_SIZE));
-  const lastX = Math.min(Math.floor((totalW - 1) / TILE_SIZE), Math.floor((viewRect.x + viewRect.w) / TILE_SIZE));
-  const lastY = Math.min(Math.floor((totalH - 1) / TILE_SIZE), Math.floor((viewRect.y + viewRect.h) / TILE_SIZE));
+  // Tiles cover the whole view, not just the track bounds: a wider or
+  // taller window shows world past the bounds, and that world (ground
+  // colour and patches) must paint seamlessly up to the view edge.
+  const firstX = Math.floor(viewRect.x / TILE_SIZE);
+  const firstY = Math.floor(viewRect.y / TILE_SIZE);
+  const lastX = Math.floor((viewRect.x + viewRect.w) / TILE_SIZE);
+  const lastY = Math.floor((viewRect.y + viewRect.h) / TILE_SIZE);
   for (let tileY = firstY; tileY <= lastY; tileY += 1) {
     for (let tileX = firstX; tileX <= lastX; tileX += 1) {
       const tile = {
         x: tileX * TILE_SIZE,
         y: tileY * TILE_SIZE,
-        w: Math.min(TILE_SIZE, totalW - tileX * TILE_SIZE),
-        h: Math.min(TILE_SIZE, totalH - tileY * TILE_SIZE),
+        w: TILE_SIZE,
+        h: TILE_SIZE,
       };
-      if (tile.w <= 0 || tile.h <= 0) continue;
       const key = `${track.id}@${scale}@${tile.x},${tile.y}`;
       const cached = tileCache.get(key);
       if (cached) {
-        r.ctx.drawImage(cached.canvas, tile.x - 2, tile.y - 2, tile.w + 4, tile.h + 4);
+        blitTile(r, cached.canvas, scale, tile);
         continue;
       }
       const canvas = buildTile(r, track, extras, scale, tile);
       if (canvas) {
-        r.ctx.drawImage(canvas, tile.x - 2, tile.y - 2, tile.w + 4, tile.h + 4);
+        blitTile(r, canvas, scale, tile);
       } else {
         paintTrackTile(r.ctx, track, extras, tile);
       }
     }
   }
+}
+
+/**
+ * Blit one cached tile, cropping away its bleed so neighbours meet
+ * exactly on the shared edge with no overlap or gap.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} canvas - The cached tile canvas (with bleed).
+ * @param {number} scale - The tile cache scale.
+ * @param {object} tile - The tile rectangle in world units.
+ * @returns {void}
+ */
+function blitTile(r, canvas, scale, tile) {
+  const bleedPx = TILE_BLEED * scale;
+  r.ctx.drawImage(
+    canvas,
+    bleedPx, bleedPx, tile.w * scale, tile.h * scale,
+    tile.x, tile.y, tile.w, tile.h,
+  );
 }

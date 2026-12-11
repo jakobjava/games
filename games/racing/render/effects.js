@@ -10,8 +10,15 @@ import { noteKartBump, noteKartWall } from './skids.js';
 import { boostLevelColor } from './track.js';
 
 const BANNER_LIFE = 2.8;
+const OTHER_SOUND_RANGE = 1500;
+const OTHER_SOUND_GAP = 0.34;
 let effectNow = 0;
 const banner = { text: '', sub: '', color: palette.accent, born: -99 };
+let localKartPos = null;
+let lastOtherAt = -99;
+let lastPlace = null;
+let lastPlaceKartId = null;
+let lastOvertakeAt = -99;
 
 /**
  * Advance the shared render clock by one frame.
@@ -83,6 +90,101 @@ export function ordinal(place) {
 }
 
 /**
+ * Remember where the local kart is, so other karts' routine sounds can
+ * fade with distance instead of playing everywhere at once.
+ * @param {number} x - Local kart x, or null when there is none.
+ * @param {number} y - Local kart y.
+ * @returns {void}
+ */
+export function noteLocalKart(x, y) {
+  localKartPos = (typeof x === 'number' && typeof y === 'number'
+    && Number.isFinite(x) && Number.isFinite(y)) ? { x, y } : null;
+}
+
+/**
+ * Forget the local-kart position and the sound memories (new race).
+ * @returns {void}
+ */
+export function resetSoundMemory() {
+  localKartPos = null;
+  lastOtherAt = -99;
+  lastPlace = null;
+  lastPlaceKartId = null;
+  lastOvertakeAt = -99;
+}
+
+/**
+ * Sound options for another kart's routine action heard from a
+ * distance: much quieter than the same sound for your own kart, panned
+ * toward the other kart, and silent beyond earshot.
+ * @param {number} distance - Distance to the other kart in px.
+ * @param {number} baseVolume - Volume of the sound for your own kart.
+ * @param {number} dx - Signed x offset to the other kart, for pan.
+ * @returns {?object} Play options, or null when out of earshot.
+ */
+export function otherSoundPlan(distance, baseVolume, dx) {
+  if (typeof distance !== 'number' || !Number.isFinite(distance)
+    || distance < 0 || distance >= OTHER_SOUND_RANGE) return null;
+  const falloff = clamp(1 - distance / OTHER_SOUND_RANGE, 0, 1);
+  const base = clamp(typeof baseVolume === 'number' ? baseVolume : 0.5, 0, 1);
+  const volume = Math.min(0.26, base * 0.35) * (0.3 + 0.7 * falloff);
+  if (volume <= 0.001) return null;
+  return { volume, pan: clamp((typeof dx === 'number' ? dx : 0) / 900, -1, 1) };
+}
+
+/**
+ * Play a routine race sound under the house rules: your own actions at
+ * full voice, other karts' only when near, quieter, panned, and
+ * globally throttled so rivals never machine-gun your ears.
+ * @param {string} name - The sfx sound name.
+ * @param {object} opts - Mine flag, event position, volume and pitch.
+ * @returns {boolean} True when the sound was started.
+ */
+function playRoutine(name, opts) {
+  if (opts.mine) {
+    return sfx.play(name, { volume: opts.volume, pitch: opts.pitch || 1 });
+  }
+  if (!localKartPos || typeof opts.x !== 'number' || typeof opts.y !== 'number') return false;
+  const dx = opts.x - localKartPos.x;
+  const distance = Math.hypot(dx, opts.y - localKartPos.y);
+  const plan = otherSoundPlan(distance, opts.volume, dx);
+  if (!plan) return false;
+  if (effectNow - lastOtherAt < OTHER_SOUND_GAP) return false;
+  lastOtherAt = effectNow;
+  return sfx.play(name, {
+    volume: plan.volume, pan: plan.pan, pitch: opts.pitch || 1,
+  });
+}
+
+/**
+ * Note the local kart's live place each frame; gaining a place earns a
+ * short, satisfying blip (throttled, and never on the opening grid).
+ * @param {object} kart - The local kart from the view, or null.
+ * @param {number} now - The render time in seconds.
+ * @returns {void}
+ */
+export function noteLocalProgress(kart, now) {
+  if (!kart) {
+    lastPlace = null;
+    lastPlaceKartId = null;
+    return;
+  }
+  const place = Math.round(typeof kart.pos === 'number' ? kart.pos : 0);
+  if (lastPlaceKartId !== kart.id) {
+    lastPlaceKartId = kart.id;
+    lastPlace = place > 0 ? place : null;
+    return;
+  }
+  if (place > 0 && lastPlace !== null && place < lastPlace && !kart.fin) {
+    if (now - lastOvertakeAt >= 1.2) {
+      lastOvertakeAt = now;
+      sfx.play('pickup', { volume: 0.45, pitch: 1.22 });
+    }
+  }
+  if (place > 0) lastPlace = place;
+}
+
+/**
  * React to a race event with particles, sound and a light shake. Boosts
  * whoosh, bumps and walls bounce, finishes cheer; the countdown tick
  * and go sounds come from the framework.
@@ -105,10 +207,20 @@ export function onRaceEvent(r, event, ctx) {
   const shake = (amount) => {
     if (mine && r.camera && typeof r.camera.shake === 'function') r.camera.shake(amount);
   };
-  if (event.type === 'boost') {
+  if (event.type === 'driftStart') {
+    playRoutine('whoosh', {
+      mine, x: data.x, y: data.y, volume: 0.3, pitch: 0.62,
+    });
+  } else if (event.type === 'boost') {
     const level = clamp(Math.round(data.level || 1), 1, 3);
     const color = boostLevelColor(level);
-    sfx.play('whoosh', { volume: mine ? 0.85 : 0.32 });
+    const pitch = level >= 3 ? 1.32 : (level === 2 ? 1.12 : 0.95);
+    playRoutine('whoosh', {
+      mine, x: data.x, y: data.y, volume: 0.85, pitch,
+    });
+    if (mine && level >= 3) {
+      sfx.play('pickup', { volume: 0.5, pitch: 1.25 });
+    }
     burst(data.x, data.y, {
       count: 7 + level * 4,
       colors: [color, tint(color, 0.4), palette.text],
@@ -119,7 +231,7 @@ export function onRaceEvent(r, event, ctx) {
     });
     shake(0.08 + level * 0.045);
   } else if (event.type === 'bump') {
-    sfx.play('bounce', { volume: mine ? 0.75 : 0.28 });
+    playRoutine('bounce', { mine, x: data.x, y: data.y, volume: 0.75 });
     noteKartBump(data.playerId, effectNow);
     noteKartBump(data.otherId, effectNow);
     burst(data.x, data.y, {
@@ -128,7 +240,9 @@ export function onRaceEvent(r, event, ctx) {
     });
     shake(0.15);
   } else if (event.type === 'wallHit') {
-    sfx.play('bounce', { volume: mine ? 0.6 : 0.22 });
+    playRoutine('bounce', {
+      mine, x: data.x, y: data.y, volume: 0.6, pitch: 0.85,
+    });
     noteKartWall(data.playerId, effectNow);
     burst(data.x, data.y, {
       count: 6, colors: [palette.stone, palette.text], shape: 'spark',
