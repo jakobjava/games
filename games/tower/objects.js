@@ -80,7 +80,7 @@ export const OBJECTS = [
     points: [
       [-1.5, 0], [-0.8, -0.45], [0.9, -0.4], [1.5, 0], [0.9, 0.45], [-0.8, 0.5],
     ],
-    radius: 0, density: 0.9, friction: 0.65, restitution: 0.08, color: 'water', weight: 1,
+    radius: 0, density: 0.9, friction: 0.55, restitution: 0.16, color: 'water', weight: 1,
   },
   {
     id: 'duck', name: 'Rubber duck', code: 'D', shape: 'polygon',
@@ -88,7 +88,7 @@ export const OBJECTS = [
       [-1.3, -0.5], [1.05, -0.55], [1.3, -0.05], [0.95, 0.45],
       [-0.2, 0.6], [-1.05, 0.4],
     ],
-    radius: 0, density: 0.6, friction: 0.65, restitution: 0.12, color: 'accent', weight: 1,
+    radius: 0, density: 0.6, friction: 0.5, restitution: 0.22, color: 'accent', weight: 1,
   },
   {
     id: 'teapot', name: 'Teapot', code: 'T', shape: 'polygon',
@@ -96,14 +96,14 @@ export const OBJECTS = [
       [-1.25, -0.55], [1.2, -0.55], [1.35, 0.1], [0.95, 0.55],
       [-0.95, 0.55], [-1.3, 0.1],
     ],
-    radius: 0, density: 1.1, friction: 0.6, restitution: 0.1, color: 'p6', weight: 1,
+    radius: 0, density: 1.1, friction: 0.55, restitution: 0.16, color: 'p6', weight: 1,
   },
   {
     id: 'cone', name: 'Traffic cone', code: 'N', shape: 'polygon',
     points: [
       [-1.05, -0.9], [1.05, -0.9], [0.4, 0.95], [-0.4, 0.95],
     ],
-    radius: 0, density: 0.7, friction: 0.65, restitution: 0.08, color: 'lava', weight: 1,
+    radius: 0, density: 0.7, friction: 0.6, restitution: 0.16, color: 'lava', weight: 1,
   },
   {
     id: 'anvil', name: 'Anvil', code: 'A', shape: 'polygon',
@@ -122,7 +122,7 @@ export const OBJECTS = [
   {
     id: 'watermelon', name: 'Watermelon', code: 'W', shape: 'polygon',
     points: ellipsePoints(1.25, 0.8, 12), radius: 0,
-    density: 1, friction: 0.6, restitution: 0.1, color: 'grass', weight: 1,
+    density: 1, friction: 0.5, restitution: 0.18, color: 'grass', weight: 1,
   },
 ];
 

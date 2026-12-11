@@ -2,18 +2,25 @@
 // itself (with a filler column grounding the packed top objects), the
 // height line and its number, then the crane and preview on top.
 
-import { clamp } from '../../../src/engine/math.js';
+import { clamp, ease } from '../../../src/engine/math.js';
+import { finaleExpression } from '../../../src/gfx/finale.js';
 import { alpha, colorFor, playerColor } from '../../../src/gfx/palette.js';
 import { rotatedPoints } from '../objects.js';
 import { drawCrane, drawPlatform, drawPreview } from './crane.js';
 import { recordFlashFor, squashFor, wobbleFor } from './effects.js';
-import { HEADER_H, HEIGHT, PLATFORM_METRES, parseLaneObjects, toScreen } from './layout.js';
+import {
+  HEADER_H, HEIGHT, PLATFORM_METRES, measureTapeFor, parseLaneObjects, toScreen,
+} from './layout.js';
 import { drawJunkObject } from './objects-draw.js';
 
 /**
- * Draw a soft filler column below the lowest packed object, so a tall
+ * Draw the filler column below the lowest packed object, so a tall
  * tower whose lower objects are not in the snapshot still stands on
- * its platform instead of floating.
+ * its platform instead of floating. The column lines up with the
+ * lowest packed object (same centre and width), has a solid ink
+ * outline and stacked-slab seams, and runs down behind the
+ * platform slab, so it reads as the tower's own base rather than
+ * a hovering block.
  * @param {object} r - The renderer drawing kit.
  * @param {object} geom - The lane geometry.
  * @param {Array<object>} entries - The parsed lane objects.
@@ -22,6 +29,8 @@ import { drawJunkObject } from './objects-draw.js';
 function drawFillerColumn(r, geom, entries) {
   if (entries.length === 0) return;
   let lowestBottomY = Infinity;
+  let lowestCentreX = 0;
+  let lowestWidthPx = 0;
   const widths = [];
   for (const entry of entries) {
     let minY = Infinity;
@@ -32,21 +41,39 @@ function drawFillerColumn(r, geom, entries) {
       minX = Math.min(minX, pointX);
       maxX = Math.max(maxX, pointX);
     }
-    if (minY !== Infinity) lowestBottomY = Math.min(lowestBottomY, entry.y + minY);
+    if (minY !== Infinity && entry.y + minY < lowestBottomY) {
+      lowestBottomY = entry.y + minY;
+      lowestCentreX = entry.x + (minX + maxX) / 2;
+      lowestWidthPx = (maxX - minX) * geom.scale;
+    }
     if (maxX > minX) widths.push((maxX - minX) * geom.scale);
   }
   if (lowestBottomY === Infinity || widths.length === 0) return;
   const topY = geom.groundY - lowestBottomY * geom.scale;
-  const bottomY = Math.min(geom.groundY, HEIGHT);
+  const bottomY = Math.min(geom.groundY + 12, HEIGHT);
   if (bottomY - topY <= 26) return;
   widths.sort((first, second) => first - second);
   const typicalWidth = widths[Math.floor(widths.length * 0.6)] || widths[widths.length - 1];
-  const columnW = clamp(typicalWidth, 30, PLATFORM_METRES * geom.scale * 0.55);
-  r.shape.rect(geom.centreX - columnW / 2, topY - 4, columnW, bottomY - topY + 4, {
-    fill: alpha(r.palette.surface2, 0.45),
-    outline: alpha(r.palette.ink, 0.3),
-    width: 2,
+  const columnW = clamp(
+    lowestWidthPx > 0 ? lowestWidthPx : typicalWidth,
+    30,
+    PLATFORM_METRES * geom.scale * 0.55,
+  );
+  const columnX = geom.centreX + lowestCentreX * geom.scale - columnW / 2;
+  // Overlap the lowest object a little (objects draw over this) and
+  // run down behind the platform slab, so there is no seam or gap.
+  r.shape.rect(columnX, topY - 6, columnW, bottomY - topY + 6, {
+    fill: alpha(r.palette.surface2, 0.9),
+    outline: alpha(r.palette.ink, 0.85),
+    width: 3,
   });
+  const seamGap = Math.max(14, geom.scale * 0.75);
+  for (let seamY = topY + seamGap; seamY < bottomY - 4; seamY += seamGap) {
+    r.shape.line([
+      { x: columnX + 4, y: seamY },
+      { x: columnX + columnW - 4, y: seamY },
+    ], { outline: alpha(r.palette.ink, 0.35), width: 2 });
+  }
 }
 
 /**
@@ -105,14 +132,32 @@ export function drawLane(r, view, ctx, lane, index, geom, isLeader) {
     });
   }
 
-  drawCrane(r, geom, lane, ctx, player, isLocal);
+  // Finale crane behaviour: drive home and reel up over the first
+  // 0.7 s after time up; the cab avatar watches its tape, then
+  // reacts to the place (the winner's team celebrates in the cab).
+  const finaleElapsed = view.phase === 'settle'
+    ? (view.settleElapsed || 0)
+    : (view.settleTotal || 0) + (view.phase === 'reveal' ? (view.revealElapsed || 0) : 0);
+  const parkT = view.phase === 'build' ? 0 : ease.outCubic(clamp(finaleElapsed / 0.7, 0, 1));
+  const tape = measureTapeFor(lane, view);
+  const place = ctx && ctx.mode === 'teams' && lane.tpl ? lane.tpl : (lane.pl || 0);
+  let expression;
+  if (view.phase === 'reveal' && tape && !tape.done) expression = 'determined';
+  else if ((view.phase === 'reveal' && tape && tape.done) || view.phase === 'finished') {
+    if (place > 0) expression = finaleExpression(place);
+  }
+  const celebrate = place === 1
+    && ((view.phase === 'reveal' && tape && tape.done) || view.phase === 'finished');
+  drawCrane(r, geom, lane, ctx, player, isLocal, { parkT, expression, celebrate });
   drawPreview(r, geom, lane, view);
 
   // Height line and number, travelling with the top of the tower. The
-  // leader's line is accent; everyone else's stays quiet.
+  // leader's line is accent; everyone else's stays quiet. During the
+  // reveal the measuring tape replaces both.
   const heightY = toScreen(geom, 0, lane.h || 0).y;
   const numberSize = clamp(geom.laneWidth * 0.115, 20, 38);
-  if (lane.h > 0.05 && heightY > HEADER_H + 6 && heightY < HEIGHT - 4) {
+  const measuring = view.phase === 'reveal' || view.phase === 'finished';
+  if (!measuring && lane.h > 0.05 && heightY > HEADER_H + 6 && heightY < HEIGHT - 4) {
     r.ctx.save();
     r.ctx.setLineDash([16, 12]);
     r.shape.line([
@@ -127,7 +172,9 @@ export function drawLane(r, view, ctx, lane, index, geom, isLeader) {
   }
   const pillH = numberSize + 12;
   const pillCentreY = heightY - pillH / 2 - 6;
-  if (heightY > HEADER_H + 20 && heightY < HEIGHT + 10) {
+  // During the reveal the measuring tape carries the number instead.
+  const showHeightPill = !measuring;
+  if (showHeightPill && heightY > HEADER_H + 20 && heightY < HEIGHT + 10) {
     const label = `${(lane.h || 0).toFixed(1)} m`;
     const textOpts = { size: numberSize, weight: 800 };
     const textW = r.text && typeof r.text.measure === 'function'
@@ -144,7 +191,7 @@ export function drawLane(r, view, ctx, lane, index, geom, isLeader) {
   }
 
   const flash = recordFlashFor(lane.id, now);
-  if (flash && heightY > HEADER_H + 60) {
+  if (!measuring && flash && heightY > HEADER_H + 60) {
     r.text('New best', geom.centreX, pillCentreY - pillH / 2 - 14, {
       size: clamp(geom.laneWidth * 0.09, 18, 30), weight: 800, align: 'center',
       baseline: 'middle', color: pal.accent,
@@ -153,7 +200,9 @@ export function drawLane(r, view, ctx, lane, index, geom, isLeader) {
     });
   }
 
-  if (isFinal) {
+  // The pulsing leader frame belongs to the settle; the reveal
+  // spotlight takes over for the winner lane from there on.
+  if (isFinal && view.phase === 'settle') {
     const pulse = 0.75 + 0.25 * Math.sin(now * 3);
     r.shape.roundRect(geom.laneX + 5, HEADER_H + 5, geom.laneWidth - 10, HEIGHT - HEADER_H - 10, 10, {
       fill: null, outline: pal.accent, width: 5, alpha: clamp(pulse, 0, 1),

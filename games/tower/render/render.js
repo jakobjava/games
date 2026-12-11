@@ -3,6 +3,7 @@
 // then every lane side by side.
 
 import { alpha } from '../../../src/gfx/palette.js';
+import { drawFinaleOverlay } from './finale.js';
 import { HEADER_H, laneGeometry } from './layout.js';
 import { drawLane } from './lane.js';
 
@@ -50,4 +51,6 @@ export function renderTower(r, view, ctx) {
     const isLeader = topHeight > 0 && (lane.h || 0) >= topHeight - 1e-9;
     drawLane(r, view, ctx, lane, index, geometry, isLeader);
   });
+
+  drawFinaleOverlay(r, view, ctx);
 }

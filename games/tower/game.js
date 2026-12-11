@@ -14,10 +14,14 @@ export default {
   modes: ['ffa', 'teams'],
   players: { min: 1, max: 8 },
   teams: { min: 2, max: 4 },
-  roundSeconds: 90,
+  roundSeconds: 60,
   kind: 'simple',
   dimension: '2d',
   camera: 'fixed',
+  // The game runs its own settle-and-measure finale (see rules.js).
+  finale: true,
+  // Falling junk reads better with fresher snapshots for clients.
+  netRate: 30,
   controls: [
     { input: 'jump', label: 'Drop' },
     { input: 'primary', label: 'Drop' },
@@ -28,7 +32,16 @@ export default {
   showdown: true,
   onLeave: 'bot',
   entities: ['lanes'],
-  settings: [],
+  settings: [
+    {
+      key: 'roundLength', label: 'Round length', default: 60,
+      options: [
+        { value: 45, label: '45 seconds' },
+        { value: 60, label: '60 seconds' },
+        { value: 90, label: '90 seconds' },
+      ],
+    },
+  ],
 
   /**
    * Set up the round: shared object order and one lane per player.
@@ -89,6 +102,37 @@ export default {
    */
   view(state) {
     return makeView(state);
+  },
+
+  /**
+   * Predict the local lane between snapshots: a rotate press turns
+   * the held object right away and a drop press empties the claw on
+   * the same frame, instead of waiting for the next snapshot. The
+   * host stays authoritative; the falling object itself arrives
+   * with the next snapshot a few frames later.
+   * @param {object} me - The local player's lane from the view.
+   * @param {object} input - One tick of local input.
+   * @param {number} dt - The tick duration in seconds.
+   * @param {object} view - The newest snapshot.
+   * @returns {void}
+   */
+  predictSelf(me, input, dt, view) {
+    void dt;
+    if (!me || !input || !me.held) return;
+    if (view && view.phase && view.phase !== 'build') return;
+    const pressed = input.pressed || {};
+    let rotations = 0;
+    if (pressed.secondary) rotations += 1;
+    if (pressed.alt) rotations += 1;
+    if (pressed.ability) rotations += 1;
+    if (rotations > 0) {
+      const code = me.held.charAt(0);
+      const steps = Number.parseInt(me.held.slice(1), 10) || 0;
+      me.held = `${code}${(steps + rotations) % 8}`;
+    }
+    if (pressed.primary || pressed.jump) {
+      me.held = null;
+    }
   },
 
   /**
