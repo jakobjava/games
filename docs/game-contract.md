@@ -118,8 +118,13 @@ same list as in the simulation context.
 - `r.camera`: `shake(amount)`, `follow(x, y)` (follow-camera games only)
 - `r.ease`: easing functions
 
-The framework draws the HUD frame: timer, kill feed area and scoreboard on Tab. A
-game draws only its arena and its own HUD elements (score counters, health),
+The framework draws the HUD frame from these view conventions:
+- `view.timeLeft` (seconds, a number): shown top center. Leave it out to show no timer.
+- `view.scores` (`{ [playerId]: number }`): shown in the Tab scoreboard, next to
+  each player.
+- `ctx.emit('feed', { text })`: a line in the event feed, top right. Text only, short.
+
+A game draws only its arena and its own HUD elements (score counters, health),
 following the style guide's HUD layout.
 
 ## Prediction `predictSelf(me, input, dt, view)`
