@@ -7,3 +7,6 @@ Things noticed in reviews, to fix in a polish pass.
 - Avatar at alpha < 1: overlapping parts show through. Draw to an offscreen layer
   first, then composite with alpha.
 - Brawl: name tags overlap when players bunch up (offset or fade overlapping tags).
+- Golf: holes feel big and empty (meadow-1 at least); review hole layouts for more
+  interesting play at this scale. The strokes panel overlaps the course's top-left
+  corner.
