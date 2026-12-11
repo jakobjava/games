@@ -8,9 +8,9 @@ import { CRANE_AMPLITUDE } from './physics.js';
 
 const DIFFICULTIES = {
   easy: {
-    noise: 2.0,
-    delayMin: 0.9,
-    delayMax: 1.4,
+    noise: 2.4,
+    delayMin: 1.05,
+    delayMax: 1.55,
     tolerance: 0.3,
     rotate: 'none',
     smartTarget: false,
@@ -18,18 +18,25 @@ const DIFFICULTIES = {
     gateMaxTicks: 0,
     maxHoldTicks: 480,
     rotateEveryTicks: 5,
+    // How much of the crane's observed motion the bot allows for
+    // while its drop is still in flight (1 = full anticipation).
+    predict: 0,
+    useAcceleration: false,
   },
   normal: {
-    noise: 0.85,
-    delayMin: 0.28,
-    delayMax: 0.48,
+    noise: 0.5,
+    delayMin: 0.2,
+    delayMax: 0.36,
     tolerance: 0.2,
     rotate: 'easy',
     smartTarget: true,
-    gateSpeed: 2.5,
-    gateMaxTicks: 360,
+    minSurfaceWidth: 0.8,
+    gateSpeed: 1.8,
+    gateMaxTicks: 420,
     maxHoldTicks: 420,
     rotateEveryTicks: 4,
+    predict: 0.9,
+    useAcceleration: false,
   },
   hard: {
     stopAfterSeconds: 84,
@@ -39,10 +46,13 @@ const DIFFICULTIES = {
     tolerance: 0.05,
     rotate: 'best',
     smartTarget: true,
-    gateSpeed: 1.2,
-    gateMaxTicks: 480,
+    minSurfaceWidth: 1.3,
+    gateSpeed: 1,
+    gateMaxTicks: 540,
     maxHoldTicks: 540,
     rotateEveryTicks: 2,
+    predict: 1,
+    useAcceleration: true,
   },
 };
 
@@ -75,16 +85,17 @@ function topSurface(entry) {
  * build on, skipping pointy tops; others aim at the highest object.
  * @param {object} lane - The lane state.
  * @param {boolean} smart - Whether to skip narrow tops.
+ * @param {number} minSurfaceWidth - The narrowest top surface to aim at.
  * @returns {number} The target x in metres.
  */
-function towerTargetX(lane, smart) {
+function towerTargetX(lane, smart, minSurfaceWidth = 0.8) {
   const resting = lane.objects.filter((entry) => entry.resting)
     .sort((first, second) => second.topY - first.topY);
   if (resting.length > 0) {
     if (smart) {
       for (const entry of resting) {
         const surface = topSurface(entry);
-        if (surface.width >= 0.8) return surface.x;
+        if (surface.width >= minSurfaceWidth) return surface.x;
       }
     }
     return topSurface(resting[0]).x;
@@ -111,6 +122,56 @@ function towerUnsettled(lane, gateSpeed) {
   return lane.objects.some((entry) => !entry.resting
     && Math.hypot(entry.vx, entry.vy) > gateSpeed
     && entry.topY > restTop + 0.05);
+}
+
+/**
+ * Track the crane's observed motion (velocity and acceleration) from
+ * successive positions, the way a player watching it swing would.
+ * @param {object} memory - The bot's persistent memory.
+ * @param {object} lane - The lane state.
+ * @param {number} tick - The current tick.
+ * @returns {void}
+ */
+function trackCrane(memory, lane, tick) {
+  const x = lane.craneX;
+  if (!Number.isFinite(x) || !Number.isFinite(tick)) return;
+  if (memory.trackTick === undefined || memory.lastCraneX === undefined) {
+    memory.trackTick = tick;
+    memory.lastCraneX = x;
+    memory.craneVelocity = 0;
+    memory.craneAcceleration = 0;
+    return;
+  }
+  const elapsedTicks = tick - memory.trackTick;
+  if (elapsedTicks <= 0) return;
+  const elapsed = elapsedTicks / 60;
+  const velocityNow = (x - memory.lastCraneX) / elapsed;
+  const accelerationNow = (velocityNow - memory.craneVelocity) / elapsed;
+  memory.craneVelocity = memory.craneVelocity === 0 && elapsedTicks > 1
+    ? velocityNow
+    : velocityNow * 0.65 + memory.craneVelocity * 0.35;
+  memory.craneAcceleration = clamp(accelerationNow, -30, 30) * 0.5
+    + (memory.craneAcceleration || 0) * 0.5;
+  memory.trackTick = tick;
+  memory.lastCraneX = x;
+}
+
+/**
+ * Predict where the crane will be when a drop started now lands,
+ * allowing for the bot's reaction delay by difficulty.
+ * @param {object} memory - The bot's persistent memory.
+ * @param {object} settings - The difficulty settings.
+ * @param {number} craneX - The crane's current x.
+ * @returns {number} The predicted crane x in metres.
+ */
+function predictedCraneX(memory, settings, craneX) {
+  const delaySeconds = (memory.delayTicks || 1) / 60;
+  const share = settings.predict || 0;
+  let predicted = craneX + (memory.craneVelocity || 0) * delaySeconds * share;
+  if (settings.useAcceleration) {
+    predicted += 0.5 * (memory.craneAcceleration || 0) * delaySeconds * delaySeconds * share;
+  }
+  return predicted;
 }
 
 /**
@@ -164,14 +225,18 @@ function makePlan(memory, lane, settings, rng, tick) {
  * @returns {object} A partial input with drop or rotate presses.
  */
 export function botTurn(state, playerId, ctx) {
-  if (!state || state.phase !== 'build' || !ctx) return {};
+  if (!state || !ctx) return {};
   const lane = (state.lanes || []).find((entry) => entry.playerId === playerId);
-  if (!lane || !lane.heldType) return {};
+  if (!lane) return {};
+  const memory = ctx.memory || {};
+  const tick = Number.isFinite(ctx.tick) ? ctx.tick : 0;
+  // Watch the crane every tick, held object or not, so its motion is
+  // known by the time the next object appears.
+  trackCrane(memory, lane, tick);
+  if (state.phase !== 'build' || !lane.heldType) return {};
   const player = (ctx.players || []).find((entry) => entry.id === playerId);
   const settings = DIFFICULTIES[player && player.difficulty] || DIFFICULTIES.normal;
   if (settings.stopAfterSeconds && ctx.time > settings.stopAfterSeconds) return {};
-  const memory = ctx.memory || {};
-  const tick = Number.isFinite(ctx.tick) ? ctx.tick : 0;
   if (memory.planKey !== `${lane.nextIndex}:${lane.heldType}`) {
     makePlan(memory, lane, settings, ctx.rng, tick);
   }
@@ -198,13 +263,16 @@ export function botTurn(state, playerId, ctx) {
     return {};
   }
 
-  const target = towerTargetX(lane, settings.smartTarget);
+  const target = towerTargetX(lane, settings.smartTarget, settings.minSurfaceWidth);
   const desired = clamp(
     target + memory.aimOffset,
     -CRANE_AMPLITUDE + 0.15,
     CRANE_AMPLITUDE - 0.15,
   );
-  const error = lane.craneX - desired;
+  // Aim where the crane will be when the delayed drop lands, not
+  // where it is now: at the faster swing a purely reactive bot
+  // would overshoot its target by metres.
+  const error = predictedCraneX(memory, settings, lane.craneX) - desired;
   const crossed = memory.prevError !== null
     && memory.prevError !== undefined
     && Math.sign(error) !== Math.sign(memory.prevError)
