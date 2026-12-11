@@ -434,7 +434,6 @@ export const games = [
   },
   {
     id: 'beat',
-    hidden: true,
     title: 'Beat Battle',
     tagline: 'Hit the notes on the beat. Most accurate wins.',
     modes: [
