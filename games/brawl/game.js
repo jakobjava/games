@@ -5,7 +5,8 @@ import {
 import { applyMovement } from './movement.js';
 import { LAST_HIT_WINDOW, resolveDashHits, updatePunchState } from './combat.js';
 import { botInput } from './bot.js';
-import { renderPlaceholder } from './render.js';
+import { renderBrawl } from './render/draw.js';
+import { onBrawlEvent } from './render/effects.js';
 import { buildResults, playerName } from './results.js';
 
 const ROUND_SECONDS = 90;
@@ -267,14 +268,26 @@ export default {
   },
 
   /**
-   * Draw the placeholder arena.
+   * Draw the island, the players and the HUD.
    * @param {object} r - The renderer drawing kit.
    * @param {object} view - The interpolated snapshot.
    * @param {object} ctx - The render context.
    * @returns {void}
    */
   render(r, view, ctx) {
-    renderPlaceholder(r, view, ctx);
+    renderBrawl(r, view, ctx);
+  },
+
+  /**
+   * React to punch, block, dash, tile and knockout events with sound,
+   * particles and camera shake.
+   * @param {object} r - The renderer drawing kit.
+   * @param {object} event - The event with type and data.
+   * @param {object} ctx - The render context.
+   * @returns {void}
+   */
+  onEvent(r, event, ctx) {
+    onBrawlEvent(r, event, ctx);
   },
 
   /**

@@ -87,7 +87,7 @@ so a short reaction delay is real.
   resolution.
 - `bot.js`: bot target selection, steering, blocking, charging and dashes.
 - `results.js`: ranking, team ranking, KO bonuses and highlights.
-- `render.js`: placeholder drawing only; real graphics come later.
+- `render/`: island, players, gloves, HUD and effects drawing (client side only).
 - The view carries a compact tile string (one character per tile: `i`
   intact, `c` cracking, `f` falling, `g` gone), per-player movement and
   combat flags, and the glove animation phase.
