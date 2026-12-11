@@ -8,8 +8,12 @@ import {
   BOOMER_PATTERN, damageForShot, recoilOffset, shotOffsetFor,
 } from '../games/blaster/weapons.js';
 import { CROUCH_HEIGHT } from '../games/blaster/movement.js';
-import { MAPS, getMapWorld, getMapNav, mapById } from '../games/blaster/maps/index.js';
+import {
+  MAPS, getMapNav, getMapWorld, mapById, pickMap,
+} from '../games/blaster/maps/index.js';
 import { findPath } from '../src/engine/nav3d.js';
+import { gateIsPassable } from '../src/props/index.js';
+import { createRng } from '../src/engine/rng.js';
 import { palette } from '../src/gfx/palette.js';
 import { handleBlasterEvent } from '../games/blaster/render/events.js';
 import { processGameEvents } from '../src/scenes/match-helpers.js';
@@ -93,6 +97,7 @@ function place(sim, index, pos, look = { yaw: 0, pitch: 0 }) {
   player.slideJump = false;
   player.reloadTimer = 0;
   player.fireTimer = 0;
+  player.overcharge = 0;
   player.chargeTime = 0;
   player.charging = false;
   return player;
@@ -176,22 +181,47 @@ function bodyOverlaps(world, player) {
   return queryBox(world, aabb).filter((block) => aabbOverlapsBlock(aabb, block));
 }
 
-test('maps have 12 spawns, 4 packs, jump pads and standable points', () => {
-  assert.equal(MAPS.length, 3);
+test('maps have spawns, pedestals, jump pads and standable points', () => {
+  assert.equal(MAPS.length, 4);
+  const expectedSpawns = {
+    rooftops: 12, 'toy-factory': 12, 'frost-yard': 12, 'pocket-yard': 8,
+  };
   for (const map of MAPS) {
-    assert.equal(map.spawns.length, 12, map.id);
-    assert.equal(map.healthPacks.length, 4, map.id);
-    assert.ok(map.jumpPads.length >= 2 && map.jumpPads.length <= 3, map.id);
+    assert.equal(map.spawns.length, expectedSpawns[map.id], map.id);
+    const defs = map.propDefs || [];
+    const byType = (type) => defs.filter((def) => def.type === type);
+    assert.equal(byType('pedestal').filter((def) => def.item === 'health').length, 3, map.id);
+    assert.equal(byType('pedestal').filter((def) => def.item === 'overcharge').length, 1, map.id);
+    assert.ok(byType('jumpPad').length >= 1, map.id);
+    assert.equal(byType('teleporter').length, 2, map.id);
+    assert.ok(byType('barrel').length >= 2, map.id);
+    assert.ok(byType('gate').length >= 1, map.id);
+    assert.ok(byType('switch').length >= 1, map.id);
+    assert.equal(byType('movingBlock').length, 1, map.id);
     const world = getMapWorld(map);
-    for (const spawn of map.spawns) {
-      const ground = groundHeightAt(world, spawn.x, spawn.z, spawn.y + 0.01);
-      assert.ok(Math.abs(ground - spawn.y) < 1e-6, `${map.id} spawn ${spawn.x},${spawn.z}`);
-    }
-    for (const pack of map.healthPacks) {
-      const ground = groundHeightAt(world, pack.x, pack.z, pack.y + 0.01);
-      assert.ok(Math.abs(ground - pack.y) < 1e-6, `${map.id} pack ${pack.x},${pack.z}`);
-    }
+    const stands = (point, label) => {
+      const ground = groundHeightAt(world, point.x, point.z, point.y + 0.01);
+      assert.ok(Math.abs(ground - point.y) < 1e-6, `${map.id} ${label} ${point.x},${point.z}`);
+    };
+    for (const spawn of map.spawns) stands(spawn, 'spawn');
+    for (const pedestal of byType('pedestal')) stands(pedestal, 'pedestal');
+    for (const pad of byType('jumpPad')) stands(pad, 'jump pad');
+    for (const portal of byType('teleporter')) stands(portal, 'teleporter');
+    for (const switchProp of byType('switch')) stands(switchProp, 'switch');
   }
+});
+
+test('the compact map only joins the random pool for 2 to 4 players', () => {
+  for (let seed = 1; seed <= 120; seed += 1) {
+    assert.notEqual(pickMap({}, createRng(seed), 8).id, 'pocket-yard');
+    assert.notEqual(pickMap({}, createRng(seed), 5).id, 'pocket-yard');
+  }
+  const smallPool = new Set();
+  for (let seed = 1; seed <= 120; seed += 1) {
+    smallPool.add(pickMap({}, createRng(seed), 3).id);
+  }
+  assert.ok(smallPool.has('pocket-yard'), 'pocket yard dealt to small rounds');
+  assert.equal(pickMap({ map: 'pocket-yard' }, createRng(1), 8).id, 'pocket-yard');
 });
 
 test('maps have lane structure, ramps, theme props and bot paths', () => {
@@ -199,22 +229,38 @@ test('maps have lane structure, ramps, theme props and bot paths', () => {
     rooftops: ['vent', 'ac', 'tank', 'railing'],
     'toy-factory': ['conveyor', 'press', 'crate', 'pipeRack', 'toyBlock', 'pipeRun', 'gear'],
     'frost-yard': ['fountain', 'snowdrift', 'hedgeCap', 'iceWall', 'pine', 'pond'],
+    'pocket-yard': [],
   };
   for (const map of MAPS) {
-    assert.ok(map.blocks.length >= 36, `${map.id} block count ${map.blocks.length}`);
+    const minBlocks = map.id === 'pocket-yard' ? 20 : 36;
+    const minNodes = map.id === 'pocket-yard' ? 120 : 300;
+    assert.ok(map.blocks.length >= minBlocks, `${map.id} block count ${map.blocks.length}`);
     assert.ok(map.blocks.filter((block) => block.ramp).length >= 5, `${map.id} ramps`);
     const kinds = new Set((map.props || []).map((prop) => prop.kind));
     for (const kind of expectedProps[map.id]) {
       assert.ok(kinds.has(kind), `${map.id} missing prop kind ${kind}`);
     }
     // Bots navigate by the graph: every spawn must reach every health
-    // pack and the first spawn, or packs and spawns sit off the lanes.
+    // pedestal, the overcharge and the first spawn, or those spots sit
+    // off the lanes. Jump pads and teleporters are graph edges too.
     const graph = getMapNav(map);
-    assert.ok(graph.nodes.length >= 300, `${map.id} nav nodes ${graph.nodes.length}`);
+    assert.ok(graph.nodes.length >= minNodes, `${map.id} nav nodes ${graph.nodes.length}`);
+    const pedestals = (map.propDefs || []).filter((def) => def.type === 'pedestal');
     for (const spawn of map.spawns) {
       assert.ok(findPath(graph, spawn, map.spawns[0]), `${map.id} spawn path ${spawn.x},${spawn.z}`);
-      for (const pack of map.healthPacks) {
-        assert.ok(findPath(graph, spawn, pack), `${map.id} pack path ${spawn.x},${spawn.z} -> ${pack.x},${pack.z}`);
+      for (const pedestal of pedestals) {
+        assert.ok(
+          findPath(graph, spawn, pedestal),
+          `${map.id} pedestal path ${spawn.x},${spawn.z} -> ${pedestal.x},${pedestal.z}`,
+        );
+      }
+    }
+    for (const def of map.propDefs || []) {
+      if (def.type === 'jumpPad') {
+        assert.ok(findPath(graph, def, def.land), `${map.id} pad path ${def.id}`);
+      }
+      if (def.type === 'teleporter') {
+        assert.ok(findPath(graph, map.spawns[0], def), `${map.id} portal path ${def.id}`);
       }
     }
   }
@@ -515,23 +561,165 @@ test('health regenerates only after 4 seconds without damage', () => {
   sim.drainEvents();
 });
 
-test('a health pack heals 50 and comes back after 20 seconds', () => {
+test('a health pedestal heals 50 and comes back after its respawn', () => {
   const sim = makeSim();
-  const packPos = sim.state.packs[3];
-  const player = place(sim, 0, { x: packPos.x, y: packPos.y, z: packPos.z });
+  const pedestal = sim.state.props.find(
+    (prop) => prop.type === 'pedestal' && prop.item === 'health' && prop.x === 0,
+  );
+  assert.ok(pedestal, 'south health pedestal exists');
+  const player = place(sim, 0, { x: pedestal.x, y: pedestal.y, z: pedestal.z });
   player.hp = 50;
   const events = runTicks(sim, 1, () => ({
     p1: makeInput({}),
     p2: makeInput({}),
   }));
   assert.equal(player.hp, 100);
-  assert.equal(sim.state.packs[3].active, false);
-  assert.ok(events.some((event) => event.type === 'pickup'));
-  runTicks(sim, 60 * 20 + 5, () => ({
+  assert.equal(pedestal.ready, false);
+  assert.ok(events.some((event) => event.type === 'pickup' && event.data.item === 'health'));
+  runTicks(sim, 60 * 12 + 5, () => ({
     p1: makeInput({}),
     p2: makeInput({}),
   }));
-  assert.equal(sim.state.packs[3].active, true);
+  assert.equal(pedestal.ready, true);
+});
+
+test('overcharge empowers shots for a few seconds', () => {
+  const sim = makeSim();
+  const pedestal = sim.state.props.find(
+    (prop) => prop.type === 'pedestal' && prop.item === 'overcharge',
+  );
+  const player = place(sim, 0, { x: pedestal.x, y: pedestal.y, z: pedestal.z });
+  const events = runTicks(sim, 2, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.ok(player.overcharge > 7, `overcharge ${player.overcharge}`);
+  assert.ok(events.some((event) => event.type === 'pickup' && event.data.item === 'overcharge'));
+  assert.equal(sim.view().players[0].over > 0, true);
+  // A Zapper body hit deals 12 x 1.5 while overcharged.
+  const shooter = place(sim, 0, { x: 2, y: 0, z: -8 });
+  shooter.overcharge = 5;
+  const target = place(sim, 1, { x: 2, y: 0, z: -18 });
+  settle(sim);
+  shooter.overcharge = 5;
+  const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
+  const look = lookAt(eye, { x: 2, y: 0.9, z: -18 });
+  runTicks(sim, 1, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.equal(target.hp, 82);
+  runTicks(sim, 60 * 9, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(player.overcharge, 0);
+});
+
+test('a jump pad flights a player onto the skybridge', () => {
+  const sim = makeSim();
+  const player = place(sim, 0, { x: 19, y: 0, z: 0 }, { yaw: Math.PI / 2, pitch: 0 });
+  let landed = false;
+  for (let tick = 0; tick < 150 && !landed; tick += 1) {
+    sim.step({
+      p1: makeInput({ move: { x: 0, y: -1 }, look: { yaw: Math.PI / 2, pitch: 0 } }),
+      p2: makeInput({}),
+    });
+    sim.drainEvents();
+    if (tick > 10 && player.grounded) landed = true;
+  }
+  assert.ok(landed, 'landed after the pad flight');
+  assert.equal(player.pos.y, 3);
+  assert.ok(player.pos.x < 13, `on the skybridge at x=${player.pos.x}`);
+});
+
+test('a teleporter keeps velocity and exits at its pair', () => {
+  const sim = makeSim();
+  const player = place(sim, 0, { x: -21, y: 0, z: -2 });
+  player.vel = { x: 4, y: 0, z: 0 };
+  const events = runTicks(sim, 3, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.ok(events.some((event) => event.type === 'teleport'));
+  assert.ok(Math.abs(player.pos.x - 21) < 1.5, `exit x ${player.pos.x}`);
+  assert.ok(Math.abs(player.pos.z - 10) < 1.5, `exit z ${player.pos.z}`);
+});
+
+test('shooting a barrel explodes it and credits the shooter', () => {
+  const sim = makeSim();
+  const shooter = place(sim, 0, { x: -2.5, y: 0, z: -10 });
+  const victim = place(sim, 1, { x: -1.5, y: 0, z: -16 });
+  victim.hp = 30;
+  settle(sim);
+  const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
+  const look = lookAt(eye, { x: -2.5, y: 0.6, z: -16 });
+  const events = runTicks(sim, 70, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.ok(events.some((event) => event.type === 'explode'), 'barrel exploded');
+  assert.equal(victim.alive, false);
+  assert.equal(shooter.kos, 1);
+  assert.ok(events.some(
+    (event) => event.type === 'feed' && event.data.text.includes('explosive barrel'),
+  ));
+});
+
+test('a shot crate breaks and respawns', () => {
+  const sim = makeSim();
+  const crate = sim.state.props.find((prop) => prop.type === 'crate' && prop.id === 'crateCenter');
+  assert.ok(crate);
+  const shooter = place(sim, 0, { x: -6, y: 0, z: -8 });
+  settle(sim);
+  const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
+  const look = lookAt(eye, { x: -6, y: 0.6, z: -14 });
+  const events = runTicks(sim, 20, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.ok(events.some((event) => event.type === 'break'), 'crate broke');
+  assert.equal(crate.hidden, true);
+  runTicks(sim, 60 * 8 + 10, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(crate.hidden, false);
+  assert.equal(crate.hp, crate.maxHp);
+});
+
+test('a switch opens its gate and the gate closes again after the reset', () => {
+  const sim = makeSim(2, { map: 'pocket-yard' });
+  const gate = sim.state.props.find((prop) => prop.type === 'gate');
+  const switchProp = sim.state.props.find((prop) => prop.type === 'switch');
+  assert.equal(gateIsPassable(gate), false);
+  place(sim, 0, { x: switchProp.x, y: switchProp.y, z: switchProp.z });
+  runTicks(sim, 60, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(switchProp.on, true);
+  assert.equal(gateIsPassable(gate), true);
+  runTicks(sim, 60 * 8, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(switchProp.on, false);
+  assert.equal(gateIsPassable(gate), false);
+});
+
+test('a moving platform carries a standing player', () => {
+  const sim = makeSim(2, { map: 'pocket-yard' });
+  const ferry = sim.state.props.find((prop) => prop.type === 'movingBlock');
+  const player = place(sim, 0, { x: ferry.x, y: ferry.y + ferry.h, z: ferry.z });
+  const startX = player.pos.x;
+  runTicks(sim, 60 * 4, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.ok(player.grounded, 'still standing on the ferry');
+  assert.ok(Math.abs(player.pos.x - startX) > 3, `carried to x=${player.pos.x}`);
+  assert.ok(Math.abs(player.pos.y - (ferry.y + ferry.h)) < 0.2);
 });
 
 test('the dead pick a loadout with A/D and it locks in on respawn', () => {
@@ -765,6 +953,17 @@ test('every blaster event type is handled with and without a rig', () => {
     { type: 'swap', data: { playerId: 'p1', weapon: 'boomer' } },
     { type: 'throwPad', data: { playerId: 'p1', x: 0, y: 1, z: 0 } },
     { type: 'padLaunch', data: { playerId: 'p1', x: 0, y: 0, z: 0, yaw: 0 } },
+    { type: 'explode', data: { propId: 'barrelA', x: 5, y: 0, z: -5, radius: 4.4 } },
+    { type: 'teleport', data: { propId: 'tpA', toPropId: 'tpB', bodyId: 'p1', x: 5, y: -5, z: -5 } },
+    { type: 'propHit', data: { propId: 'padA', kind: 'jump', bodyId: 'p1', x: 0, y: 0, z: 0 } },
+    { type: 'propHit', data: { propId: 'barrelA', kind: 'fuse', bodyId: 'p2', x: 5, y: 0 } },
+    { type: 'propHit', data: { propId: 'crateA', kind: 'crate', bodyId: 'p1', x: 0, y: 0 } },
+    { type: 'break', data: { propId: 'crateA', propType: 'crate', x: 0, y: 0, z: 0 } },
+    { type: 'switch', data: { propId: 'swA', link: 'gateA', on: true, bodyId: 'p1', x: 0, y: 0 } },
+    { type: 'gate', data: { propId: 'gateA', link: 'gateA', open: true, x: 0, y: 0 } },
+    { type: 'pedestalTaken', data: { propId: 'pedA', item: 'overcharge', bodyId: 'p1', x: 0, y: 0, z: 0 } },
+    { type: 'pickupReady', data: { propId: 'pedA', item: 'health', x: 0, y: 0, z: 0 } },
+    { type: 'respawn', data: { propId: 'crateA', propType: 'crate', x: 0, y: 0, z: 0 } },
   ];
   for (const event of events) {
     handleBlasterEvent(rig, hudState, r, event, ctx);

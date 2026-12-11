@@ -8,7 +8,7 @@ import {
 import { drawSymbol } from '../../../src/gfx/avatar.js';
 import { clamp } from '../../../src/engine/math.js';
 import { BETWEEN_SECONDS, ROUND_TIME_LIMIT } from '../rounds.js';
-import { roundAnnouncement } from './state.js';
+import { roundAnnouncement, shrinkAnnouncement } from './state.js';
 
 const PANEL_X = 20;
 const PANEL_Y = 12;
@@ -202,7 +202,11 @@ function drawRoundPill(r, view) {
   const main = `Round ${round}`;
   const sub = between
     ? 'Next round soon'
-    : `First to 3 · ${formatTime(timeLeft)}`;
+    : (view && view.zone
+      ? `Arena shrinking · ${formatTime(timeLeft)}`
+      : (view && view.sudden
+        ? 'Sudden death soon'
+        : `First to 3 · ${formatTime(timeLeft)}`));
   const mainWidth = measureText(r, main, { size: 38, weight: 700, font: 'display' });
   const subWidth = measureText(r, sub, { size: 22, weight: 700 });
   const rect = visibleRect(r);
@@ -221,7 +225,9 @@ function drawRoundPill(r, view) {
   });
   r.text(sub, centreX, y + 60, {
     size: 22, weight: 700, align: 'center', baseline: 'middle',
-    color: !between && timeLeft <= 10 ? palette.danger : palette.textMuted,
+    color: !between && (timeLeft <= 10 || (view && (view.zone || view.sudden)))
+      ? palette.danger
+      : palette.textMuted,
   });
 }
 
@@ -245,8 +251,25 @@ function drawLocalStatus(r, view, ctx) {
   const color = info ? colorFor(info, ctx.mode) : palette.accent;
   const rect = visibleRect(r);
   const centreX = rect.x + rect.w / 2;
-  const width = 430;
-  const height = 52;
+  const chips = [];
+  if (typeof mine.sh === 'number' && mine.sh > 0) {
+    chips.push({ label: `Shield ${Math.ceil(mine.sh)}s`, color: palette.props.bounce });
+  }
+  if (typeof mine.tr === 'number' && mine.tr > 0) {
+    chips.push({ label: `Triple ${Math.ceil(mine.tr)}s`, color: palette.accent });
+  }
+  if (typeof mine.bo === 'number' && mine.bo > 0) {
+    chips.push({ label: `Speed ${Math.ceil(mine.bo)}s`, color: palette.props.movement });
+  }
+  if (mine.hm) {
+    chips.push({ label: 'Homing ready', color: palette.danger });
+  }
+  const chipsWidth = chips.reduce(
+    (total, chip) => total + measureText(r, chip.label, { size: 19, weight: 800 }) + 34,
+    0,
+  );
+  const width = Math.max(430, chips.length > 0 ? chipsWidth + 52 : 430);
+  const height = chips.length > 0 ? 88 : 52;
   const x = centreX - width / 2;
   const y = rect.y + rect.h - height - 12;
 
@@ -254,7 +277,7 @@ function drawLocalStatus(r, view, ctx) {
     fill: alpha(palette.surface, 0.92), outline: null, width: 0,
   });
 
-  const centerY = y + height / 2;
+  const centerY = y + (chips.length > 0 ? 27 : height / 2);
   r.shape.circle(x + 28, centerY, 11, {
     fill: color, outline: palette.ink, width: 2,
   });
@@ -300,6 +323,21 @@ function drawLocalStatus(r, view, ctx) {
     size: 20, weight: 800, align: 'right', baseline: 'middle',
     color: palette.textMuted,
   });
+
+  let chipX = x + 26;
+  const chipY = y + height - 24;
+  for (const chip of chips) {
+    const chipTextW = measureText(r, chip.label, { size: 19, weight: 800 });
+    const chipW = chipTextW + 26;
+    r.shape.roundRect(chipX, chipY - 14, chipW, 28, 14, {
+      fill: alpha(chip.color, 0.85), outline: palette.ink, width: 2,
+    });
+    r.text(chip.label, chipX + chipW / 2, chipY, {
+      size: 19, weight: 800, align: 'center', baseline: 'middle',
+      color: palette.ink,
+    });
+    chipX += chipW + 10;
+  }
 }
 
 /**
@@ -364,6 +402,24 @@ export function drawAnnouncements(r, view, ctx) {
     r.text(line, centreX, y + 86, {
       size: 28, weight: 700, align: 'center', baseline: 'middle',
       color: palette.accent, alpha: bannerAlpha,
+    });
+    return;
+  }
+
+  const shrink = shrinkAnnouncement(time);
+  if (shrink) {
+    const fade = clamp((1.4 - shrink.age) / 0.4, 0, 1);
+    r.text('Sudden death', centreX, centreY - 210, {
+      size: 56, weight: 700, font: 'display', align: 'center', baseline: 'middle',
+      color: palette.danger,
+      outline: { color: palette.ink, width: 7 },
+      alpha: fade,
+    });
+    r.text('Get to the middle', centreX, centreY - 155, {
+      size: 28, weight: 800, align: 'center', baseline: 'middle',
+      color: palette.text,
+      outline: { color: palette.ink, width: 5 },
+      alpha: fade,
     });
     return;
   }

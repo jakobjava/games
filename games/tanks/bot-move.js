@@ -1,16 +1,19 @@
 // Bot movement helpers: line of sight along a shell path and steering
-// that deflects around walls ahead of the tank.
+// that deflects around walls ahead of the tank. Sight lines use the
+// shared shell cast (so diagonals, pillars, mirrors, gates and crates
+// block sight exactly as they block shells, while low walls do not).
 
-import { rayWalls } from './path.js';
-import { SHELL_RADIUS } from './shells.js';
+import { castShellPath } from './path.js';
+import { shellCastOptions } from './shells.js';
 import { TANK_RADIUS } from './movement.js';
+import { pointBlockedForTank } from './navigate.js';
 
 /**
- * Whether a shell line between two points is clear of walls.
+ * Whether a shell line between two points is clear of shell blockers.
  * @param {object} state - The game state.
  * @param {{x: number, y: number}} a - Start point.
  * @param {{x: number, y: number}} b - End point.
- * @returns {boolean} True when no wall crosses the segment.
+ * @returns {boolean} True when no blocker crosses the segment.
  */
 export function hasLineOfSight(state, a, b) {
   const dx = b.x - a.x;
@@ -19,26 +22,15 @@ export function hasLineOfSight(state, a, b) {
   if (dist < 1) {
     return true;
   }
-  const hit = rayWalls(a.x, a.y, dx / dist, dy / dist, state.walls, SHELL_RADIUS);
-  return !hit || hit.dist >= dist - TANK_RADIUS;
-}
-
-/**
- * Whether a probe point ahead of the tank sits inside a grown wall.
- * @param {object} state - The game state.
- * @param {number} x - Probe x.
- * @param {number} y - Probe y.
- * @returns {boolean} True when the probe is inside a wall.
- */
-function probeBlocked(state, x, y) {
-  const grow = TANK_RADIUS - 4;
-  for (const wall of state.walls || []) {
-    if (x > wall.x - grow && x < wall.x + wall.w + grow
-      && y > wall.y - grow && y < wall.y + wall.h + grow) {
-      return true;
-    }
-  }
-  return false;
+  const cast = castShellPath(
+    a.x,
+    a.y,
+    Math.atan2(dy, dx),
+    state.walls,
+    [],
+    shellCastOptions(state, { maxBounces: 0, maxDistance: dist }, { noPortals: true }),
+  );
+  return !cast.hit || cast.hit.dist >= dist - TANK_RADIUS;
 }
 
 /**
@@ -60,7 +52,7 @@ export function steer(state, me, move, speed) {
     const angle = baseAngle + offset;
     const probeX = me.x + Math.cos(angle) * 75;
     const probeY = me.y + Math.sin(angle) * 75;
-    if (!probeBlocked(state, probeX, probeY)) {
+    if (!pointBlockedForTank(state, probeX, probeY, TANK_RADIUS - 4)) {
       return { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed };
     }
   }

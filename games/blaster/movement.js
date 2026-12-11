@@ -92,14 +92,19 @@ function standBlocked(world, pos) {
  * fields) plus yaw, pitch and crouch; missing numeric fields count as zero.
  * `pads` are jump pads {x, y, z, yaw} (feet height y, facing yaw); launching
  * sets player.padCooldown and is reported in the return value.
+ * `platforms` are moving-block snapshots {x, z, w, d, angle, topOld, top,
+ * dx, dy, dz} from the props layer: a player who starts the tick on or
+ * above a platform top and ends it inside its footprint is carried by
+ * the tick delta and set down on its new top.
  * @param {object} player - The player-like object to mutate.
  * @param {object} input - A full or partial input for this tick.
  * @param {object} world - The collision world (may be null for empty space).
  * @param {number} dt - Tick length in seconds.
  * @param {Array<object>} [pads] - Jump pads to check after moving.
+ * @param {Array<object>} [platforms] - Moving platforms to stand on.
  * @returns {{launchedPad: ?object}} The pad launched from this tick, if any.
  */
-export function applyMovement(player, input, world, dt, pads = []) {
+export function applyMovement(player, input, world, dt, pads = [], platforms = []) {
   const result = { launchedPad: null };
   if (!player || !player.pos) {
     return result;
@@ -111,6 +116,10 @@ export function applyMovement(player, input, world, dt, pads = []) {
   tickDown(player, 'slideCooldown', dt);
   tickDown(player, 'padCooldown', dt);
   tickDown(player, 'slideTime', dt);
+
+  const startX = player.pos.x;
+  const startZ = player.pos.z;
+  const startY = player.pos.y;
 
   // Look angles come from the input when present (bots and pointer lock).
   const look = input && input.look ? input.look : null;
@@ -249,6 +258,35 @@ export function applyMovement(player, input, world, dt, pads = []) {
   } else if (!player.slideJump) {
     player.slideTime = 0;
     player.sliding = false;
+  }
+
+  // Moving platforms: the static world knows nothing of them, so a
+  // player who was on (or falling through) the top this tick and ends
+  // inside the footprint is carried along and set down on the new top.
+  for (const platform of platforms || []) {
+    const angle = platform.angle || 0;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const inside = (px, pz, cx, cz) => {
+      const dx = px - cx;
+      const dz = pz - cz;
+      return Math.abs(dx * cos + dz * sin) <= platform.w / 2 + 0.08
+        && Math.abs(-dx * sin + dz * cos) <= platform.d / 2 + 0.08;
+    };
+    const wasOn = inside(startX, startZ, platform.x, platform.z);
+    const isIn = inside(player.pos.x, player.pos.z,
+      platform.x + (platform.dx || 0), platform.z + (platform.dz || 0));
+    if (!(wasOn || isIn)) continue;
+    if (startY < platform.topOld - 0.55) continue;
+    if (player.pos.y > platform.top + 0.3 || player.pos.y < platform.top - 1.1) continue;
+    if (player.vel.y > 1) continue;
+    player.pos.x += platform.dx || 0;
+    player.pos.z += platform.dz || 0;
+    player.pos.y = platform.top;
+    player.vel.y = 0;
+    player.grounded = true;
+    player.slideJump = false;
+    break;
   }
 
   // Jump pads: launch when standing on one (or dropping onto it), at most

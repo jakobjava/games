@@ -1,35 +1,41 @@
 // Round and match structure: short rounds on fresh mazes, first to three
 // round wins or most wins after seven rounds takes the match.
 
+import { createProps } from '../../src/props/index.js';
 import {
-  ARENA_X, ARENA_Y, cellCenter, generateMazeCode, MAZE_HEIGHT, MAZE_WIDTH,
-  spawnCells, wallsFromCode,
-} from './maze.js';
+  ARENA_CX, ARENA_CY, ARENA_IDS, ARENA_X, ARENA_Y, arenaDef, buildArena,
+  MAZE_HEIGHT, MAZE_WIDTH,
+} from './arenas.js';
 import { playerName, statsFor } from './results.js';
+import { knockOutTank } from './combat.js';
+import { TANK_RADIUS } from './movement.js';
 
 export const ROUND_TIME_LIMIT = 30;
 export const BETWEEN_SECONDS = 2.5;
 export const MAX_ROUNDS = 7;
 export const WINS_TO_MATCH = 3;
+// Sudden death: warning first, then the safe rectangle shrinks toward the
+// centre. Tanks caught outside it for a moment are knocked out.
+export const SHRINK_WARN = 15;
+export const SHRINK_START = 19;
+export const SHRINK_END = 27;
+export const SHRINK_GRACE = 1.2;
+const SHRINK_INSET_FRAC = 0.22;
 
 /**
- * Create one fresh tank for a participant at its spawn cell.
+ * Create one fresh tank for a participant at its arena spawn point.
  * @param {object} info - Participant info from the context.
- * @param {object} spawn - Spawn cell {col, row}.
+ * @param {{x: number, y: number}} spawn - Spawn point.
  * @returns {object} The tank state.
  */
 function createTank(info, spawn) {
-  const center = cellCenter(spawn.col, spawn.row);
-  const facing = Math.atan2(
-    ARENA_Y + MAZE_HEIGHT / 2 - center.y,
-    ARENA_X + MAZE_WIDTH / 2 - center.x,
-  );
+  const facing = Math.atan2(ARENA_CY - spawn.y, ARENA_CX - spawn.x);
   return {
     id: info.id,
     team: info.team === undefined ? null : info.team,
     slot: typeof info.slot === 'number' ? info.slot : 0,
-    x: center.x,
-    y: center.y,
+    x: spawn.x,
+    y: spawn.y,
     vx: 0,
     vy: 0,
     hull: facing,
@@ -39,7 +45,48 @@ function createTank(info, spawn) {
     outTick: -1,
     fireCd: 0,
     mineCd: 0,
+    r: TANK_RADIUS,
+    tripleUntil: -1,
+    shieldUntil: -1,
+    shieldUp: false,
+    speedUntil: -1,
+    homing: false,
+    outsideFor: 0,
   };
+}
+
+/**
+ * The safe rectangle at a round time: the whole arena until sudden
+ * death, shrinking toward the centre afterwards.
+ * @param {object} state - The game state (unused, kept for callers).
+ * @param {number} time - Round time in seconds.
+ * @returns {{x: number, y: number, w: number, h: number}} The safe rect.
+ */
+export function safeRectAt(state, time) {
+  void state;
+  const frac = Math.max(0, Math.min(1,
+    (time - SHRINK_START) / Math.max(1, SHRINK_END - SHRINK_START)));
+  const insetX = MAZE_WIDTH * SHRINK_INSET_FRAC * frac;
+  const insetY = MAZE_HEIGHT * SHRINK_INSET_FRAC * frac;
+  return {
+    x: ARENA_X + insetX,
+    y: ARENA_Y + insetY,
+    w: MAZE_WIDTH - insetX * 2,
+    h: MAZE_HEIGHT - insetY * 2,
+  };
+}
+
+/**
+ * Whether a point is inside a safe rectangle, with an optional margin.
+ * @param {{x: number, y: number, w: number, h: number}} rect - The rect.
+ * @param {number} x - Point x.
+ * @param {number} y - Point y.
+ * @param {number} [margin] - Inward margin in pixels.
+ * @returns {boolean} True when inside.
+ */
+export function insideSafeRect(rect, x, y, margin = 0) {
+  return x >= rect.x + margin && x <= rect.x + rect.w - margin
+    && y >= rect.y + margin && y <= rect.y + rect.h - margin;
 }
 
 /**
@@ -67,8 +114,18 @@ export function createMatchState(ctx) {
     roundKos: {},
     winners: [],
     winnerTeam: null,
+    arenaId: ARENA_IDS[0],
+    arenaVariant: 0,
+    arenaFlip: false,
+    lastArenaId: null,
     walls: [],
-    wallCode: '',
+    lowWalls: [],
+    diagWalls: [],
+    circleWalls: [],
+    props: [],
+    barrelLitBy: {},
+    shrinkWarned: false,
+    shrinkStarted: false,
     tanks: [],
     shells: [],
     mines: [],
@@ -80,7 +137,9 @@ export function createMatchState(ctx) {
 }
 
 /**
- * Reset the arena for a new round: fresh maze, tanks at spawns, no shells.
+ * Reset the arena for a new round: a designed arena picked with the rng
+ * (never the same twice in a row), one of its prop variants, possibly
+ * mirrored, tanks at the perimeter spawns and no shells.
  * @param {object} state - The game state.
  * @param {object} ctx - The simulation context.
  * @param {number} round - The round number to start.
@@ -95,14 +154,75 @@ export function startRound(state, ctx, round) {
   state.winners = [];
   state.winnerTeam = null;
   state.roundKos = {};
-  state.wallCode = generateMazeCode(ctx.rng);
-  state.walls = wallsFromCode(state.wallCode);
+  const setting = ctx.settings && typeof ctx.settings.arena === 'string'
+    ? ctx.settings.arena
+    : 'random';
+  let arenaId = ARENA_IDS.includes(setting)
+    ? setting
+    : ARENA_IDS[ctx.rng.int(0, ARENA_IDS.length - 1)];
+  if (setting === 'random' && arenaId === state.lastArenaId && ARENA_IDS.length > 1) {
+    const index = ARENA_IDS.indexOf(arenaId);
+    arenaId = ARENA_IDS[(index + 1) % ARENA_IDS.length];
+  }
+  state.lastArenaId = arenaId;
+  const variantCount = (arenaDef(arenaId).propSets || [[]]).length;
+  const variant = variantCount > 1 ? ctx.rng.int(0, variantCount - 1) : 0;
+  const flip = ctx.rng.chance(0.5);
+  const layout = buildArena(arenaId, variant, flip);
+  state.arenaId = layout.id;
+  state.arenaVariant = layout.variant;
+  state.arenaFlip = layout.flip;
+  state.walls = layout.walls;
+  state.lowWalls = layout.lowWalls;
+  state.diagWalls = layout.diagWalls;
+  state.circleWalls = layout.circleWalls;
+  state.props = createProps(layout.propDefs, { dimension: '2d' });
+  state.barrelLitBy = {};
+  state.shrinkWarned = false;
+  state.shrinkStarted = false;
   state.shells = [];
   state.mines = [];
-  const spawns = spawnCells((ctx.players || []).length);
   state.tanks = (ctx.players || []).map((info, index) => {
-    return createTank(info, spawns[index % spawns.length]);
+    return createTank(info, layout.spawns[index % layout.spawns.length]);
   });
+}
+
+/**
+ * Sudden death: announce the shrink, then knock out tanks that stay
+ * outside the safe rectangle beyond a short grace moment.
+ * @param {object} state - The game state.
+ * @param {object} ctx - The simulation context.
+ * @returns {void}
+ */
+export function updateShrink(state, ctx) {
+  if (state.phase !== 'play') {
+    return;
+  }
+  const time = state.roundTime || 0;
+  if (time >= SHRINK_WARN && !state.shrinkWarned) {
+    state.shrinkWarned = true;
+    ctx.emit('shrinkWarn', { stage: 'soon', at: SHRINK_START });
+    ctx.emit('feed', { text: 'Sudden death soon: the arena starts shrinking.' });
+  }
+  if (time >= SHRINK_START && !state.shrinkStarted) {
+    state.shrinkStarted = true;
+    ctx.emit('shrinkWarn', { stage: 'start', at: SHRINK_START });
+    ctx.emit('feed', { text: 'Sudden death: the arena is shrinking!' });
+  }
+  const rect = safeRectAt(state, time);
+  for (const tank of state.tanks || []) {
+    if (!tank.alive) {
+      continue;
+    }
+    if (insideSafeRect(rect, tank.x, tank.y)) {
+      tank.outsideFor = Math.max(0, (tank.outsideFor || 0) - ctx.dt * 2);
+    } else {
+      tank.outsideFor = (tank.outsideFor || 0) + ctx.dt;
+      if (tank.outsideFor > SHRINK_GRACE) {
+        knockOutTank(state, tank, null, 'shrink', tank.x, tank.y, ctx);
+      }
+    }
+  }
 }
 
 /**
