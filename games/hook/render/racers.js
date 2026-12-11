@@ -108,7 +108,10 @@ export function drawRacers(r, view, ctx, course, now) {
       });
     }
     const isMine = Boolean(ctx && racer.id === ctx.myId);
-    if (isMine && r.youMarker && typeof r.youMarker.ground === 'function') {
+    // The ground ring only makes sense underfoot; in the air the
+    // chevron above the head (drawn after effects below) marks you.
+    if (isMine && grounded && r.youMarker
+      && typeof r.youMarker.ground === 'function') {
       r.youMarker.ground(racer.x, feetY + 6, { scale: 1, time: now });
     }
 

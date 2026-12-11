@@ -5,7 +5,7 @@
 
 import { clamp } from '../../../src/engine/math.js';
 import { alpha, colorFor, palette } from '../../../src/gfx/palette.js';
-import { ordinal } from '../results.js';
+import { ordinal } from '../../../src/gfx/finale.js';
 
 /**
  * Participant info for a racer id.
@@ -169,7 +169,7 @@ function drawStatusPill(r, view, focus, rect) {
   if ((focus.wait || 0) > 0) {
     text = `Back at your checkpoint in ${Math.max(1, Math.ceil(focus.wait))}s`;
   } else if (typeof view.time === 'number' && view.time < 6) {
-    text = 'Hold primary or Space to swing — release to fly';
+    text = 'Hold Space or left click to swing, release to fly';
   }
   if (!text) return;
   const pillW = Math.min(760, text.length * 15 + 56);

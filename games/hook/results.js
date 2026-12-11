@@ -12,11 +12,12 @@ const MAX_BONUS = 20;
  * @returns {string} The ordinal label.
  */
 export function ordinal(place) {
-  if (place === 11 || place === 12 || place === 13) return `${place}th`;
+  const lastTwo = place % 100;
+  if (lastTwo >= 11 && lastTwo <= 13) return `${place}th`;
   const last = place % 10;
   if (last === 1) return `${place}st`;
   if (last === 2) return `${place}nd`;
-  if (last === 3) return `${place}th`;
+  if (last === 3) return `${place}rd`;
   return `${place}th`;
 }
 

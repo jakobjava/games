@@ -6,6 +6,7 @@ import { anchorPosition, courseIds, getCourse } from '../games/hook/courses.js';
 import {
   GRAVITY, MIN_ROPE, findTarget, stepFlight, stepRacerMovement, stepSwing,
 } from '../games/hook/physics.js';
+import { ordinal } from '../games/hook/results.js';
 import { renderHook } from '../games/hook/render/draw.js';
 import { onHookEvent } from '../games/hook/render/effects.js';
 
@@ -85,6 +86,12 @@ function hangOn(sim, racerId, anchorIndex, ropeLen = 460) {
   racer.ground = -1;
   return racer;
 }
+
+test('ordinals read 1st 2nd 3rd 4th 11th 12th 13th 21st 22nd 23rd', () => {
+  const expected = ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd'];
+  const places = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23];
+  assert.deepEqual(places.map((place) => ordinal(place)), expected);
+});
 
 test('rope physics: the swing keeps the fixed rope length and gains speed downhill', () => {
   const course = getCourse('jungle');
