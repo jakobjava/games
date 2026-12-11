@@ -2,7 +2,8 @@
 // bump into each other. Fewest total strokes wins.
 
 import { botTurn } from './bot.js';
-import { onGolfEvent, renderGolf } from './render.js';
+import { onGolfEvent } from './render/effects.js';
+import { renderGolf } from './render/render.js';
 import { computeResults, makeView } from './scoring.js';
 import { isRoundOver, setupRound, stepRound } from './rules.js';
 
@@ -104,7 +105,7 @@ export default {
   },
 
   /**
-   * Draw the placeholder scene.
+   * Draw the course, balls and HUD for one frame.
    * @param {object} r - The renderer drawing kit.
    * @param {object} view - The interpolated snapshot.
    * @param {object} ctx - The render context.
