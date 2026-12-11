@@ -38,6 +38,28 @@ export function gameSections(entries) {
 }
 
 /**
+ * Work out side-by-side column shares for the picker sections.
+ * The share follows the game counts (capped, so a section with very few
+ * games still gets a usable column and the bigger section keeps most of
+ * the width), which keeps both sections at a similar height instead of
+ * stacking the short 3D section under a second row of 2D cards.
+ * @param {Array<{id: string, games: Array<object>}>} sections - The picker sections.
+ * @returns {string} A CSS grid-template-columns value for the sections.
+ */
+export function gameSectionColumns(sections) {
+  const list = Array.isArray(sections) ? sections : [];
+  if (list.length <= 1) return 'minmax(0, 1fr)';
+  const twoD = list.find((section) => section.id === '2d');
+  const threeD = list.find((section) => section.id === '3d');
+  const twoCount = twoD ? twoD.games.length : 0;
+  const threeCount = threeD ? threeD.games.length : 0;
+  if (twoCount === 0 || threeCount === 0) return 'minmax(0, 1fr)';
+  const share = Math.min(0.78, Math.max(0.6, twoCount / (twoCount + threeCount)));
+  const twoShare = Math.round(share * 100);
+  return `${twoShare}fr minmax(0, ${100 - twoShare}fr)`;
+}
+
+/**
  * Build the drawing kit (`r`) for a 480x270 thumbnail from a 2D context.
  * This mirrors the kit the full renderer hands to games, without the
  * 1920x1080 logical scaling, so thumbnail modules draw exactly like
