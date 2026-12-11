@@ -16,9 +16,12 @@ import {
   FINALE_REVEAL_SECONDS, drawFinaleOverlay, drawGoalCelebration, manOfMatch,
   resetFinaleSounds,
 } from './celebration.js';
+import { cheerAt, drawCornerFlags, drawStadium } from './stadium.js';
+import { beginGoalSlowMo, rememberView, slowMoView } from './slowmo.js';
 
 let ballTrail = [];
 let lastBallTrailPoint = null;
+let lastRenderPhase = null;
 
 /**
  * Find a player's info object from the render context.
@@ -222,20 +225,37 @@ function drawHud(r, view, ctx) {
     (teams[0] && teams[0].name) || 'Team 1',
     (teams[1] && teams[1].name) || 'Team 2',
   ];
-  r.text(names[0], CENTER_X - 170, 52, {
-    size: 28, weight: 800, align: 'right', baseline: 'middle',
-    color: teamColor(0),
+  const pillW = 600;
+  const pillX = CENTER_X - pillW / 2;
+  r.shape.roundRect(pillX, 10, pillW, 64, 20, {
+    fill: alpha(palette.ink, 0.85), outline: null, width: 0,
   });
-  r.text(names[1], CENTER_X + 170, 52, {
-    size: 28, weight: 800, align: 'left', baseline: 'middle',
-    color: teamColor(1),
+  r.shape.circle(CENTER_X - 238, 42, 7, {
+    fill: teamColor(0), outline: null, width: 0,
   });
-  r.text(`${score[teamIds[0]] || 0} - ${score[teamIds[1]] || 0}`,
-    CENTER_X, 76, {
-      font: 'display', size: 72, weight: 700, align: 'center',
-      baseline: 'middle', color: palette.text,
-      outline: { color: palette.ink, width: 12 },
-    });
+  r.text(names[0], CENTER_X - 222, 43, {
+    size: 24, weight: 800, align: 'left', baseline: 'middle',
+    color: teamColor(0), maxWidth: 120,
+  });
+  r.text(`${score[teamIds[0]] || 0}`, CENTER_X - 26, 44, {
+    font: 'display', size: 50, weight: 700, align: 'right',
+    baseline: 'middle', color: palette.text,
+  });
+  r.text('-', CENTER_X, 42, {
+    font: 'display', size: 40, weight: 700, align: 'center',
+    baseline: 'middle', color: palette.textMuted,
+  });
+  r.text(`${score[teamIds[1]] || 0}`, CENTER_X + 26, 44, {
+    font: 'display', size: 50, weight: 700, align: 'left',
+    baseline: 'middle', color: palette.text,
+  });
+  r.text(names[1], CENTER_X + 222, 43, {
+    size: 24, weight: 800, align: 'right', baseline: 'middle',
+    color: teamColor(1), maxWidth: 120,
+  });
+  r.shape.circle(CENTER_X + 238, 42, 7, {
+    fill: teamColor(1), outline: null, width: 0,
+  });
 
   let timerText = formatClock(view.timeLeft);
   if (view.phase === 'settle' || view.phase === 'finale' || view.phase === 'over') {
@@ -243,9 +263,12 @@ function drawHud(r, view, ctx) {
   } else if (view.golden) {
     timerText = 'Golden goal';
   }
-  r.text(timerText, CENTER_X, 132, {
-    size: 30, weight: 800, align: 'center', baseline: 'middle',
-    color: view.golden ? palette.accent : palette.textMuted,
+  r.shape.roundRect(CENTER_X - 96, 78, 192, 36, 18, {
+    fill: alpha(palette.ink, 0.85), outline: null, width: 0,
+  });
+  r.text(timerText, CENTER_X, 97, {
+    size: 24, weight: 800, align: 'center', baseline: 'middle',
+    color: view.golden ? palette.accent : palette.text,
   });
 
 }
@@ -265,13 +288,21 @@ export function renderFootball(r, view, ctx) {
   }
   const context = ctx || {};
   const time = typeof context.time === 'number' ? context.time : 0;
-  r.shape.rect(0, 0, 1920, 1080, { fill: palette.night, outline: null, width: 0 });
-  drawPitch(r, view, time);
+  rememberView(view, time);
+  if (view.phase === 'goal' && lastRenderPhase !== 'goal') {
+    beginGoalSlowMo(time);
+    cheerAt(time);
+  }
+  lastRenderPhase = view.phase;
+  const displayView = slowMoView(view, time);
+  drawStadium(r, view, time);
+  drawPitch(r, displayView, time);
+  drawCornerFlags(r, time);
 
-  const players = (view.players || []).slice().sort((a, b) => a.y - b.y);
+  const players = (displayView.players || []).slice().sort((a, b) => a.y - b.y);
   const localEntry = players.find((entry) => entry.id === context.myId) || null;
 
-  const ball = Array.isArray(view.ball) ? view.ball[0] : view.ball;
+  const ball = Array.isArray(displayView.ball) ? displayView.ball[0] : displayView.ball;
   drawBallTrail(r, ball, time);
   drawBall(r, ball);
   if (localEntry) {

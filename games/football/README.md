@@ -126,7 +126,16 @@ fixed-camera pitch.
   with stud-shadows, movement squash and the you-marker; a big
   pentagon ball with a short trail at speed; a carrier ring under
   the player on the ball; the growing charge arc (red at full
-  charge); the local dotted aim line; and the score HUD.
+  charge); the local dotted aim line; the score and timer together
+  in one dark pill at the top centre; and a render-only goal
+  slow-motion (`slowmo.js`: the first moments of a goal replay
+  from a short view history at reduced speed, then blend back to
+  live play).
+- `stadium.js`: the arena around the pitch in the full window —
+  stands with a cached crowd of tiny beans in both team colours
+  (a live subset bobs idly and jumps when the crowd cheers),
+  funny brand-free ad boards along the long sides, and corner
+  flags. Nothing is drawn over the pitch.
 - `celebration.js`: the goal celebration ("Goal!" with scorer and
   assist, celebrating avatars) and the finale reveal built on the
   shared kit — full-time banner, score count-up, man-of-the-match
