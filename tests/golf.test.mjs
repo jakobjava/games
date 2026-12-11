@@ -1,0 +1,258 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import game from '../games/golf/game.js';
+import { holes, getHole } from '../games/golf/holes/index.js';
+import { stepBall, surfaceAt } from '../games/golf/physics.js';
+import { pointInPolygon } from '../src/engine/collide.js';
+import { createSimulation } from '../src/engine/sim.js';
+
+const HUMAN = { id: 'p1', name: 'Human', slot: 0, team: null, isBot: false, difficulty: null };
+
+/**
+ * Make a plain flat test hole with a rectangular outline.
+ * @param {Array} [elements] - Extra hole elements.
+ * @returns {object} The test hole.
+ */
+function flatHole(elements = []) {
+  return {
+    id: 'test-flat',
+    course: 'meadow',
+    name: 'Test flat',
+    par: 2,
+    tee: { x: 200, y: 300 },
+    cup: { x: 1800, y: 300 },
+    outline: [
+      { x: 0, y: 0 }, { x: 1900, y: 0 }, { x: 1900, y: 1000 }, { x: 0, y: 1000 },
+    ],
+    elements,
+  };
+}
+
+/**
+ * Make a plain ball object for the physics functions.
+ * @param {object} [overrides] - Fields to override.
+ * @returns {object} The ball.
+ */
+function makeBall(overrides = {}) {
+  return {
+    id: 'p1', x: 200, y: 300, vx: 0, vy: 0,
+    sunk: false, splashed: false, teleCooldown: 0, cupInside: false,
+    ...overrides,
+  };
+}
+
+/**
+ * Step a ball with the physics until it rests, sinks or splashes.
+ * @param {object} ball - The ball.
+ * @param {object} hole - The hole.
+ * @param {number} [maxTicks] - The tick budget.
+ * @returns {Array} The physics events from the whole run.
+ */
+function runBall(ball, hole, maxTicks = 900) {
+  const events = [];
+  for (let tick = 0; tick < maxTicks; tick += 1) {
+    stepBall(ball, hole, tick / 60, 1 / 60, events);
+    if (ball.sunk || ball.splashed) break;
+    if (Math.hypot(ball.vx, ball.vy) < 6) break;
+  }
+  return events;
+}
+
+/**
+ * Make a one-human simulation, optionally pinned to a course.
+ * @param {string} [course] - The course setting.
+ * @returns {object} The simulation.
+ */
+function makeSim(course) {
+  return createSimulation(game, {
+    players: [HUMAN],
+    mode: 'ffa',
+    seed: 7,
+    settings: course ? { course, holes: 3 } : {},
+  });
+}
+
+/**
+ * Shoot a human ball by pressing, holding and releasing at a pull point.
+ * @param {object} sim - The simulation.
+ * @param {object} aim - The pull-back point.
+ * @returns {void}
+ */
+function shoot(sim, aim) {
+  sim.step({ p1: { aim, down: { primary: true }, pressed: { primary: true } } });
+  sim.step({ p1: { aim, down: { primary: true } } });
+  sim.step({ p1: { aim, down: { primary: false } } });
+}
+
+test('a straight shot rolls and stops', () => {
+  const ball = makeBall({ vx: 700, vy: 0 });
+  runBall(ball, flatHole());
+  const speed = Math.hypot(ball.vx, ball.vy);
+  assert.ok(speed < 6, `ball should rest, speed was ${speed}`);
+  assert.ok(ball.x > 610 && ball.x < 665, `ball should stop near x=638, was ${ball.x}`);
+  assert.equal(ball.y, 300);
+  assert.equal(ball.sunk, false);
+  assert.equal(ball.splashed, false);
+});
+
+test('a fast ball cannot tunnel through a wall', () => {
+  const hole = getHole('meadow-1');
+  const ball = makeBall({ x: 900, y: 580, vx: 1400, vy: 0 });
+  let maxX = -Infinity;
+  for (let tick = 0; tick < 300; tick += 1) {
+    stepBall(ball, hole, tick / 60, 1 / 60);
+    maxX = Math.max(maxX, ball.x);
+    if (Math.hypot(ball.vx, ball.vy) < 6) break;
+  }
+  // The wall sits at x=980 and the ball radius is 12.
+  assert.ok(maxX <= 969, `ball crossed the wall line, max x was ${maxX}`);
+});
+
+test('a slow ball sinks and a fast ball lips out', () => {
+  const hole = { ...flatHole(), cup: { x: 600, y: 300 } };
+
+  const slow = makeBall({ x: 460, vx: 460, vy: 0 });
+  runBall(slow, hole);
+  assert.equal(slow.sunk, true, 'a slow ball reaching the cup should sink');
+
+  const fastEvents = [];
+  const fast = makeBall({ x: 460, vx: 900, vy: 0 });
+  for (let tick = 0; tick < 900; tick += 1) {
+    stepBall(fast, hole, tick / 60, 1 / 60, fastEvents);
+    if (fast.sunk || fast.splashed) break;
+    if (Math.hypot(fast.vx, fast.vy) < 6) break;
+  }
+  assert.equal(fast.sunk, false, 'a fast ball should not sink');
+  assert.ok(fastEvents.some((event) => event.type === 'lipOut'), 'a fast ball should lip out');
+  assert.ok(fast.x < 580, `a lipped-out ball should bounce away, x was ${fast.x}`);
+});
+
+test('water sends the ball back to the shot start with a penalty stroke', () => {
+  const sim = makeSim('desert');
+  const state = sim.state;
+  state.holeId = 'desert-2';
+  const ball = state.balls[0];
+  Object.assign(ball, {
+    x: 700, y: 610, vx: 0, vy: 0, strokes: 0,
+    sunk: false, capped: false, aiming: false,
+    lastX: 700, lastY: 610, sunkAt: null, teleCooldown: 0, cupInside: false,
+  });
+  state.holeTime = 0;
+  state.timeLeft = 60;
+  state.phase = 'play';
+
+  shoot(sim, { x: 500, y: 610 });
+  for (let tick = 0; tick < 300; tick += 1) {
+    if (ball.strokes >= 2 && ball.x === 700 && ball.y === 610) break;
+    sim.step({});
+  }
+  assert.equal(ball.strokes, 2, 'one shot plus one penalty stroke');
+  assert.equal(ball.x, 700);
+  assert.equal(ball.y, 610);
+  assert.equal(ball.vx, 0);
+  assert.equal(ball.sunk, false);
+});
+
+test('a teleporter exits at the paired portal with the exit heading', () => {
+  const hole = getHole('desert-3');
+  const ball = makeBall({ x: 220, y: 760, vx: 620, vy: 0 });
+  const events = [];
+  let teleported = false;
+  for (let tick = 0; tick < 600; tick += 1) {
+    stepBall(ball, hole, tick / 60, 1 / 60, events);
+    if (events.some((event) => event.type === 'teleport')) {
+      teleported = true;
+      break;
+    }
+    if (ball.sunk || ball.splashed) break;
+  }
+  assert.equal(teleported, true, 'the ball should enter the teleporter');
+  const exit = hole.elements.find((element) => element.type === 'teleporter').b;
+  assert.ok(Math.hypot(ball.x - exit.x, ball.y - exit.y) < 60, 'ball should leave near portal b');
+  const angle = Math.atan2(ball.vy, ball.vx);
+  assert.ok(Math.abs(angle - exit.angle) < 0.01, `exit heading was ${angle}`);
+  assert.ok(Math.hypot(ball.vx, ball.vy) > 40, 'the ball should keep its speed');
+});
+
+test('a pull under 15 px is a cancel, not a shot', () => {
+  const sim = makeSim('meadow');
+  const ball = sim.state.balls[0];
+  shoot(sim, { x: ball.x - 10, y: ball.y });
+  assert.equal(ball.strokes, 0);
+  assert.equal(ball.aiming, false);
+  assert.equal(ball.vx, 0);
+});
+
+test('the eighth stroke without sinking scores the cap', () => {
+  const sim = makeSim('meadow');
+  const state = sim.state;
+  const ball = state.balls[0];
+  ball.strokes = 7;
+  shoot(sim, { x: ball.x - 60, y: ball.y });
+  for (let tick = 0; tick < 600; tick += 1) {
+    if (ball.capped) break;
+    sim.step({});
+  }
+  assert.equal(ball.strokes, 8);
+  assert.equal(ball.capped, true);
+  assert.equal(state.holeScores.p1[0], 10);
+});
+
+test('every hole has its tee and cup inside the outline and out of hazards', () => {
+  const offsets = [
+    [0, 0], [-38, 0], [38, 0], [0, -38],
+    [0, 38], [-38, -38], [38, -38], [-38, 38],
+  ];
+  for (const hole of holes) {
+    assert.equal(hole.outline[0].y >= 120, true, `${hole.id} leaves room for the HUD`);
+    for (const point of [hole.tee, hole.cup]) {
+      assert.equal(pointInPolygon(point, hole.outline), true, `${hole.id} point inside outline`);
+      assert.equal(surfaceAt(hole, point).water, false, `${hole.id} point not in water`);
+    }
+    for (const [offsetX, offsetY] of offsets) {
+      const point = { x: hole.tee.x + offsetX, y: hole.tee.y + offsetY };
+      assert.equal(pointInPolygon(point, hole.outline), true, `${hole.id} tee spread inside`);
+      assert.equal(surfaceAt(hole, point).water, false, `${hole.id} tee spread not in water`);
+    }
+    // The HUD band above the outline stays empty.
+    for (const point of hole.outline) {
+      assert.ok(point.y >= 110, `${hole.id} outline point y=${point.y} is in the HUD band`);
+    }
+  }
+});
+
+test('a normal bot finishes every hole in at most par + 3 on average', () => {
+  const seeds = [11, 22, 33];
+  const strokesByHole = new Map(holes.map((hole) => [hole.id, []]));
+  const bot = [{
+    id: 'p1', name: 'Bot', slot: 0, team: null, isBot: true, difficulty: 'normal',
+  }];
+
+  for (const course of ['meadow', 'desert', 'glacier']) {
+    for (const seed of seeds) {
+      const sim = createSimulation(game, {
+        players: bot, mode: 'ffa', seed, settings: { course, holes: 3 },
+      });
+      let guard = 0;
+      while (!sim.isOver() && guard < 225 * 60) {
+        sim.step({});
+        guard += 1;
+      }
+      assert.equal(sim.isOver(), true, `${course} seed ${seed} should finish`);
+      const scores = sim.state.holeScores.p1;
+      assert.equal(scores.length, 3);
+      sim.state.holeIds.forEach((holeId, index) => {
+        strokesByHole.get(holeId).push(scores[index]);
+      });
+    }
+  }
+
+  for (const hole of holes) {
+    const strokes = strokesByHole.get(hole.id);
+    const average = strokes.reduce((total, value) => total + value, 0) / strokes.length;
+    assert.ok(
+      average <= hole.par + 3,
+      `${hole.id}: normal bot averaged ${average} strokes, par is ${hole.par}`,
+    );
+  }
+});
