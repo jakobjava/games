@@ -50,10 +50,29 @@ function drawCenterDashes(ctx, track, theme) {
  * @param {object} tile - The tile rectangle.
  * @returns {void}
  */
+/**
+ * Curb block index (0 or 1 colour) for a centerline sample, by arc
+ * length along the loop. The block length divides the loop an even
+ * number of times (see buildTrack), so the alternating pattern is
+ * continuous over the whole track, including the wrap at the start
+ * line and every section join.
+ * @param {object} track - The runtime track.
+ * @param {object} sample - A centerline sample.
+ * @returns {number} 0 for curbA, 1 for curbB.
+ */
+export function curbBlockIndex(track, sample) {
+  const length = track.length || 1;
+  const firstDist = track.samples[0] ? track.samples[0].dist : 0;
+  const arc = (((sample.dist - firstDist) % length) + length) % length;
+  const blockLen = track.curbBlockLen || 58;
+  return Math.floor(arc / blockLen) % 2;
+}
+
 function drawCurbs(ctx, track, extras, theme, tile) {
   // Alternating curb blocks drawn as overlapping segment strokes
   // centred on the curb band: unlike filled quads they cannot fold
-  // away to nothing on the inside of a tight bend.
+  // away to nothing on the inside of a tight bend, and their colour
+  // follows arc length (see curbBlockIndex) so blocks never jump.
   const samples = track.samples;
   ctx.save();
   ctx.lineCap = 'round';
@@ -63,7 +82,7 @@ function drawCurbs(ctx, track, extras, theme, tile) {
     if (!nearTile(tile, sample.x, sample.y, 140)) continue;
     const nextIndex = (index + 1) % samples.length;
     const next = samples[nextIndex];
-    ctx.strokeStyle = Math.floor(sample.dist / 58) % 2 === 0 ? theme.curbA : theme.curbB;
+    ctx.strokeStyle = curbBlockIndex(track, sample) === 0 ? theme.curbA : theme.curbB;
     ctx.lineWidth = CURB_STROKE;
     for (const side of [-1, 1]) {
       const off = (sample.w + CURB_STROKE / 2);
@@ -383,6 +402,27 @@ export function paintTrackTile(ctx, track, extras, tile) {
     const fill = patch.light ? theme.groundLight : theme.groundDark;
     ellipseShape(ctx, patch.x, patch.y, patch.rx, patch.ry, fill, 0.18, patch.rot);
   }
+  drawDecor(ctx, track, theme, tile, rng);
+  ctx.restore();
+
+  // The same seeded decor outside the walls: themed landmarks and
+  // small items beyond the outer wall were clipped away by the
+  // inside clip above, leaving the outer ground plain. The even-odd
+  // clip (tile rect minus the wall polygon) paints exactly the
+  // outside region; items are generated per world cell, so the two
+  // passes complement rather than double-draw.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(tile.x, tile.y, tile.w, tile.h);
+  const wallPoints = extras.wallPoly;
+  if (wallPoints.length > 0) {
+    ctx.moveTo(wallPoints[0].x, wallPoints[0].y);
+    for (let index = 1; index < wallPoints.length; index += 1) {
+      ctx.lineTo(wallPoints[index].x, wallPoints[index].y);
+    }
+    ctx.closePath();
+  }
+  ctx.clip('evenodd');
   drawDecor(ctx, track, theme, tile, rng);
   ctx.restore();
 

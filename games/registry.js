@@ -135,6 +135,10 @@ export const games = [
           {
             value: 'frost-yard',
             label: 'Frost Yard'
+          },
+          {
+            value: 'pocket-yard',
+            label: 'Pocket Yard (2-4 players)'
           }
         ]
       }
@@ -237,10 +241,30 @@ export const games = [
       min: 2,
       max: 4
     },
-    roundSeconds: 90,
+    roundSeconds: 60,
     kind: 'simple',
     dimension: '2d',
-    settings: [],
+    settings: [
+      {
+        key: 'roundLength',
+        label: 'Round length',
+        default: 60,
+        options: [
+          {
+            value: 45,
+            label: '45 seconds'
+          },
+          {
+            value: 60,
+            label: '60 seconds'
+          },
+          {
+            value: 90,
+            label: '90 seconds'
+          }
+        ]
+      }
+    ],
     load: () => import('./tower/game.js'),
     thumb: () => import('./tower/thumb.js'),
   },
@@ -337,6 +361,54 @@ export const games = [
     thumb: () => import('./marble/thumb.js'),
     hidden: true,
     load: () => import('./marble/game.js'),
+  },
+  {
+    id: 'football',
+    title: 'Bean Football',
+    tagline: 'Dribble, pass and bend shots into the corner.',
+    modes: [
+      'teams'
+    ],
+    players: {
+      min: 4,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 2
+    },
+    roundSeconds: 180,
+    kind: 'skill',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [
+      {
+        key: 'pitch',
+        label: 'Pitch',
+        default: 'random',
+        options: [
+          {
+            value: 'random',
+            label: 'Random'
+          },
+          {
+            value: 'classic',
+            label: 'Classic'
+          },
+          {
+            value: 'bumper',
+            label: 'Bumper Park'
+          },
+          {
+            value: 'ice',
+            label: 'Ice Rink'
+          }
+        ]
+      }
+    ],
+    load: () => import('./football/game.js'),
+    thumb: () => import('./football/thumb.js'),
+    hidden: true,
   },
 ];
 

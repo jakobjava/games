@@ -130,6 +130,23 @@ export function onTowerEvent(r, event, ctx) {
     ? (amount) => r.camera.shake(amount)
     : null;
 
+  if (event.type === 'timeUp') {
+    sfx.play('drumroll', { volume: 0.85 });
+    return;
+  }
+
+  if (event.type === 'winner') {
+    const point = geometry ? { x: geometry.centreX, y: geometry.groundY } : { x: 960, y: 540 };
+    sfx.play('revealHit', { pan: panFor(point.x), volume: 0.9 });
+    return;
+  }
+
+  if (event.type === 'countTick') {
+    const pitch = Number.isFinite(data.pitch) ? data.pitch : 1;
+    sfx.play('tick', { pitch, volume: 0.4 });
+    return;
+  }
+
   if (event.type === 'drop') {
     const point = geometry && Number.isFinite(data.x) && Number.isFinite(data.y)
       ? toScreen(geometry, data.x, data.y)

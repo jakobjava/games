@@ -149,22 +149,20 @@ export const constructionSiteTrack = {
   ],
   "props": [
     {
-      "type": "pit",
+      "type": "mud",
       "x": 5084,
       "y": 5789,
       "angle": -0.191,
-      "w": 230,
-      "h": 430,
-      "shape": "rect"
+      "w": 250,
+      "h": 410
     },
     {
-      "type": "pit",
+      "type": "mud",
       "x": 7447,
       "y": 2662,
       "angle": -1.046,
-      "w": 230,
-      "h": 430,
-      "shape": "rect"
+      "w": 250,
+      "h": 410
     },
     {
       "type": "conveyor",
@@ -254,5 +252,6 @@ export const constructionSiteTrack = {
         }
       ]
     }
-  ]
+  ],
+  "zones": []
 };

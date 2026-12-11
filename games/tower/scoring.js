@@ -22,7 +22,7 @@ function previewType(state, lane) {
  * @param {Array} entries - Entries with id, height and drops.
  * @returns {Array} Ranking groups of ids.
  */
-function rankingFromEntries(entries) {
+export function rankingFromEntries(entries) {
   const sorted = entries.slice().sort((first, second) => {
     if (second.height !== first.height) return second.height - first.height;
     if (first.drops !== second.drops) return first.drops - second.drops;
@@ -53,7 +53,9 @@ export function computeResults(state, ctx) {
     const lane = laneById.get(player.id);
     return {
       id: player.id,
-      height: lane ? lane.height : 0,
+      // After the settle the measured height is final, even for an
+      // object that had not yet rested a full second at the buzzer.
+      height: lane ? (lane.finalHeight != null ? lane.finalHeight : lane.height) : 0,
       drops: lane ? lane.drops : 0,
     };
   });
@@ -66,7 +68,7 @@ export function computeResults(state, ctx) {
       for (const memberId of team.members || []) {
         const lane = laneById.get(memberId);
         if (lane) {
-          height += lane.height;
+          height += lane.finalHeight != null ? lane.finalHeight : lane.height;
           drops += lane.drops;
         }
       }
@@ -139,16 +141,25 @@ function packObjects(lane) {
 export function makeView(state) {
   const scores = {};
   for (const lane of state.lanes) {
-    scores[lane.playerId] = round1(lane.height);
+    scores[lane.playerId] = round1(
+      lane.finalHeight != null ? lane.finalHeight : lane.height,
+    );
   }
+  const finale = state.phase === 'settle' || state.phase === 'reveal'
+    || state.phase === 'finished';
   return {
     lanes: state.lanes.map((lane) => {
       const preview = previewType(state, lane);
       const previewDef = preview ? objectById(preview) : null;
       const heldDef = lane.heldType ? objectById(lane.heldType) : null;
+      const measured = lane.finalHeight != null ? lane.finalHeight : lane.height;
       return {
         id: lane.playerId,
-        h: round1(lane.height),
+        h: round1(measured),
+        // Places stay out of the snapshot until they are measured,
+        // which keeps the build-phase view lean.
+        pl: lane.place || undefined,
+        tpl: lane.teamPlace || undefined,
         top: round1(lane.topY),
         cx: round1(lane.craneX),
         cy: round1(lane.craneY),
@@ -162,7 +173,14 @@ export function makeView(state) {
     }),
     timeLeft: round1(Math.max(0, state.timeLeft || 0)),
     phase: state.phase,
+    finale,
     finished: Boolean(state.finished),
+    settleElapsed: finale ? round2(state.settleElapsed || 0) : undefined,
+    settleTotal: finale ? round2(state.settleTotal || 0) : undefined,
+    revealElapsed: finale ? round2(state.revealElapsed || 0) : undefined,
+    revealTotal: finale ? round2(state.revealTotal || 0) : undefined,
+    winnerAt: finale ? round2(state.winnerAt || 0) : undefined,
+    measure: finale ? (state.measureOrder || []).slice() : undefined,
     best: round1(state.bestHeight || 0),
     bestId: state.bestPlayerId || null,
     scores,

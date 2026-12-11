@@ -130,6 +130,16 @@ export function knockOut(state, victim, attacker, ctx, weaponId, isHead = false)
     }
   }
 
+  // Remembered for the finale kill cam (see game.js).
+  state.lastKo = {
+    victimId: victim.id,
+    attackerId: credited ? credited.id : null,
+    weapon: weaponId,
+    headshot: Boolean(isHead),
+    x: victim.pos.x,
+    y: victim.pos.y,
+    z: victim.pos.z,
+  };
   ctx.emit('ko', {
     playerId: victim.id,
     byId: credited ? credited.id : null,
