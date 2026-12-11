@@ -59,25 +59,33 @@ export function danceEnergy(entry, elapsed) {
 }
 
 /**
- * The eight dancer spots: the back rows stand on the riser tops
- * (feet exactly on the lit edge) and the front rows on the stage
- * floor in front of the risers.
+ * The eight dancer spots: the back rows stand on the rear riser tops
+ * and the front rows on the front riser tops (feet exactly on each
+ * lit edge). The local player never dances on the highway: they take
+ * a free front riser spot beside it (see localDancerSpot).
  */
 export const STAGE_SPOTS = [
-  { x: 185, y: 760, side: 1 },
-  { x: 1735, y: 760, side: -1 },
-  { x: 405, y: 760, side: 1 },
-  { x: 1515, y: 760, side: -1 },
-  { x: 185, y: 985, side: 1 },
-  { x: 1735, y: 985, side: -1 },
-  { x: 405, y: 985, side: 1 },
-  { x: 1515, y: 985, side: -1 },
+  { x: 105, y: 760, side: 1 },
+  { x: 1815, y: 760, side: -1 },
+  { x: 305, y: 760, side: 1 },
+  { x: 1615, y: 760, side: -1 },
+  // Front spots are staggered 110 px toward the centre from the back
+  // columns, so a front dancer (and the local chevron) never sits
+  // right under a back dancer's labels.
+  { x: 295, y: 985, side: 1 },
+  { x: 1625, y: 985, side: -1 },
+  { x: 515, y: 985, side: 1 },
+  { x: 1405, y: 985, side: -1 },
 ];
 
-/** Top surface of the side risers (also the back dancers' foot line). */
+/** Top surface of the rear risers (also the back dancers' foot line). */
 export const RISER_TOP_Y = 760;
-/** Height of a riser: a low step, not a tall panel. */
+/** Height of a rear riser: a low step, not a tall panel. */
 export const RISER_HEIGHT = 72;
+/** Top surface of the front risers (the front dancers' foot line). */
+export const FRONT_RISER_TOP_Y = 985;
+/** Height of a front riser, down to near the bottom of the screen. */
+export const FRONT_RISER_HEIGHT = 86;
 
 /**
  * The stage spot for the nth other player.
@@ -86,6 +94,24 @@ export const RISER_HEIGHT = 72;
  */
 export function stageSpot(index) {
   return STAGE_SPOTS[index % STAGE_SPOTS.length];
+}
+
+/**
+ * The local player's own spot: a free front-riser spot beside the
+ * highway (inner front spots first), so nothing of the local dancer
+ * ever covers the highway or its key labels. With a full eight
+ * players this is the one front spot the other seven leave free.
+ * @param {number} otherCount - How many other players take spots first.
+ * @returns {{x: number, y: number, side: number}} The local spot.
+ */
+export function localDancerSpot(otherCount) {
+  const free = STAGE_SPOTS.slice(Math.min(Math.max(0, otherCount), STAGE_SPOTS.length));
+  const preferred = free.find((spot) => spot.x === 1405 && spot.y > RISER_TOP_Y)
+    || free.find((spot) => spot.x === 515 && spot.y > RISER_TOP_Y)
+    || free.find((spot) => spot.y > RISER_TOP_Y)
+    || free[0]
+    || STAGE_SPOTS[7];
+  return preferred;
 }
 
 /**
@@ -177,6 +203,21 @@ export function drawBackdrop(r, rect, elapsed, bpm, opts = {}) {
       fill: palette.ink, outline: null, width: 0, alpha: 0.22 * platformAlpha,
     });
   }
+  // Front risers, same construction at floor level: the front row
+  // stands on their lit top edges and their labels sit on the front
+  // faces, so both rows read as one consistent stage.
+  for (const riserX of [64, 1372]) {
+    r.shape.roundRect(riserX, FRONT_RISER_TOP_Y, 484, FRONT_RISER_HEIGHT, 10, {
+      fill: palette.surface2, outline: null, width: 0, alpha: platformAlpha,
+    });
+    r.shape.rect(riserX + 10, FRONT_RISER_TOP_Y, 464, 9, {
+      fill: riserX < 960 ? palette.p7 : palette.water,
+      outline: null, width: 0, alpha: (0.5 + 0.35 * pulse) * platformAlpha,
+    });
+    r.shape.rect(riserX + 10, FRONT_RISER_TOP_Y + FRONT_RISER_HEIGHT - 16, 464, 10, {
+      fill: palette.ink, outline: null, width: 0, alpha: 0.22 * platformAlpha,
+    });
+  }
   return pulse;
 }
 
@@ -213,7 +254,9 @@ export function drawDancer(r, player, entry, opts = {}) {
     r.shadow(x, y + 8, 42 * scale * (1 - hopNorm * 0.25));
   }
   if (opts.mine && r.youMarker && typeof r.youMarker.ground === 'function') {
-    r.youMarker.ground(x, y + 10, { scale });
+    // A tighter ring than the avatar scale, so its bottom edge stays
+    // clear of the name label drawn below the feet.
+    r.youMarker.ground(x, y + 10, { scale: scale * 0.66 });
   }
   r.avatar(x, y - hop, {
     player,
@@ -229,7 +272,7 @@ export function drawDancer(r, player, entry, opts = {}) {
     r.youMarker.top(x, y + 10, { scale });
   }
   const name = player.name ?? player.id;
-  r.text(name, x, y + 24 * scale, {
+  r.text(name, x, y + 30 * scale, {
     size: 22, weight: 800, align: 'center', baseline: 'middle',
     color: opts.mine ? palette.accent : palette.text,
     maxWidth: 190, alpha: 0.95,
@@ -238,7 +281,7 @@ export function drawDancer(r, player, entry, opts = {}) {
     ? (entry.combo >= 3 ? `${entry.score} · ${entry.combo} combo` : `${entry.score}`)
     : '';
   if (scoreLine) {
-    r.text(scoreLine, x, y + 48 * scale, {
+    r.text(scoreLine, x, y + 54 * scale, {
       size: 20, weight: 700, align: 'center', baseline: 'middle',
       color: entry.combo >= 3 ? palette.accent : palette.textMuted,
       alpha: 0.95,

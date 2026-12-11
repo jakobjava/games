@@ -11,7 +11,7 @@ import { getChart } from './chart.js';
 import { getSong } from '../../src/audio/songs.js';
 import { comboMultiplier } from './judge.js';
 import { sfx } from '../../src/audio/sfx.js';
-import { drawBackdrop, drawDancer, stageSpot, RISER_TOP_Y } from './stage.js';
+import { drawBackdrop, drawDancer, stageSpot, localDancerSpot, RISER_TOP_Y } from './stage.js';
 import { LANE_COLORS, HIGHWAY_X, HIT_Y, laneCenter, drawHighway } from './highway.js';
 import { drawHud } from './hud.js';
 import { drawBeatFinale } from './finale.js';
@@ -172,13 +172,19 @@ export function renderBeat(r, view, ctx) {
     : (myEntry && myEntry.lanes) || [false, false, false, false];
   drawHighway(r, view, chart, elapsed, pulse, heldLanes, bpm);
 
-  // The local dancer, front and centre under the highway.
+  // The local dancer takes a free front-riser spot beside the
+  // highway (never on it: nothing may cover the highway or its key
+  // labels), facing the stage centre.
   const myPlayer = playersById.get(ctx.myId);
   if (myPlayer) {
+    const localSpot = localDancerSpot(otherIndex);
     drawDancer(r, myPlayer, myEntry, {
-      x: HIGHWAY_X, y: 988, elapsed, bpm, mode: ctx.mode || 'ffa',
-      mine: true, facing: -Math.PI / 2, scale: 1.5,
+      x: localSpot.x, y: localSpot.y, elapsed, bpm, mode: ctx.mode || 'ffa',
+      mine: true, facing: localSpot.x < HIGHWAY_X ? 0 : Math.PI, scale: 1.5,
+      showGradeWord: false,
     });
+    // The local spot is also where this player's bursts land.
+    spotsById[ctx.myId] = localSpot;
   }
 
   consumeEffects(r, view, spotsById, playersById, elapsed);
