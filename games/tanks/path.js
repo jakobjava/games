@@ -1,163 +1,20 @@
 // Shell trajectory casting, shared by the simulation and the bots.
 //
-// A shell is cast as a point against wall rectangles grown by the shell
-// radius, plus obstacle circles grown by the same amount. The cast either
-// stops at the first obstacle or wall, bounces (while budget remains), or
-// runs out of travel distance. Simulation shells advance one tick with
-// this code, and bots search firing angles with exactly the same code, so
-// a planned bounce shot behaves the same in play.
+// A shell is cast against every arena shape in the options (see
+// raycast.js for the ray primitives): walls, diagonals and pillars
+// bounce, mirror walls reflect for free, closed gates bounce, bumpers
+// bounce off their round face, crates and barrels and switches arrive
+// as obstacles, and teleporters warp the cast to the paired exit.
+// Simulation shells advance one tick with this code, and bots search
+// firing angles with exactly the same code, so a planned bounce shot
+// behaves the same in play. Warp points in the returned polyline carry
+// `warp: true` so distance helpers skip the jump segment.
 
-/**
- * Ray against one rectangle grown by radius, using the slab method.
- * @param {number} px - Ray origin x.
- * @param {number} py - Ray origin y.
- * @param {number} dx - Ray direction x (unit length).
- * @param {number} dy - Ray direction y (unit length).
- * @param {object} rect - Rectangle {x, y, w, h}.
- * @param {number} radius - Growth applied to every side.
- * @returns {?{dist: number, nx: number, ny: number}} Hit or null.
- */
-function rayRect(px, py, dx, dy, rect, radius) {
-  const minX = rect.x - radius;
-  const maxX = rect.x + rect.w + radius;
-  const minY = rect.y - radius;
-  const maxY = rect.y + rect.h + radius;
-  let tNear = -Infinity;
-  let tFar = Infinity;
-  let nearAxis = 0;
-  if (Math.abs(dx) < 1e-12) {
-    if (px < minX || px > maxX) {
-      return null;
-    }
-  } else {
-    let t1 = (minX - px) / dx;
-    let t2 = (maxX - px) / dx;
-    if (t1 > t2) {
-      const swap = t1;
-      t1 = t2;
-      t2 = swap;
-    }
-    if (t1 > tNear) {
-      tNear = t1;
-      nearAxis = 1;
-    }
-    if (t2 < tFar) {
-      tFar = t2;
-    }
-  }
-  if (Math.abs(dy) < 1e-12) {
-    if (py < minY || py > maxY) {
-      return null;
-    }
-  } else {
-    let t1 = (minY - py) / dy;
-    let t2 = (maxY - py) / dy;
-    if (t1 > t2) {
-      const swap = t1;
-      t1 = t2;
-      t2 = swap;
-    }
-    if (t1 > tNear) {
-      tNear = t1;
-      nearAxis = 2;
-    }
-    if (t2 < tFar) {
-      tFar = t2;
-    }
-  }
-  if (tFar < 0 || tNear > tFar) {
-    return null;
-  }
-  if (tNear < 0) {
-    // Origin inside the grown rectangle: report the nearest face.
-    const toLeft = px - minX;
-    const toRight = maxX - px;
-    const toTop = py - minY;
-    const toBottom = maxY - py;
-    let nearest = toLeft;
-    let nx = -1;
-    let ny = 0;
-    if (toRight < nearest) {
-      nearest = toRight;
-      nx = 1;
-      ny = 0;
-    }
-    if (toTop < nearest) {
-      nearest = toTop;
-      nx = 0;
-      ny = -1;
-    }
-    if (toBottom < nearest) {
-      nx = 0;
-      ny = 1;
-    }
-    return { dist: 0, nx, ny };
-  }
-  if (nearAxis === 1) {
-    return { dist: tNear, nx: dx > 0 ? -1 : 1, ny: 0 };
-  }
-  if (nearAxis === 2) {
-    return { dist: tNear, nx: 0, ny: dy > 0 ? -1 : 1 };
-  }
-  return { dist: tNear, nx: dx > 0 ? -1 : 1, ny: 0 };
-}
+import {
+  rayCircle, rayRectObstacle, rayShellBlockers, reflectDir,
+} from './raycast.js';
 
-/**
- * Earliest ray hit against a list of wall rectangles grown by radius.
- * @param {number} px - Ray origin x.
- * @param {number} py - Ray origin y.
- * @param {number} dx - Ray direction x (unit length).
- * @param {number} dy - Ray direction y (unit length).
- * @param {Array<object>} walls - Wall rectangles.
- * @param {number} radius - Growth applied to every wall.
- * @returns {?{dist: number, nx: number, ny: number, x: number, y: number}} Hit or null.
- */
-export function rayWalls(px, py, dx, dy, walls, radius) {
-  let best = null;
-  for (const wall of walls || []) {
-    const hit = rayRect(px, py, dx, dy, wall, radius);
-    if (hit && (!best || hit.dist < best.dist)) {
-      best = {
-        dist: hit.dist,
-        nx: hit.nx,
-        ny: hit.ny,
-        x: px + dx * hit.dist,
-        y: py + dy * hit.dist,
-      };
-    }
-  }
-  return best;
-}
-
-/**
- * Earliest distance along a unit ray where it touches a circle.
- * @param {number} px - Ray origin x.
- * @param {number} py - Ray origin y.
- * @param {number} dx - Ray direction x (unit length).
- * @param {number} dy - Ray direction y (unit length).
- * @param {number} cx - Circle center x.
- * @param {number} cy - Circle center y.
- * @param {number} radius - Circle radius (already grown for the shell).
- * @returns {?number} Distance along the ray, or null. Origin inside gives 0.
- */
-export function rayCircle(px, py, dx, dy, cx, cy, radius) {
-  const ocx = px - cx;
-  const ocy = py - cy;
-  const centreDistSq = ocx * ocx + ocy * ocy;
-  if (centreDistSq <= radius * radius) {
-    return 0;
-  }
-  const projection = -(ocx * dx + ocy * dy);
-  if (projection < 0) {
-    return null;
-  }
-  const closestSq = centreDistSq - projection * projection;
-  const radiusSq = radius * radius;
-  if (closestSq > radiusSq) {
-    return null;
-  }
-  return projection - Math.sqrt(Math.max(0, radiusSq - closestSq));
-}
+export { rayWalls, rayCircle } from './raycast.js';
 
 /**
  * Cast a shell path with wall bounces and obstacle circles.
@@ -165,16 +22,28 @@ export function rayCircle(px, py, dx, dy, cx, cy, radius) {
  * @param {number} startY - Start y.
  * @param {number} angle - Firing angle in radians.
  * @param {Array<object>} walls - Wall rectangles.
- * @param {Array<object>} obstacles - Circles {kind, id, ownerId, x, y, radius}.
- * @param {object} options - {maxBounces, maxDistance, shellRadius}.
- * @returns {object} {points, endDir, bouncesUsed, length, hit} where hit is
- *   null, {kind: 'wall', x, y, dist}, or an obstacle hit with dist and bounces.
+ * @param {Array<object>} obstacles - Circles {kind, id, ownerId, x, y, radius}
+ *   or rects {kind, id, shape: 'rect', x, y, w, h, angle}.
+ * @param {object} options - {maxBounces, maxDistance, shellRadius, diagWalls,
+ *   circleWalls, mirrors, gates, portals}. Portals are {id, x, y, r, exitId,
+ *   exitX, exitY}; mirrors and gates are segment props {id, x, y, w, h, angle}.
+ * @returns {object} {points, endDir, bouncesUsed, mirrorBounces, warps,
+ *   length, hit} where hit is null, {kind: 'wall', x, y, dist}, or an
+ *   obstacle hit with dist and bounces.
  */
 export function castShellPath(startX, startY, angle, walls, obstacles, options) {
   const opts = options || {};
   const maxBounces = typeof opts.maxBounces === 'number' ? opts.maxBounces : 3;
   const maxDistance = typeof opts.maxDistance === 'number' ? opts.maxDistance : 2600;
   const shellRadius = typeof opts.shellRadius === 'number' ? opts.shellRadius : 7;
+  const blocks = {
+    walls,
+    diagWalls: opts.diagWalls || [],
+    circleWalls: opts.circleWalls || [],
+    mirrors: opts.mirrors || [],
+    gates: opts.gates || [],
+  };
+  const portals = opts.portals || [];
   let px = startX;
   let py = startY;
   let dx = Math.cos(angle);
@@ -183,18 +52,120 @@ export function castShellPath(startX, startY, angle, walls, obstacles, options) 
   let remaining = maxDistance;
   let length = 0;
   let bouncesUsed = 0;
+  let mirrorBounces = 0;
+  const warps = [];
+  const usedPortals = new Set();
 
-  for (let leg = 0; leg < maxBounces + 3; leg += 1) {
-    const wallHit = rayWalls(px, py, dx, dy, walls, shellRadius);
+  for (let leg = 0; leg < maxBounces + 12; leg += 1) {
+    if (remaining <= 1e-9) {
+      // End at the current origin (the bounce nudge point, just off the
+      // surface), never parked exactly on a wall face.
+      const last = points[points.length - 1];
+      if (!last || Math.hypot(last.x - px, last.y - py) > 1e-9) {
+        points.push({ x: px, y: py });
+      }
+      return {
+        points, endDir: { x: dx, y: dy }, bouncesUsed, mirrorBounces, warps, length, hit: null,
+      };
+    }
+    const wallHit = rayShellBlockers(px, py, dx, dy, blocks, shellRadius);
     const wallDist = wallHit ? wallHit.dist : Infinity;
 
     let bestObstacle = null;
     let bestDist = Infinity;
     for (const obstacle of obstacles || []) {
-      const dist = rayCircle(px, py, dx, dy, obstacle.x, obstacle.y, obstacle.radius + shellRadius);
+      let dist;
+      if (obstacle.shape === 'rect') {
+        dist = rayRectObstacle(px, py, dx, dy, obstacle, shellRadius);
+      } else {
+        dist = rayCircle(px, py, dx, dy, obstacle.x, obstacle.y, obstacle.radius + shellRadius);
+      }
       if (dist !== null && dist < bestDist) {
         bestDist = dist;
         bestObstacle = obstacle;
+      }
+    }
+
+    let bestPortal = null;
+    let portalDist = Infinity;
+    for (const portal of portals) {
+      if (usedPortals.has(portal.id)) {
+        continue;
+      }
+      const dist = rayCircle(px, py, dx, dy, portal.x, portal.y, portal.r);
+      if (dist !== null && dist < portalDist) {
+        portalDist = dist;
+        bestPortal = portal;
+      }
+    }
+
+    // Teleporter entry wins when it is the first thing met: the shot
+    // reappears at the paired exit keeping its direction.
+    if (bestPortal && portalDist <= remaining && portalDist <= wallDist && portalDist <= bestDist) {
+      const entryX = px + dx * portalDist;
+      const entryY = py + dy * portalDist;
+      points.push({ x: entryX, y: entryY });
+      length += portalDist;
+      remaining -= portalDist;
+      usedPortals.add(bestPortal.id);
+      usedPortals.add(bestPortal.exitId);
+      warps.push({
+        propId: bestPortal.id, toPropId: bestPortal.exitId, x: bestPortal.exitX, y: bestPortal.exitY,
+      });
+      // Reappear just outside the exit circle, heading the same way, so
+      // the next tick's cast does not instantly re-trigger the portal
+      // the shell is standing in and ping-pong between the pair.
+      px = bestPortal.exitX + dx * (bestPortal.r + shellRadius + 2);
+      py = bestPortal.exitY + dy * (bestPortal.r + shellRadius + 2);
+      points.push({ x: px, y: py, warp: true, propId: bestPortal.id });
+      continue;
+    }
+
+    if (bestObstacle && bestObstacle.kind === 'bumper') {
+      const hitX = px + dx * bestDist;
+      const hitY = py + dy * bestDist;
+      if (bestDist <= remaining && bouncesUsed < maxBounces) {
+        let nx = hitX - bestObstacle.x;
+        let ny = hitY - bestObstacle.y;
+        const nlen = Math.hypot(nx, ny);
+        if (nlen < 1e-9) {
+          nx = -dx;
+          ny = -dy;
+        } else {
+          nx /= nlen;
+          ny /= nlen;
+        }
+        const reflected = reflectDir(dx, dy, nx, ny);
+        dx = reflected.x;
+        dy = reflected.y;
+        points.push({ x: hitX, y: hitY });
+        length += bestDist;
+        remaining -= bestDist;
+        bouncesUsed += 1;
+        px = hitX + dx * 0.1;
+        py = hitY + dy * 0.1;
+        continue;
+      }
+      if (bestDist <= remaining) {
+        points.push({ x: hitX, y: hitY });
+        return {
+          points,
+          endDir: { x: dx, y: dy },
+          bouncesUsed,
+          mirrorBounces,
+          warps,
+          length: length + bestDist,
+          hit: {
+            kind: 'bumper',
+            id: bestObstacle.id,
+            propId: bestObstacle.id,
+            ownerId: bestObstacle.ownerId,
+            x: hitX,
+            y: hitY,
+            dist: length + bestDist,
+            bounces: bouncesUsed,
+          },
+        };
       }
     }
 
@@ -206,10 +177,13 @@ export function castShellPath(startX, startY, angle, walls, obstacles, options) 
         points,
         endDir: { x: dx, y: dy },
         bouncesUsed,
+        mirrorBounces,
+        warps,
         length: length + bestDist,
         hit: {
           kind: bestObstacle.kind,
           id: bestObstacle.id,
+          propId: bestObstacle.id,
           ownerId: bestObstacle.ownerId,
           x: hitX,
           y: hitY,
@@ -227,6 +201,8 @@ export function castShellPath(startX, startY, angle, walls, obstacles, options) 
         points,
         endDir: { x: dx, y: dy },
         bouncesUsed,
+        mirrorBounces,
+        warps,
         length: length + remaining,
         hit: null,
       };
@@ -235,24 +211,43 @@ export function castShellPath(startX, startY, angle, walls, obstacles, options) 
     points.push({ x: wallHit.x, y: wallHit.y });
     length += wallDist;
     remaining -= wallDist;
+
+    if (wallHit.kind === 'mirror') {
+      // Mirror walls reflect perfectly and do not spend bounce budget;
+      // the leg cap above still bounds pathological mirror loops.
+      const reflected = reflectDir(dx, dy, wallHit.nx, wallHit.ny);
+      dx = reflected.x;
+      dy = reflected.y;
+      mirrorBounces += 1;
+      px = wallHit.x + dx * 0.05;
+      py = wallHit.y + dy * 0.05;
+      continue;
+    }
+
     if (bouncesUsed >= maxBounces) {
       return {
         points,
         endDir: { x: dx, y: dy },
         bouncesUsed,
+        mirrorBounces,
+        warps,
         length,
-        hit: { kind: 'wall', x: wallHit.x, y: wallHit.y, dist: length, bounces: bouncesUsed },
+        hit: {
+          kind: wallHit.kind === 'gate' ? 'gate' : 'wall',
+          propId: wallHit.propId,
+          x: wallHit.x,
+          y: wallHit.y,
+          dist: length,
+          bounces: bouncesUsed,
+        },
       };
     }
 
-    // Reflect across the contacted face; a dead-on corner flips both axes.
-    const bothAxes = wallHit.nx !== 0 && wallHit.ny !== 0;
-    if (wallHit.nx !== 0 || bothAxes) {
-      dx = -dx;
-    }
-    if (wallHit.ny !== 0 || bothAxes) {
-      dy = -dy;
-    }
+    // Reflect across the contacted face. Axis faces flip one component;
+    // diagonal and circle normals reflect properly through reflectDir.
+    const reflected = reflectDir(dx, dy, wallHit.nx, wallHit.ny);
+    dx = reflected.x;
+    dy = reflected.y;
     bouncesUsed += 1;
     // Nudge off the surface so the next leg does not see a zero hit.
     px = wallHit.x + dx * 0.05;
@@ -263,6 +258,8 @@ export function castShellPath(startX, startY, angle, walls, obstacles, options) 
         points,
         endDir: { x: dx, y: dy },
         bouncesUsed,
+        mirrorBounces,
+        warps,
         length,
         hit: null,
       };
@@ -272,13 +269,17 @@ export function castShellPath(startX, startY, angle, walls, obstacles, options) 
     points,
     endDir: { x: dx, y: dy },
     bouncesUsed,
+    mirrorBounces,
+    warps,
     length,
     hit: null,
   };
 }
 
 /**
- * Closest distance from a point to a polyline of points.
+ * Closest distance from a point to a polyline of points. Warp segments
+ * (points flagged `warp`, the jump between teleporter entry and exit) are
+ * skipped: no shell travels that stretch of ground.
  * @param {{x: number, y: number}} point - The point.
  * @param {Array<{x: number, y: number}>} points - Polyline points.
  * @returns {number} The smallest distance found.
@@ -288,6 +289,9 @@ export function distanceToPath(point, points) {
   for (let index = 1; index < points.length; index += 1) {
     const a = points[index - 1];
     const b = points[index];
+    if (b.warp) {
+      continue;
+    }
     const abx = b.x - a.x;
     const aby = b.y - a.y;
     const lenSq = abx * abx + aby * aby;
@@ -315,9 +319,15 @@ export function distanceToPath(point, points) {
 export function closestBetweenPaths(pointsA, pointsB) {
   let best = { dist: Infinity, x: 0, y: 0 };
   for (let i = 1; i < pointsA.length; i += 1) {
+    if (pointsA[i].warp) {
+      continue;
+    }
+    const a1 = pointsA[i - 1];
+    const a2 = pointsA[i];
     for (let j = 1; j < pointsB.length; j += 1) {
-      const a1 = pointsA[i - 1];
-      const a2 = pointsA[i];
+      if (pointsB[j].warp) {
+        continue;
+      }
       const b1 = pointsB[j - 1];
       const b2 = pointsB[j];
       for (let step = 0; step <= 4; step += 1) {

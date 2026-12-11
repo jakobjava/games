@@ -98,19 +98,19 @@ function tank(r, cx, cy, angle, slot) {
 }
 
 /**
- * Draw the Ricochet Tanks thumbnail: two tanks in a stone maze, a
+ * Draw the Ricochet Tanks thumbnail: two tanks in a stone arena, a
  * shell bouncing twice around a corner towards the red tank.
  * @param {object} r - The thumbnail drawing kit.
  * @returns {void}
  */
 export function drawThumb(r) {
-  // Maze floor.
+  // Arena floor.
   r.shape.rect(0, 0, 480, 270, { fill: palette.surface, outline: null, width: 0 });
   r.shape.rect(0, 0, 480, 270, {
     fill: alpha(palette.night, 0.35), outline: null, width: 0,
   });
 
-  // Stone maze walls.
+  // Stone arena walls.
   const walls = [
     [16, 52, 168, 28], [300, 30, 164, 28],
     [252, 92, 22, 92], [84, 150, 26, 98],

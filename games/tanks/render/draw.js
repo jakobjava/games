@@ -2,7 +2,8 @@
 // them, then the HUD and announcements in screen space so panels stay
 // steady while the world shakes.
 
-import { drawArena } from './arena.js';
+import { drawProps } from '../../../src/gfx/props/index.js';
+import { drawArena, propsForView } from './arena.js';
 import { drawMines, drawShells } from './projectiles.js';
 import { drawTanks } from './tanks.js';
 import { drawAnnouncements, drawHud } from './hud.js';
@@ -21,7 +22,8 @@ export function renderTanks(r, view, ctx) {
   }
   const time = ctx && typeof ctx.time === 'number' && Number.isFinite(ctx.time) ? ctx.time : 0;
   noteView(view, time);
-  drawArena(r, view);
+  drawArena(r, view, time);
+  drawProps(r, propsForView(view), { time });
   drawMines(r, view, time);
   drawTanks(r, view, ctx || {}, time);
   drawShells(r, view, time);
