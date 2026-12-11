@@ -8,32 +8,11 @@ import {
   setupRow,
 } from './dom.js';
 import { playersPanel } from './players.js';
+import { appendGameSections, buildGameCard } from './game-cards.js';
 import {
   effectiveFillTo, findGame, minimumPlayers, olympiadFilters, visibleGames,
 } from './state.js';
 import { VERSION_MISMATCH_MESSAGE } from './version-check.js';
-
-/**
- * Format a players range for a game card.
- * @param {object} game - The registry entry.
- * @returns {string} The range text.
- */
-function playersText(game) {
-  const min = game.players ? game.players.min : 1;
-  const max = game.players ? game.players.max : 8;
-  if (min === max) return min === 1 ? '1 player' : `${min} players`;
-  return `${min}-${max} players`;
-}
-
-/**
- * Format the expected round length for a game card.
- * @param {object} game - The registry entry.
- * @returns {string} The duration text.
- */
-function minutesText(game) {
-  const minutes = Math.max(1, Math.round((game.roundSeconds || 60) / 60));
-  return `About ${minutes} min`;
-}
 
 /**
  * Append the dimension and kind badges for a game to a parent element.
@@ -67,30 +46,15 @@ function quickSetup(parent, model, callbacks) {
   const { lobby, games, isHost } = model;
   const listedGames = visibleGames(games, { dev: model.dev });
   const editable = isHost;
-  addLabel(parent, 'Game');
-  const grid = element('div', 'game-grid');
-  for (const game of listedGames) {
-    const selected = game.id === lobby.quick.gameId;
-    const card = button('', selected ? 'game-card game-card-selected' : 'game-card',
-      () => callbacks.onSelectGame(game.id), !editable);
-    card.setAttribute('aria-pressed', selected ? 'true' : 'false');
-    card.appendChild(element('span', 'game-card-title', game.title));
-    if (game.tagline) {
-      card.appendChild(element('span', 'game-card-tagline', game.tagline));
-    }
-    const meta = element('span', 'game-card-meta');
-    for (const mode of game.modes || []) {
-      meta.appendChild(element('span', 'badge', MODE_LABELS[mode] || mode));
-    }
-    appendGameBadges(meta, game);
-    meta.appendChild(element('span', '', playersText(game)));
-    meta.appendChild(element('span', '', minutesText(game)));
-    card.appendChild(meta);
-    grid.appendChild(card);
-  }
-  parent.appendChild(grid);
   if (listedGames.length === 0) {
+    addLabel(parent, 'Game');
     parent.appendChild(element('p', 'setup-hint', 'No games are available yet.'));
+  } else {
+    appendGameSections(parent, listedGames, (game) => buildGameCard(game, {
+      selected: game.id === lobby.quick.gameId,
+      disabled: !editable,
+      onSelect: (gameId) => callbacks.onSelectGame(gameId),
+    }));
   }
 
   const game = findGame(listedGames, lobby.quick.gameId);
@@ -241,18 +205,21 @@ function olympiadSetup(parent, model, callbacks) {
   if (olympiad.pickedGames.length === 0) {
     parent.appendChild(element('p', 'setup-hint', 'Pick at least one game.'));
   }
-  const addRow = element('div', 'add-row');
-  // Hidden games never enter an Olympiad, not even in dev mode.
-  for (const game of visibleGames(games, { dev: model.dev })) {
-    if (game.hidden) continue;
+  // Hidden games never enter an Olympiad, not even in dev mode. The
+  // add list uses the same sectioned thumbnail cards as quick play.
+  addLabel(parent, 'Add a game');
+  const addable = visibleGames(games, { dev: model.dev }).filter((game) => !game.hidden);
+  appendGameSections(parent, addable, (game) => {
     const usable = Array.isArray(game.modes) && game.modes.includes(neededMode);
-    const chip = button(game.title, 'btn segmented-btn',
-      () => callbacks.onAddPicked(game.id), !editable || !usable);
-    appendGameBadges(chip, game);
-    if (!usable) chip.title = `Not for ${olympiad.type === 'teams' ? 'Teams' : 'Solo'} Olympiads`;
-    addRow.appendChild(chip);
-  }
-  setupRow(parent, 'Add a game', addRow);
+    const card = buildGameCard(game, {
+      disabled: !editable || !usable,
+      pickedCount: olympiad.pickedGames.filter((gameId) => gameId === game.id).length,
+      onSelect: (gameId) => callbacks.onAddPicked(gameId),
+    });
+    card.classList.add('game-card-add');
+    if (!usable) card.title = `Not for ${olympiad.type === 'teams' ? 'Teams' : 'Solo'} Olympiads`;
+    return card;
+  });
   parent.appendChild(button(
     'Shuffle order',
     'btn segmented-btn',

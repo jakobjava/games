@@ -1,6 +1,7 @@
 import { palette, shade } from './palette.js';
 
 const KEY_HEIGHT = 44;
+const ROW_GAP = 14;
 const KEY_PADDING_X = 16;
 const KEY_FONT = `800 22px 'Nunito', sans-serif`;
 const MOUSE_KEY_WIDTH = 68;
@@ -12,12 +13,15 @@ const MOUSE_HEIGHT = 42;
 const CONTROL_KEYS = {
   move: { label: 'WASD' },
   aim: { mouse: 'none' },
+  look: { mouse: 'none' },
   primary: { mouse: 'left' },
   secondary: { mouse: 'right' },
   jump: { label: 'Space' },
   dash: { label: 'Shift' },
   ability: { label: 'E' },
   alt: { label: 'Q' },
+  crouch: { label: 'Ctrl' },
+  reload: { label: 'R' },
 };
 
 /**
@@ -236,26 +240,21 @@ export function keySpecForInput(input) {
 }
 
 /**
- * Lay out a game's controls in a row: keycap, gap, label, repeated. By
- * default the row is centred on x; pass opts.center === false to start at x.
- * The row top is y. Labels use opts.labelSize (default 28).
- * @param {object} input - The canvas context or renderer.
+ * Lay controls out into rows: keycap, gap, label, repeated, wrapping to a
+ * new row when the next item would exceed opts.maxWidth (no limit by
+ * default). A single item wider than maxWidth still gets its own row.
+ * @param {object} ctx - The canvas context (may be null for estimates).
  * @param {Array<object|string>} controls - Contract controls ({input, label}).
- * @param {number} x - The centre x (or left x when not centred).
- * @param {number} y - The top y of the keys.
- * @param {object} [opts] - center, labelSize, gap and alpha options.
- * @returns {number} The total row width drawn.
+ * @param {object} [opts] - labelSize, gap, itemGap, rowGap and maxWidth options.
+ * @returns {{rows: Array<{items: Array<object>, width: number}>, width: number, height: number, rowGap: number}} The laid-out rows.
  */
-export function controlsRow(input, controls, x, y, opts = {}) {
-  const ctx = unwrapContext(input);
-  if (!ctx || !Array.isArray(controls) || controls.length === 0) {
-    return 0;
-  }
+function layoutControls(ctx, controls, opts = {}) {
   const labelSize = typeof opts.labelSize === 'number' && opts.labelSize > 0 ? opts.labelSize : 28;
   const labelFont = `700 ${labelSize}px 'Nunito', sans-serif`;
   const keyGap = typeof opts.gap === 'number' ? opts.gap : 12;
   const itemGap = typeof opts.itemGap === 'number' ? opts.itemGap : 36;
-  const alphaValue = typeof opts.alpha === 'number' ? opts.alpha : 1;
+  const rowGap = typeof opts.rowGap === 'number' ? opts.rowGap : ROW_GAP;
+  const maxWidth = typeof opts.maxWidth === 'number' && opts.maxWidth > 0 ? opts.maxWidth : Infinity;
 
   const items = controls.map((control) => {
     const entry = typeof control === 'string' ? { input: control, label: control } : (control || {});
@@ -268,25 +267,86 @@ export function controlsRow(input, controls, x, y, opts = {}) {
     return { spec, keyWidth, labelText, width: keyWidth + keyGap + labelWidth };
   });
 
-  const totalWidth = items.reduce((sum, item) => sum + item.width, 0)
-    + itemGap * Math.max(0, items.length - 1);
-  let cursorX = opts.center === false ? x : x - totalWidth / 2;
-
+  const rows = [];
+  let row = [];
+  let rowWidth = 0;
   for (const item of items) {
-    keycap(ctx, item.spec.label ?? '', cursorX, y, {
-      mouse: item.spec.mouse,
-      alpha: alphaValue,
-    });
-    ctx.save();
-    ctx.globalAlpha = alphaValue;
-    ctx.font = labelFont;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = palette.text;
-    ctx.fillText(item.labelText, cursorX + item.keyWidth + keyGap, y + KEY_HEIGHT / 2);
-    ctx.restore();
-    cursorX += item.width + itemGap;
+    const needed = row.length > 0 ? rowWidth + itemGap + item.width : item.width;
+    if (row.length > 0 && needed > maxWidth) {
+      rows.push({ items: row, width: rowWidth });
+      row = [item];
+      rowWidth = item.width;
+    } else {
+      row.push(item);
+      rowWidth = needed;
+    }
+  }
+  if (row.length > 0) {
+    rows.push({ items: row, width: rowWidth });
   }
 
-  return totalWidth;
+  const width = rows.reduce((widest, entry) => Math.max(widest, entry.width), 0);
+  const height = rows.length > 0 ? rows.length * KEY_HEIGHT + (rows.length - 1) * rowGap : 0;
+  return { rows, width, height, rowGap, labelFont, keyGap, itemGap };
+}
+
+/**
+ * Measure a game's controls as a block: the widest row, the total height
+ * and the row count for the given opts (see controlsRow). Callers use the
+ * height to grow their panel before drawing, so nothing is cut off.
+ * @param {object} input - The canvas context or renderer.
+ * @param {Array<object|string>} controls - Contract controls ({input, label}).
+ * @param {object} [opts] - labelSize, gap, itemGap, rowGap and maxWidth options.
+ * @returns {{width: number, height: number, rows: number}} The measured block.
+ */
+export function measureControls(input, controls, opts = {}) {
+  if (!Array.isArray(controls) || controls.length === 0) {
+    return { width: 0, height: 0, rows: 0 };
+  }
+  const layout = layoutControls(unwrapContext(input), controls, opts);
+  return { width: layout.width, height: layout.height, rows: layout.rows.length };
+}
+
+/**
+ * Lay out a game's controls in a row: keycap, gap, label, repeated. By
+ * default the row is centred on x; pass opts.center === false to start at x.
+ * The row top is y. Labels use opts.labelSize (default 28). Pass
+ * opts.maxWidth to wrap into as many centred rows as needed (rows stack
+ * with opts.rowGap between them); measureControls reports the height.
+ * @param {object} input - The canvas context or renderer.
+ * @param {Array<object|string>} controls - Contract controls ({input, label}).
+ * @param {number} x - The centre x (or left x when not centred).
+ * @param {number} y - The top y of the keys.
+ * @param {object} [opts] - center, labelSize, gap, itemGap, rowGap, maxWidth and alpha options.
+ * @returns {number} The widest row width drawn.
+ */
+export function controlsRow(input, controls, x, y, opts = {}) {
+  const ctx = unwrapContext(input);
+  if (!ctx || !Array.isArray(controls) || controls.length === 0) {
+    return 0;
+  }
+  const alphaValue = typeof opts.alpha === 'number' ? opts.alpha : 1;
+  const layout = layoutControls(ctx, controls, opts);
+
+  layout.rows.forEach((row, rowIndex) => {
+    const rowY = y + rowIndex * (KEY_HEIGHT + layout.rowGap);
+    let cursorX = opts.center === false ? x : x - row.width / 2;
+    for (const item of row.items) {
+      keycap(ctx, item.spec.label ?? '', cursorX, rowY, {
+        mouse: item.spec.mouse,
+        alpha: alphaValue,
+      });
+      ctx.save();
+      ctx.globalAlpha = alphaValue;
+      ctx.font = layout.labelFont;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = palette.text;
+      ctx.fillText(item.labelText, cursorX + item.keyWidth + layout.keyGap, rowY + KEY_HEIGHT / 2);
+      ctx.restore();
+      cursorX += item.width + layout.itemGap;
+    }
+  });
+
+  return layout.width;
 }

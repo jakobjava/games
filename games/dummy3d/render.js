@@ -9,6 +9,20 @@ import { EYE_HEIGHT } from './kit.js';
 let rig = null;
 
 /**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: (r && r.width) || 1920, h: (r && r.height) || 1080 };
+}
+
+/**
  * Create (or reuse) one player's avatar rig: the 3D bean on a holder with
  * its blob shadow, added to the arena group.
  * @param {object} rigState - The current rig.
@@ -120,8 +134,11 @@ export function disposeScene3d() {
  * @returns {void}
  */
 export function renderDummy3d(r, view, ctx) {
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
+  const centreY = rect.y + rect.h / 2;
   if (!r.r3d) {
-    r.text('3D view unavailable', r.width / 2, r.height / 2, {
+    r.text('3D view unavailable', centreX, centreY, {
       size: 56,
       weight: 700,
       align: 'center',
@@ -171,17 +188,17 @@ export function renderDummy3d(r, view, ctx) {
     entry.avatar.update({ expression: 'normal', time: ctx.time || 0 });
   }
 
-  r.shape.circle(r.width / 2, r.height / 2, 10, {
+  r.shape.circle(centreX, centreY, 10, {
     fill: null,
     outline: r.palette.accent,
     width: 3,
   });
-  r.shape.circle(r.width / 2, r.height / 2, 3, {
+  r.shape.circle(centreX, centreY, 3, {
     fill: r.palette.accent,
     outline: null,
     width: 0,
   });
-  r.text(`Tags: ${local ? local.score : 0}`, r.width / 2, r.height - 52, {
+  r.text(`Tags: ${local ? local.score : 0}`, centreX, rect.y + rect.h - 52, {
     size: 32,
     weight: 700,
     align: 'center',

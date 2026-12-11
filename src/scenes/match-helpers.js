@@ -4,6 +4,72 @@
 
 import { drawCountdown, drawIntro, drawResults, countdownStep } from '../match/cards.js';
 import { clamp, ease } from '../engine/math.js';
+import { deepClone, interpolateViews } from '../net/interp.js';
+
+/**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: (r && r.width) || 1920, h: (r && r.height) || 1080 };
+}
+
+/**
+ * Remember the host/offline view from before a simulation step, for
+ * interpolation. Views are deep copies because a game's view may
+ * reference the live state, which the step then mutates.
+ * @param {object} session - An object with simulation, prevView and currView.
+ * @returns {void}
+ */
+export function noteViewBeforeStep(session) {
+  if (!session || !session.simulation) {
+    return;
+  }
+  session.prevView = session.currView || deepClone(session.simulation.view());
+}
+
+/**
+ * Remember the host/offline view from after a simulation step, for
+ * interpolation (see noteViewBeforeStep).
+ * @param {object} session - An object with simulation, prevView and currView.
+ * @returns {void}
+ */
+export function noteViewAfterStep(session) {
+  if (!session || !session.simulation) {
+    return;
+  }
+  session.currView = deepClone(session.simulation.view());
+}
+
+/**
+ * The view to render on the host or offline: the previous and current
+ * step views interpolated with the loop's alpha over the game's entity
+ * arrays, so motion stays smooth at any refresh rate. Before the first
+ * captured step this is the live simulation view as it is.
+ * @param {object} session - An object with simulation, game, prevView and currView.
+ * @param {number} alpha - The loop interpolation fraction, 0 to 1.
+ * @returns {object} The view to draw.
+ */
+export function interpolatedView(session, alpha) {
+  if (!session || !session.simulation) {
+    return null;
+  }
+  if (!session.currView) {
+    return session.simulation.view();
+  }
+  return interpolateViews(
+    session.prevView,
+    session.currView,
+    alpha,
+    (session.game && session.game.entities) || [],
+  );
+}
 
 /**
  * Copy participants and teams so the simulation cannot mutate caller data.
@@ -107,17 +173,19 @@ export function needsClickToPlay(session) {
  * @returns {void}
  */
 export function drawClickToPlay(r) {
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
   const panelWidth = 560;
   const panelHeight = 118;
-  const panelX = (r.width - panelWidth) / 2;
-  const panelY = r.height - 196;
+  const panelX = centreX - panelWidth / 2;
+  const panelY = rect.y + rect.h - 196;
   r.shape.roundRect(panelX, panelY, panelWidth, panelHeight, 16, {
     fill: r.palette.surface,
     outline: null,
     width: 0,
     alpha: 0.94,
   });
-  r.text('Click to play', r.width / 2, panelY + 40, {
+  r.text('Click to play', centreX, panelY + 40, {
     font: 'display',
     size: 44,
     weight: 700,
@@ -125,7 +193,7 @@ export function drawClickToPlay(r) {
     baseline: 'middle',
     color: r.palette.accent,
   });
-  r.text('Click the arena to grab the mouse. Esc opens the menu.', r.width / 2, panelY + 86, {
+  r.text('Click the arena to grab the mouse. Esc opens the menu.', centreX, panelY + 86, {
     size: 24,
     align: 'center',
     baseline: 'middle',
@@ -151,7 +219,13 @@ export function processGameEvents(session, renderer, events) {
     const eventContext = renderContext(session);
     eventContext.dt = 1 / 60;
     for (const event of events) {
-      game.onEvent(renderer, event, eventContext);
+      // Event handlers are cosmetic (effects and sound): one throwing must
+      // never escape into the loop step and freeze the match.
+      try {
+        game.onEvent(renderer, event, eventContext);
+      } catch (error) {
+        console.warn('Game onEvent failed:', error);
+      }
     }
   }
   for (const event of events) {
@@ -168,19 +242,20 @@ export function processGameEvents(session, renderer, events) {
  * @returns {void}
  */
 export function drawHostLeft(r) {
-  r.shape.rect(0, 0, r.width, r.height, {
+  const rect = visibleRect(r);
+  r.shape.rect(rect.x, rect.y, rect.w, rect.h, {
     fill: r.palette.ink,
     outline: null,
     width: 0,
     alpha: 0.62,
   });
-  r.text('The host left. Back to the lobby.', r.width / 2, r.height / 2, {
+  r.text('The host left. Back to the lobby.', rect.x + rect.w / 2, rect.y + rect.h / 2, {
     size: 56,
     weight: 700,
     align: 'center',
     baseline: 'middle',
     color: r.palette.text,
-    maxWidth: r.width - 240,
+    maxWidth: rect.w - 240,
   });
 }
 

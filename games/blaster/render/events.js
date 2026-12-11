@@ -1,6 +1,7 @@
 import { clamp, wrapAngle } from '../../../src/engine/math.js';
 import { colorFor } from '../../../src/gfx/palette.js';
 import { sfx } from '../../../src/audio/sfx.js';
+import { kickAvatarBlaster } from './avatars.js';
 
 const SHOT_SOUNDS = {
   zapper: { name: 'putt', pitch: 1.5, volume: 0.75 },
@@ -59,9 +60,10 @@ function playAt(rig, name, x, z, opts = {}) {
  * The muzzle point a tracer should start from for one shot event.
  * @param {object} data - The shot event data.
  * @param {object} ctx - The render context.
+ * @param {?object} rig - The render rig, or null without a 3D layer.
  * @returns {object} The start point {x, y, z}.
  */
-function muzzleFor(data, ctx) {
+function muzzleFor(data, ctx, rig) {
   const from = data.from || { x: 0, y: 0, z: 0 };
   const to = data.to || from;
   if (rig && data.playerId === ctx.myId && rig.hasMuzzle) {
@@ -137,7 +139,7 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
   if (type === 'shot') {
     const color = colorOfPlayer(ctx, data.playerId, r);
     if (rig) {
-      rig.effects.spawnTracer(muzzleFor(data, ctx), data.to, color);
+      rig.effects.spawnTracer(muzzleFor(data, ctx, rig), data.to, color);
       const to = data.to || {};
       if (Math.abs(to.x || 0) < 31 && Math.abs(to.z || 0) < 31
         && (to.y || 0) > -1.5 && (to.y || 0) < 8) {

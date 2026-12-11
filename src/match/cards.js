@@ -1,15 +1,32 @@
 import { palette, teamColor } from '../gfx/palette.js';
-import { controlsRow } from '../gfx/ui.js';
+import { controlsRow, measureControls } from '../gfx/ui.js';
 import { clamp, ease } from '../engine/math.js';
 
+const CONTROLS_ROW_HEIGHT = 44;
+
 /**
- * Draw the translucent dim drawn behind cards.
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: (r && r.width) || 1920, h: (r && r.height) || 1080 };
+}
+
+/**
+ * Draw the translucent dim drawn behind cards, over the whole view.
  * @param {object} r - The renderer drawing kit.
  * @param {number} alpha - The dim alpha, 0 to 1.
  * @returns {void}
  */
 function drawDim(r, alpha) {
-  r.shape.rect(0, 0, r.width, r.height, {
+  const rect = visibleRect(r);
+  r.shape.rect(rect.x, rect.y, rect.w, rect.h, {
     fill: palette.ink,
     outline: null,
     width: 0,
@@ -71,13 +88,21 @@ export function drawIntro(r, opts = {}) {
 
   drawDim(r, 0.62 * alpha);
 
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
+  const centreY = rect.y + rect.h / 2;
   const panelWidth = 1320;
-  const panelHeight = 680;
-  const panelX = (r.width - panelWidth) / 2;
-  const panelY = (r.height - panelHeight) / 2;
+  // The card grows by every wrapped controls row past the first, so a
+  // game with many controls never spills out of the panel.
+  const controlsLayout = measureControls(r.ctx, game.controls || [], {
+    labelSize: 28,
+    maxWidth: panelWidth - 160,
+  });
+  const panelHeight = 680 + Math.max(0, controlsLayout.height - CONTROLS_ROW_HEIGHT);
+  const panelX = centreX - panelWidth / 2;
+  const panelY = centreY - panelHeight / 2;
   drawPanel(r, panelX, panelY, panelWidth, panelHeight, alpha);
 
-  const centreX = r.width / 2;
   r.text(game.title || 'Game', centreX, panelY + 52, {
     font: 'display',
     size: 96,
@@ -108,6 +133,7 @@ export function drawIntro(r, opts = {}) {
   controlsRow(r.ctx, game.controls || [], centreX, panelY + 286, {
     center: true,
     labelSize: 28,
+    maxWidth: panelWidth - 160,
     alpha,
   });
 
@@ -212,8 +238,9 @@ export function drawCountdown(r, label, progress = 0, opts = {}) {
   const isGo = text === 'Go';
 
   drawDim(r, 0.28 * alpha);
+  const rect = visibleRect(r);
   r.ctx.save();
-  r.ctx.translate(r.width / 2, r.height / 2);
+  r.ctx.translate(rect.x + rect.w / 2, rect.y + rect.h / 2);
   r.ctx.scale(scaleValue, scaleValue);
   r.text(String(text ?? ''), 0, 0, {
     font: 'display',
@@ -267,10 +294,11 @@ export function drawResults(r, opts = {}) {
   let panelHeight = 36 + titleHeight + teamSectionHeight + playerRowsHeight
     + highlightsHeight + promptHeight + 28;
   panelHeight = Math.min(980, Math.max(360, panelHeight));
-  const panelX = (r.width - panelWidth) / 2;
-  const panelY = (r.height - panelHeight) / 2;
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
+  const panelX = centreX - panelWidth / 2;
+  const panelY = rect.y + rect.h / 2 - panelHeight / 2;
   const padX = 56;
-  const centreX = r.width / 2;
 
   drawDim(r, 0.62 * alpha);
   drawPanel(r, panelX, panelY, panelWidth, panelHeight, alpha);

@@ -15,6 +15,20 @@ const STATUS_HEIGHT = 64;
 const DASH_TOTAL = 1.5;
 
 /**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: 1920, h: 1080 };
+}
+
+/**
  * Measure text with the renderer's text helper, tolerating fakes.
  * @param {object} r - The renderer drawing kit.
  * @param {string} text - The text to measure.
@@ -72,6 +86,9 @@ function drawMiniBomb(r, x, y, radius) {
  * @returns {void}
  */
 function drawStandings(r, rows, ctx) {
+  const rect = visibleRect(r);
+  const panelX = rect.x + PANEL_X;
+  const panelY = rect.y + PANEL_Y;
   const pad = PANEL_PADDING;
   const alive = rows.filter((row) => !row.out).length;
   const header = `Still in: ${alive}`;
@@ -83,27 +100,27 @@ function drawStandings(r, rows, ctx) {
   width = Math.min(width, 420);
   const height = pad * 2 + (rows.length + 1) * ROW_HEIGHT;
 
-  r.shape.roundRect(PANEL_X, PANEL_Y, width, height, 16, {
+  r.shape.roundRect(panelX, panelY, width, height, 16, {
     fill: alpha(palette.surface, 0.92), outline: null, width: 0,
   });
 
-  const headerY = PANEL_Y + pad + ROW_HEIGHT / 2;
-  r.text(header, PANEL_X + pad, headerY, {
+  const headerY = panelY + pad + ROW_HEIGHT / 2;
+  r.text(header, panelX + pad, headerY, {
     size: 24, weight: 800, align: 'left', baseline: 'middle', color: palette.text,
   });
 
   rows.forEach((row, index) => {
-    const centerY = PANEL_Y + pad + (index + 1) * ROW_HEIGHT + ROW_HEIGHT / 2;
+    const centerY = panelY + pad + (index + 1) * ROW_HEIGHT + ROW_HEIGHT / 2;
     const rowAlpha = row.out ? 0.45 : 1;
     const slot = typeof row.info.slot === 'number' ? row.info.slot : 0;
     const symbol = SLOT_SYMBOLS[slot] || 'circle';
 
     r.ctx.save();
     r.ctx.globalAlpha = rowAlpha;
-    drawSymbol(r.ctx, symbol, PANEL_X + pad + 12, centerY, 18, colorFor(row.info, ctx.mode));
+    drawSymbol(r.ctx, symbol, panelX + pad + 12, centerY, 18, colorFor(row.info, ctx.mode));
     r.ctx.restore();
 
-    const nameX = PANEL_X + pad + 24 + 12;
+    const nameX = panelX + pad + 24 + 12;
     const nameColor = row.out
       ? palette.textMuted
       : (row.carrier ? palette.danger : (row.isMe ? palette.accent : palette.text));
@@ -113,12 +130,12 @@ function drawStandings(r, rows, ctx) {
     });
 
     if (row.out) {
-      r.text('Out', PANEL_X + width - pad, centerY, {
+      r.text('Out', panelX + width - pad, centerY, {
         size: 24, weight: 700, align: 'right', baseline: 'middle',
         color: palette.textMuted, alpha: rowAlpha,
       });
     } else if (row.carrier) {
-      drawMiniBomb(r, PANEL_X + width - pad - 10, centerY, 10);
+      drawMiniBomb(r, panelX + width - pad - 10, centerY, 10);
     }
   });
 }
@@ -155,9 +172,10 @@ function drawLocalStatus(r, me, bomb, time) {
   const dashLabelWidth = measureText(r, 'Dash', { size: 24, weight: 700 });
   const contentWidth = (carrying && !me.out ? 34 : 0) + labelWidth
     + (label ? 28 : 0) + dashLabelWidth + 14 + 118;
+  const rect = visibleRect(r);
   const width = contentWidth + 44;
-  const x = 960 - width / 2;
-  const y = 1080 - 24 - STATUS_HEIGHT;
+  const x = rect.x + rect.w / 2 - width / 2;
+  const y = rect.y + rect.h - 24 - STATUS_HEIGHT;
 
   let fill = alpha(palette.surface, 0.92);
   let fillAlpha = 1;
@@ -222,28 +240,29 @@ function drawCarrierEdge(r, danger, time) {
   const inner = 5;
   const innerOffset = 22;
 
-  r.shape.rect(jitter, 0, 1920, thick, {
+  const rect = visibleRect(r);
+  r.shape.rect(rect.x + jitter, rect.y, rect.w, thick, {
     fill: alpha(palette.danger, alphaOuter), outline: null, width: 0,
   });
-  r.shape.rect(-jitter, 1080 - thick, 1920, thick, {
+  r.shape.rect(rect.x - jitter, rect.y + rect.h - thick, rect.w, thick, {
     fill: alpha(palette.danger, alphaOuter), outline: null, width: 0,
   });
-  r.shape.rect(0, jitter, thick, 1080, {
+  r.shape.rect(rect.x, rect.y + jitter, thick, rect.h, {
     fill: alpha(palette.danger, alphaOuter), outline: null, width: 0,
   });
-  r.shape.rect(1920 - thick, -jitter, thick, 1080, {
+  r.shape.rect(rect.x + rect.w - thick, rect.y - jitter, thick, rect.h, {
     fill: alpha(palette.danger, alphaOuter), outline: null, width: 0,
   });
-  r.shape.rect(jitter, innerOffset, 1920, inner, {
+  r.shape.rect(rect.x + jitter, rect.y + innerOffset, rect.w, inner, {
     fill: alpha(palette.danger, alphaInner), outline: null, width: 0,
   });
-  r.shape.rect(-jitter, 1080 - innerOffset - inner, 1920, inner, {
+  r.shape.rect(rect.x - jitter, rect.y + rect.h - innerOffset - inner, rect.w, inner, {
     fill: alpha(palette.danger, alphaInner), outline: null, width: 0,
   });
-  r.shape.rect(innerOffset, jitter, inner, 1080, {
+  r.shape.rect(rect.x + innerOffset, rect.y + jitter, inner, rect.h, {
     fill: alpha(palette.danger, alphaInner), outline: null, width: 0,
   });
-  r.shape.rect(1920 - innerOffset - inner, -jitter, inner, 1080, {
+  r.shape.rect(rect.x + rect.w - innerOffset - inner, rect.y - jitter, inner, rect.h, {
     fill: alpha(palette.danger, alphaInner), outline: null, width: 0,
   });
 }

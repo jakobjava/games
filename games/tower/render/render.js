@@ -3,8 +3,22 @@
 // then every lane side by side.
 
 import { alpha } from '../../../src/gfx/palette.js';
-import { HEADER_H, HEIGHT, WIDTH, laneGeometry } from './layout.js';
+import { HEADER_H, laneGeometry } from './layout.js';
 import { drawLane } from './lane.js';
+
+/**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: 1920, h: 1080 };
+}
 
 /**
  * Draw the whole Junk Tower round from the interpolated view.
@@ -14,18 +28,19 @@ import { drawLane } from './lane.js';
  * @returns {void}
  */
 export function renderTower(r, view, ctx) {
-  r.shape.rect(0, 0, WIDTH, HEIGHT, { fill: r.palette.night, outline: null, width: 0 });
+  const rect = visibleRect(r);
+  r.shape.rect(rect.x, rect.y, rect.w, rect.h, { fill: r.palette.night, outline: null, width: 0 });
   if (!view || !Array.isArray(view.lanes) || view.lanes.length === 0) {
-    r.text('Junk Tower', WIDTH / 2, HEIGHT / 2, {
+    r.text('Junk Tower', rect.x + rect.w / 2, rect.y + rect.h / 2, {
       size: 72, weight: 800, align: 'center', baseline: 'middle', color: r.palette.text,
     });
     return;
   }
 
-  r.shape.rect(0, 0, WIDTH, HEADER_H, { fill: r.palette.void, outline: null, width: 0 });
+  r.shape.rect(rect.x, 0, rect.w, HEADER_H, { fill: r.palette.void, outline: null, width: 0 });
   r.shape.line([
-    { x: 0, y: HEADER_H },
-    { x: WIDTH, y: HEADER_H },
+    { x: rect.x, y: HEADER_H },
+    { x: rect.x + rect.w, y: HEADER_H },
   ], { outline: alpha(r.palette.surface2, 0.6), width: 2 });
 
   const topHeight = view.lanes.reduce((top, lane) => Math.max(top, lane.h || 0), 0);

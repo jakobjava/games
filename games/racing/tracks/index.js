@@ -5,9 +5,25 @@ import { buildTrack } from '../track.js';
 import { meadowLoopTrack } from './meadow-loop.js';
 import { duneRunTrack } from './dune-run.js';
 import { iceRinkTrack } from './ice-rink.js';
+import { magmaCanyonTrack } from './magma-canyon.js';
+import { cityNightTrack } from './city-night.js';
+import { frozenSummitTrack } from './frozen-summit.js';
 
-export const trackDefs = [meadowLoopTrack, duneRunTrack, iceRinkTrack];
-export const tracks = trackDefs.map((def) => buildTrack(def));
+export const trackDefs = [
+  meadowLoopTrack,
+  duneRunTrack,
+  iceRinkTrack,
+  magmaCanyonTrack,
+  cityNightTrack,
+  frozenSummitTrack,
+];
+export const tracks = trackDefs.map((def) => {
+  const track = buildTrack(def);
+  // Raised sections (bridges, flyovers, crests) are visual only; the
+  // renderer reads them from here, the simulation ignores them.
+  track.elevated = (def.elevated || []).map((section) => ({ ...section }));
+  return track;
+});
 export const TRACK_IDS = tracks.map((track) => track.id);
 
 const trackById = {};

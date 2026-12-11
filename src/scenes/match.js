@@ -8,7 +8,8 @@ import { createHud } from '../match/hud.js';
 import { COUNTDOWN_SECONDS } from '../match/cards.js';
 import { createMatchMenu } from './match-menu.js';
 import {
-  copyParticipants, copyTeams, drawPhaseOverlay, localViewTick, playSound,
+  copyParticipants, copyTeams, drawPhaseOverlay, interpolatedView, localViewTick,
+  noteViewAfterStep, noteViewBeforeStep, playSound,
   processGameEvents, releasePointerLock, renderContext, resultSound,
 } from './match-helpers.js';
 import {
@@ -325,6 +326,10 @@ export default {
       netCleanups: [],
       seed: params.seed,
       settings: params.settings || {},
+      // Host/offline interpolation: the views from before and after the
+      // latest step (see match-helpers.js).
+      prevView: null,
+      currView: null,
       leftPlayers: new Map(),
       leftOrder: [],
     };
@@ -403,10 +408,12 @@ export default {
 
       // Clients render the host's interpolated snapshots (falling back to
       // the local setup view until the first snapshot arrives); the host
-      // and offline play render the simulation directly.
+      // and offline play interpolate between the previous and current
+      // step views with the loop alpha, so motion is smooth at any
+      // refresh rate instead of jumping at the 60 Hz step rate.
       const view = netSetup && !netSetup.isHost
         ? (netSetup.sync.getView() || simulation.view())
-        : simulation.view();
+        : interpolatedView(session, alpha);
       const context = renderContext(session);
 
       renderer.begin();
@@ -456,7 +463,9 @@ export default {
             netSetup.sync.receiveInput(myId, input.read());
           }
           const netInputs = applyLeftPlayers(session, netSetup.sync.getInputs());
+          noteViewBeforeStep(session);
           simulation.step(netInputs);
+          noteViewAfterStep(session);
           netSetup.sync.tick();
           processGameEvents(
             session,
@@ -468,7 +477,9 @@ export default {
           if (myId) {
             humanInputs[myId] = converted.input;
           }
+          noteViewBeforeStep(session);
           simulation.step(humanInputs);
+          noteViewAfterStep(session);
           processGameEvents(session, renderer, simulation.drainEvents());
         }
         if (session.phase === 'play' && simulation.isOver()) {
