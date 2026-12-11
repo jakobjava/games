@@ -204,6 +204,7 @@ export const games = [
         ]
       }
     ],
+    hidden: true,
     load: () => import('./racing/game.js'),
   },
 ];
