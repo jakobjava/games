@@ -16,6 +16,14 @@ Out of scope: what not to do.
 Checks: commands to run and what they must show.
 ```
 
+## Game mix
+
+We want a mix of quick, simple games that anyone can play at once (one or two
+buttons, short rounds, chaos), and games that reward real skill (aim, movement,
+tactics, mastery over many rounds). Every new game is labeled **simple** or
+**skill** in its design doc, and the Olympiad's random draw alternates between the
+two where it can.
+
 ## Phase 1: Foundation
 
 | # | Task | Result |

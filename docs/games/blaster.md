@@ -33,8 +33,14 @@ Built from chunky blocks and ramps (box geometry), in 2-3 themes: rooftop
 playground, toy factory, frozen courtyard. Mid-sized for 8 players, with three
 lanes, high ground and a few flanking routes.
 
-## Open questions
+## Health
 
-- Loadout choice per life, or random weapon pickups on the map?
-- Health packs, or health that regenerates?
-- Team-mode variants later (capture zone, flag)?
+100 HP. Health regenerates 15 HP/s after 4 s without taking damage. A few health
+packs on each map give +50 instantly and respawn after 20 s (a reason to fight over
+spots on the map).
+
+## Decisions
+
+- The main blaster is chosen per life on the respawn screen. The last pick is the
+  default, so respawning is one click.
+- Team mode: team deathmatch for now.
