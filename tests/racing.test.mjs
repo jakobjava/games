@@ -1,0 +1,483 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createSimulation } from '../src/engine/sim.js';
+import racing from '../games/racing/game.js';
+import {
+  ACCELERATION, TOP_SPEED, driftBoostLevel, stepKart,
+} from '../games/racing/kart.js';
+import {
+  SURFACES, forwardDistance, sampleAtDistance,
+} from '../games/racing/track.js';
+import { collideWalls, surfaceAt } from '../games/racing/track-query.js';
+import { getTrack, tracks } from '../games/racing/tracks/index.js';
+
+const DT = 1 / 60;
+
+/**
+ * Build a full tick input.
+ * @param {object} over - Overrides for move, dash and jump.
+ * @returns {object} A complete input object.
+ */
+function makeInput(over = {}) {
+  return {
+    move: over.move || { x: 0, y: 0 },
+    aim: { x: 0, y: 0 },
+    look: { yaw: 0, pitch: 0 },
+    down: {
+      primary: false, secondary: false, jump: Boolean(over.jump),
+      dash: Boolean(over.dash), ability: false, alt: false,
+      crouch: false, reload: false,
+    },
+    pressed: {
+      primary: false, secondary: false, jump: Boolean(over.jumpPressed),
+      dash: Boolean(over.dashPressed), ability: false, alt: false,
+      crouch: false, reload: false,
+    },
+  };
+}
+
+/**
+ * Create a simulation with human players on a chosen track.
+ * @param {number} count - Player count.
+ * @param {object} [over] - Mode and settings overrides.
+ * @returns {object} The simulation.
+ */
+function makeSim(count = 2, over = {}) {
+  const mode = over.mode || 'ffa';
+  const players = Array.from({ length: count }, (_, index) => ({
+    id: `p${index + 1}`,
+    name: `Player ${index + 1}`,
+    slot: index,
+    team: mode === 'teams' ? `t${index % 2}` : null,
+    isBot: false,
+    difficulty: null,
+  }));
+  const teams = mode === 'teams' ? [0, 1].map((index) => ({
+    id: `t${index}`,
+    name: `Team ${index + 1}`,
+    colorIndex: index,
+    members: players.filter((player) => player.team === `t${index}`).map((player) => player.id),
+  })) : [];
+  return createSimulation(racing, {
+    players,
+    teams,
+    mode,
+    seed: 42,
+    settings: over.settings || { track: 'meadow-loop', laps: 3 },
+  });
+}
+
+/**
+ * Make a bare kart for direct physics calls.
+ * @param {object} over - Field overrides.
+ * @returns {object} The kart.
+ */
+function fakeKart(over = {}) {
+  return {
+    id: 'p1', x: 0, y: 0, vx: 0, vy: 0, angle: 0, forwardSpeed: 0,
+    drifting: false, driftTime: 0, boostTime: 0, boostLevel: 0, hopTime: 0,
+    ...over,
+  };
+}
+
+/**
+ * Place a kart just before a gate, facing along the track at speed.
+ * @param {object} sim - The simulation.
+ * @param {string} kartId - The kart to place.
+ * @param {number} gateIndex - The gate to sit behind.
+ * @param {number} [speed] - Forward speed in px/s.
+ * @returns {object} The kart state.
+ */
+function placeBeforeGate(sim, kartId, gateIndex, speed = 330) {
+  const track = getTrack(sim.state.trackId);
+  const gate = track.checkpoints[gateIndex];
+  const kart = sim.state.karts.find((entry) => entry.id === kartId);
+  kart.x = gate.x - gate.tx * 14;
+  kart.y = gate.y - gate.ty * 14;
+  kart.prevX = kart.x;
+  kart.prevY = kart.y;
+  kart.vx = gate.tx * speed;
+  kart.vy = gate.ty * speed;
+  kart.angle = Math.atan2(gate.ty, gate.tx);
+  kart.sampleIndex = gate.index;
+  kart.distAlong = gate.dist;
+  return kart;
+}
+
+/**
+ * Drive a placed kart across its gate with forward input.
+ * @param {object} sim - The simulation.
+ * @param {string} kartId - The kart to drive.
+ * @param {number} [ticks] - Ticks to run.
+ * @returns {Array<object>} All events drained along the way.
+ */
+function driveAcross(sim, kartId, ticks = 8) {
+  const events = [];
+  for (let tick = 0; tick < ticks; tick += 1) {
+    const inputs = {};
+    for (const kart of sim.state.karts) {
+      inputs[kart.id] = makeInput(kart.id === kartId ? { move: { x: 0, y: -1 } } : {});
+    }
+    sim.step(inputs);
+    events.push(...sim.drainEvents());
+  }
+  return events;
+}
+
+test('acceleration from rest reaches near top speed and does not pass it', () => {
+  const kart = fakeKart();
+  const throttle = makeInput({ move: { x: 0, y: -1 } });
+  let speedAtOneSecond = 0;
+  for (let tick = 0; tick < 300; tick += 1) {
+    stepKart(kart, throttle, DT, SURFACES.road);
+    if (tick === 59) speedAtOneSecond = Math.hypot(kart.vx, kart.vy);
+  }
+  const finalSpeed = Math.hypot(kart.vx, kart.vy);
+  assert.ok(speedAtOneSecond > 250, `speed after 1 s was ${speedAtOneSecond}`);
+  assert.ok(speedAtOneSecond < ACCELERATION, 'acceleration curve should taper');
+  assert.ok(finalSpeed > TOP_SPEED * 0.92, `top speed use was ${finalSpeed}`);
+  assert.ok(finalSpeed <= TOP_SPEED + 2, `speed ${finalSpeed} passed the top speed`);
+  assert.ok(kart.x > 1200, 'kart should have travelled forward');
+});
+
+test('brake and reverse: S slows a moving kart and reverses from rest', () => {
+  const kart = fakeKart({ vx: 400 });
+  const brake = makeInput({ move: { x: 0, y: 1 } });
+  for (let tick = 0; tick < 30; tick += 1) stepKart(kart, brake, DT, SURFACES.road);
+  assert.ok(kart.vx < 120, `braking should slow the kart, vx=${kart.vx}`);
+
+  const rest = fakeKart();
+  for (let tick = 0; tick < 90; tick += 1) stepKart(rest, brake, DT, SURFACES.road);
+  assert.ok(rest.vx < -80, `reverse should build up, vx=${rest.vx}`);
+  assert.ok(Math.abs(rest.vx) <= 230 + 2, 'reverse top speed should be capped');
+});
+
+test('drift boost levels pay out at 0.6, 1.2 and 1.8 seconds', () => {
+  assert.equal(driftBoostLevel(0.59), 0);
+  assert.equal(driftBoostLevel(0.6), 1);
+  assert.equal(driftBoostLevel(1.19), 1);
+  assert.equal(driftBoostLevel(1.2), 2);
+  assert.equal(driftBoostLevel(1.8), 3);
+
+  const cases = [
+    { seconds: 0.4, level: 0 },
+    { seconds: 0.75, level: 1 },
+    { seconds: 1.4, level: 2 },
+    { seconds: 1.95, level: 3 },
+  ];
+  for (const { seconds, level } of cases) {
+    const kart = fakeKart({ vx: 560 });
+    const held = makeInput({ move: { x: 0.707, y: -0.707 }, dash: true });
+    let started = false;
+    for (let tick = 0; tick < Math.round(seconds * 60); tick += 1) {
+      const outcome = stepKart(kart, held, DT, SURFACES.road);
+      if (tick === 0) started = outcome.driftStarted;
+    }
+    assert.equal(started, true, 'drifting should start on the first held tick');
+    assert.equal(kart.drifting, true);
+    const release = stepKart(kart, makeInput({ move: { x: 0.707, y: -0.707 } }), DT, SURFACES.road);
+    assert.equal(release.boostLevel, level, `${seconds}s drift should pay level ${level}`);
+    if (level > 0) assert.ok(kart.boostTime > 0, 'the boost timer should be running');
+  }
+});
+
+test('a hop cancels a drift with no boost and can start one mid-air', () => {
+  const kart = fakeKart({ vx: 520 });
+  const held = makeInput({ move: { x: 0.707, y: -0.707 }, dash: true });
+  for (let tick = 0; tick < 75; tick += 1) stepKart(kart, held, DT, SURFACES.road);
+  assert.equal(kart.drifting, true);
+
+  const hopInput = makeInput({ move: { x: 0.707, y: -0.707 }, dash: true, jumpPressed: true });
+  const outcome = stepKart(kart, hopInput, DT, SURFACES.road);
+  assert.equal(outcome.hopped, true);
+  // The charged drift is cancelled (timer reset, no boost paid); holding
+  // dash and steer then starts a fresh drift straight away, mid-air.
+  assert.ok(kart.driftTime < DT * 2, 'the hop should cancel the charged drift');
+  assert.equal(kart.boostTime, 0);
+  assert.ok(kart.hopTime > 0);
+
+  for (let tick = 0; tick < 45; tick += 1) stepKart(kart, held, DT, SURFACES.road);
+  assert.equal(kart.drifting, true, 'holding dash and steer mid-air should start a drift');
+  assert.ok(kart.driftTime > 0.4, 'the mid-air drift should keep charging');
+});
+
+test('walls bounce a kart back inside and shed speed', () => {
+  const track = getTrack('meadow-loop');
+  const at = sampleAtDistance(track, 1200);
+  const radius = 26;
+  const kart = fakeKart({
+    x: at.x + at.nx * (at.wall + 40),
+    y: at.y + at.ny * (at.wall + 40),
+    vx: at.nx * 420,
+    vy: at.ny * 420,
+    angle: Math.atan2(at.ny, at.nx),
+    sampleIndex: at.index,
+  });
+  const hit = collideWalls(track, kart, radius);
+  assert.equal(hit.hit, true);
+  assert.ok(hit.impact > 300);
+  const lateralAfter = (kart.x - at.x) * at.nx + (kart.y - at.y) * at.ny;
+  assert.ok(Math.abs(lateralAfter) <= at.wall - radius + 2, `kart ended at lateral ${lateralAfter}`);
+  const outwardAfter = kart.vx * at.nx + kart.vy * at.ny;
+  assert.ok(outwardAfter < 0, 'velocity should bounce away from the wall');
+  assert.ok(Math.hypot(kart.vx, kart.vy) < 420, 'the bounce should lose speed');
+
+  const inside = fakeKart({ x: at.x, y: at.y, sampleIndex: at.index });
+  assert.equal(collideWalls(track, inside, radius).hit, false);
+});
+
+test('off-road surfaces slow the kart down', () => {
+  const track = getTrack('meadow-loop');
+  const at = sampleAtDistance(track, 1200);
+  const roadPoint = { x: at.x, y: at.y };
+  const grassPoint = { x: at.x + at.nx * (at.w + 45), y: at.y + at.ny * (at.w + 45) };
+  assert.equal(surfaceAt(track, roadPoint.x, roadPoint.y).surface, 'road');
+  assert.equal(surfaceAt(track, grassPoint.x, grassPoint.y).surface, 'grass');
+
+  const runOn = (props) => {
+    const kart = fakeKart();
+    const throttle = makeInput({ move: { x: 0, y: -1 } });
+    for (let tick = 0; tick < 240; tick += 1) stepKart(kart, throttle, DT, props);
+    return Math.hypot(kart.vx, kart.vy);
+  };
+  const roadSpeed = runOn(SURFACES.road);
+  const grassSpeed = runOn(SURFACES.grass);
+  assert.ok(grassSpeed < roadSpeed * 0.75, `grass ${grassSpeed} vs road ${roadSpeed}`);
+  assert.ok(grassSpeed > 250, 'grass should slow, not stop, the kart');
+});
+
+test('checkpoints must be passed in order and cannot be cut backwards', () => {
+  const sim = makeSim(1);
+  const kart = sim.state.karts[0];
+
+  // Crossing gate 2 while gate 1 is next does nothing.
+  placeBeforeGate(sim, 'p1', 2);
+  driveAcross(sim, 'p1');
+  assert.equal(kart.nextGate, 1);
+  assert.equal(kart.lap, 0);
+
+  // Crossing the start line first does not count a lap either.
+  placeBeforeGate(sim, 'p1', 0);
+  driveAcross(sim, 'p1');
+  assert.equal(kart.nextGate, 1);
+  assert.equal(kart.lap, 0);
+
+  // Crossing gate 1 backwards (rolling back over it) does not advance.
+  const track = getTrack('meadow-loop');
+  const gate = track.checkpoints[1];
+  kart.x = gate.x + gate.tx * 14;
+  kart.y = gate.y + gate.ty * 14;
+  kart.vx = -gate.tx * 330;
+  kart.vy = -gate.ty * 330;
+  kart.angle = Math.atan2(gate.ty, gate.tx);
+  kart.sampleIndex = gate.index;
+  kart.distAlong = gate.dist;
+  for (let tick = 0; tick < 10; tick += 1) sim.step({ p1: makeInput({}) });
+  sim.drainEvents();
+  assert.equal(kart.nextGate, 1, 'rolling backwards over a gate must not count');
+  assert.equal(kart.lap, 0);
+
+  // Crossing gate 1 forwards advances to gate 2, still lap 0.
+  placeBeforeGate(sim, 'p1', 1);
+  driveAcross(sim, 'p1');
+  assert.equal(kart.nextGate, 2);
+  assert.equal(kart.lap, 0);
+});
+
+test('a full lap of gates sets lap time and the fastest-lap bonus', () => {
+  const sim = makeSim(2, { settings: { track: 'meadow-loop', laps: 2 } });
+  const kart = sim.state.karts[0];
+  kart.lap = 1;
+  kart.nextGate = 0;
+  kart.lapStartTime = sim.time - 31;
+  placeBeforeGate(sim, 'p1', 0);
+  kart.lapStartTime = sim.time - 31;
+  const events = driveAcross(sim, 'p1');
+  assert.equal(kart.finished, true);
+  assert.equal(kart.lap, 2);
+  assert.ok(kart.lapTimes[0] >= 30 && kart.lapTimes[0] <= 32, `lap was ${kart.lapTimes[0]}`);
+  assert.equal(sim.state.bestLapBy, 'p1');
+  assert.equal(kart.bonus, 3);
+  assert.ok(events.some((event) => event.type === 'finish'));
+  assert.ok(events.some((event) => event.type === 'feed'
+    && event.data.text.includes('fastest lap')));
+});
+
+test('finishing order is kept and the race ends 20 s after the leader', () => {
+  const sim = makeSim(2, { settings: { track: 'meadow-loop', laps: 2 } });
+  const [p1, p2] = sim.state.karts;
+  for (const kart of [p1, p2]) {
+    kart.lap = 1;
+    kart.nextGate = 0;
+  }
+  kartLapStart(sim, p1, 28);
+  placeBeforeGate(sim, 'p1', 0);
+  kartLapStart(sim, p1, 28);
+  driveAcross(sim, 'p1');
+  assert.equal(p1.finished, true);
+  assert.equal(sim.isOver(), false, 'race continues while the window is open');
+
+  kartLapStart(sim, p2, 40);
+  placeBeforeGate(sim, 'p2', 0);
+  kartLapStart(sim, p2, 40);
+  const events = driveAcross(sim, 'p2');
+  assert.equal(p2.finished, true);
+  assert.ok(events.some((event) => event.type === 'finish' && event.data.place === 2));
+  assert.deepEqual(sim.results().ranking, [['p1'], ['p2']]);
+  assert.equal(sim.isOver(), true, 'everyone finished, so the race is over');
+});
+
+/**
+ * Set a kart's lap start time back by the given seconds.
+ * @param {object} sim - The simulation.
+ * @param {object} kart - The kart.
+ * @param {number} secondsAgo - Seconds before the current time.
+ * @returns {void}
+ */
+function kartLapStart(sim, kart, secondsAgo) {
+  kart.lapStartTime = sim.time - secondsAgo;
+}
+
+test('unfinished karts are ranked by progress when the 20 s window closes', () => {
+  const sim = makeSim(2, { settings: { track: 'meadow-loop', laps: 2 } });
+  const [p1, p2] = sim.state.karts;
+  p1.lap = 1;
+  p1.nextGate = 0;
+  kartLapStart(sim, p1, 25);
+  placeBeforeGate(sim, 'p1', 0);
+  kartLapStart(sim, p1, 25);
+  driveAcross(sim, 'p1');
+  assert.equal(p1.finished, true);
+
+  // p2 is parked further around the track than its spawn progress.
+  p2.totalProgress = 3000;
+  const empty = () => {
+    const inputs = {};
+    for (const kart of sim.state.karts) inputs[kart.id] = makeInput({});
+    return inputs;
+  };
+  for (let tick = 0; tick < 60 * 19; tick += 1) {
+    sim.step(empty());
+    sim.drainEvents();
+  }
+  assert.equal(sim.isOver(), false, 'still inside the 20 s window at 19 s');
+  for (let tick = 0; tick < 60 * 2 && !sim.isOver(); tick += 1) {
+    sim.step(empty());
+    sim.drainEvents();
+  }
+  assert.equal(sim.isOver(), true, 'the 20 s window should have closed');
+  assert.deepEqual(sim.results().ranking, [['p1'], ['p2']]);
+});
+
+test('teams score is the sum of placement points', () => {
+  const sim = makeSim(4, { mode: 'teams' });
+  const byId = Object.fromEntries(sim.state.karts.map((kart) => [kart.id, kart]));
+  const finish = (id, time, tick) => {
+    byId[id].finished = true;
+    byId[id].finishTime = time;
+    byId[id].finishTick = tick;
+  };
+  finish('p2', 50, 3000);
+  finish('p1', 52, 3120);
+  finish('p4', 55, 3300);
+  byId.p3.totalProgress = 500;
+  const results = sim.results();
+  assert.deepEqual(results.ranking, [['p2'], ['p1'], ['p4'], ['p3']]);
+  // p2 first (4 pts) + p4 third (2 pts) = 6 beats p1 second (3) + p3 last (1) = 4.
+  assert.deepEqual(results.teamRanking, [['t1'], ['t0']]);
+});
+
+test('predictSelf matches step movement for the same inputs', () => {
+  const sim = makeSim(2);
+  const track = getTrack('meadow-loop');
+  const [p1, p2] = sim.state.karts;
+  const at = sampleAtDistance(track, 1500);
+  p1.x = at.x;
+  p1.y = at.y;
+  p1.vx = at.tx * 240;
+  p1.vy = at.ty * 240;
+  p1.angle = Math.atan2(at.ty, at.tx);
+  p1.sampleIndex = at.index;
+  p1.distAlong = at.distAlong;
+  p2.x += 1500;
+  p2.y += 900;
+
+  const clone = JSON.parse(JSON.stringify(p1));
+  const phases = [
+    { ticks: 30, input: { move: { x: 0, y: -1 } } },
+    { ticks: 25, input: { move: { x: 0.65, y: -0.65 } } },
+    { ticks: 45, input: { move: { x: 0.75, y: -0.55 }, dash: true } },
+    { ticks: 20, input: { move: { x: 0.15, y: -0.95 } } },
+    { ticks: 20, input: { move: { x: -0.45, y: -0.85 } } },
+  ];
+  for (const phase of phases) {
+    for (let tick = 0; tick < phase.ticks; tick += 1) {
+      const live = makeInput(phase.input);
+      const predicted = makeInput(phase.input);
+      sim.step({ p1: live, p2: makeInput({}) });
+      sim.drainEvents();
+      racing.predictSelf(clone, predicted, DT, sim.view());
+      assert.ok(Math.abs(clone.x - p1.x) < 1e-6, `x ${clone.x} vs ${p1.x}`);
+      assert.ok(Math.abs(clone.y - p1.y) < 1e-6, `y ${clone.y} vs ${p1.y}`);
+      assert.ok(Math.abs(clone.vx - p1.vx) < 1e-6, `vx ${clone.vx} vs ${p1.vx}`);
+      assert.ok(Math.abs(clone.vy - p1.vy) < 1e-6, `vy ${clone.vy} vs ${p1.vy}`);
+      assert.ok(Math.abs(clone.angle - p1.angle) < 1e-9, `angle ${clone.angle} vs ${p1.angle}`);
+    }
+  }
+  // Drift boost payouts themselves are covered by the physics unit test;
+  // here the open-loop steering runs into the corner wall, which is fine
+  // because prediction applies the same wall bounce as the host step.
+});
+
+test('tracks are long loops with gates outside shortcut spans', () => {
+  assert.equal(tracks.length, 3);
+  for (const track of tracks) {
+    assert.ok(track.length > 6000, `${track.id} length ${track.length}`);
+    assert.ok(track.checkpoints.length >= 8, `${track.id} needs gates`);
+    assert.ok(track.pads.length >= 2, `${track.id} needs boost pads`);
+    for (const shortcut of track.shortcuts) {
+      const span = forwardDistance(track, shortcut.entryDist, shortcut.exitDist);
+      for (const gate of track.checkpoints) {
+        const intoSpan = forwardDistance(track, shortcut.entryDist, gate.dist);
+        assert.ok(intoSpan >= span || intoSpan > track.length - 400,
+          `${track.id} gate inside shortcut span`);
+      }
+    }
+  }
+});
+
+test('view stays compact with 8 karts and carries live positions', () => {
+  const sim = makeSim(8);
+  const view = sim.view();
+  const bytes = JSON.stringify(view).length;
+  assert.ok(bytes < 2048, `view was ${bytes} bytes`);
+  assert.equal(view.karts.length, 8);
+  assert.equal(view.trackId, 'meadow-loop');
+  assert.deepEqual(
+    Object.values(view.scores).slice().sort((a, b) => a - b),
+    [1, 2, 3, 4, 5, 6, 7, 8],
+  );
+  for (const kart of view.karts) {
+    for (const field of ['id', 'x', 'y', 'vx', 'vy', 'a', 'drift', 'd', 'b', 'h', 'surf', 'lap', 'cp', 'pos', 'prog', 'fin']) {
+      assert.ok(field in kart, `missing ${field}`);
+    }
+  }
+});
+
+test('shortcut entry emits the feed line', () => {
+  const sim = makeSim(1);
+  const track = getTrack('meadow-loop');
+  const shortcut = track.shortcuts[0];
+  const kart = sim.state.karts[0];
+  const mid = shortcut.points[1];
+  kart.x = mid.x;
+  kart.y = mid.y;
+  kart.vx = -200;
+  kart.vy = 0;
+  kart.angle = Math.PI;
+  kart.sampleIndex = shortcut.entryDist > 0 ? kart.sampleIndex : 0;
+  sim.step({ p1: makeInput({}) });
+  const events = sim.drainEvents();
+  assert.ok(events.some((event) => event.type === 'feed'
+    && event.data.text.includes('took the shortcut')));
+});

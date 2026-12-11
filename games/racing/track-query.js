@@ -1,0 +1,214 @@
+// Track surface, wall, gate and spawn queries over the built centerline
+// in track.js. Split out so each file stays focused: track.js builds and
+// samples the spline, this file answers what is under a kart and where
+// the walls and gates are.
+
+import { segmentIntersect } from '../../src/engine/collide.js';
+import { KART_RADIUS } from './kart.js';
+import { SURFACES, distanceToPolyline, nearestOnTrack, sampleAtDistance } from './track.js';
+
+/**
+ * The shortcut a point sits in, if any.
+ * @param {object} track - The runtime track.
+ * @param {number} x - Point x.
+ * @param {number} y - Point y.
+ * @returns {?object} The shortcut plus distance to its centerline.
+ */
+export function shortcutAt(track, x, y) {
+  let best = null;
+  for (const shortcut of track.shortcuts) {
+    const found = distanceToPolyline(shortcut.points, x, y);
+    if (!best || found.dist < best.dist) {
+      best = { shortcut, dist: found.dist, x: found.x, y: found.y };
+    }
+  }
+  return best;
+}
+
+/**
+ * Surface under a point, with grip and speed factors for kart physics.
+ * @param {object} track - The runtime track.
+ * @param {number} x - Point x.
+ * @param {number} y - Point y.
+ * @param {number} [hint] - Nearby sample index for the track search.
+ * @returns {object} Surface info including the nearest centerline data.
+ */
+export function surfaceAt(track, x, y, hint) {
+  const nearest = nearestOnTrack(track, x, y, hint);
+  const shortcut = shortcutAt(track, x, y);
+  if (shortcut && shortcut.dist <= shortcut.shortcut.w) {
+    const surface = shortcut.shortcut.surface;
+    return {
+      surface,
+      props: SURFACES[surface] || SURFACES.dirt,
+      onRoad: false,
+      shortcut: shortcut.shortcut,
+      nearest,
+    };
+  }
+  for (const zone of track.zones) {
+    if (Math.hypot(x - zone.x, y - zone.y) <= zone.r) {
+      return {
+        surface: zone.surface,
+        props: SURFACES[zone.surface] || SURFACES.grass,
+        onRoad: false,
+        shortcut: null,
+        nearest,
+      };
+    }
+  }
+  const onRoad = Math.abs(nearest.lateral) <= nearest.w;
+  const surface = onRoad ? track.roadSurface : track.offSurface;
+  return {
+    surface,
+    props: SURFACES[surface] || SURFACES.road,
+    onRoad,
+    shortcut: null,
+    nearest,
+  };
+}
+
+/**
+ * Boost pad under a point, if any.
+ * @param {object} track - The runtime track.
+ * @param {number} x - Point x.
+ * @param {number} y - Point y.
+ * @returns {?object} The pad, or null.
+ */
+export function padAt(track, x, y) {
+  for (const pad of track.pads) {
+    if (Math.hypot(x - pad.x, y - pad.y) <= pad.r) return pad;
+  }
+  return null;
+}
+
+/**
+ * Jump pad under a point, if any.
+ * @param {object} track - The runtime track.
+ * @param {number} x - Point x.
+ * @param {number} y - Point y.
+ * @returns {?object} The jump pad, or null.
+ */
+export function jumpAt(track, x, y) {
+  for (const jump of track.jumps) {
+    if (Math.hypot(x - jump.x, y - jump.y) <= jump.r) return jump;
+  }
+  return null;
+}
+
+/**
+ * Bounce a kart off the track walls (main corridor or a shortcut corridor).
+ * @param {object} track - The runtime track.
+ * @param {object} kart - The kart-like object to mutate (x, y, vx, vy).
+ * @param {number} [radius] - Kart collision radius.
+ * @returns {{hit: boolean, impact: number, nx: number, ny: number}} The bounce.
+ */
+export function collideWalls(track, kart, radius = KART_RADIUS) {
+  const result = { hit: false, impact: 0, nx: 0, ny: 0 };
+  const corridors = [];
+  const nearest = nearestOnTrack(track, kart.x, kart.y, kart.sampleIndex);
+  corridors.push({
+    cx: nearest.x,
+    cy: nearest.y,
+    lateral: nearest.lateral,
+    limit: Math.max(10, nearest.wall - radius),
+    nx: nearest.nx,
+    ny: nearest.ny,
+  });
+  for (const shortcut of track.shortcuts) {
+    const found = distanceToPolyline(shortcut.points, kart.x, kart.y);
+    const seg = shortcut.points[found.seg];
+    const segNext = shortcut.points[found.seg + 1];
+    let sx = segNext.x - seg.x;
+    let sy = segNext.y - seg.y;
+    const segLen = Math.hypot(sx, sy) || 1;
+    sx /= segLen;
+    sy /= segLen;
+    const nx = -sy;
+    const ny = sx;
+    corridors.push({
+      cx: found.x,
+      cy: found.y,
+      lateral: (kart.x - found.x) * nx + (kart.y - found.y) * ny,
+      limit: Math.max(8, shortcut.w + shortcut.runoff - radius),
+      nx,
+      ny,
+    });
+  }
+
+  // Inside any corridor is fine: the corridors overlap at shortcut mouths,
+  // which is what makes the shortcut reachable from the road.
+  for (const corridor of corridors) {
+    if (Math.abs(corridor.lateral) <= corridor.limit) return result;
+  }
+
+  let chosen = corridors[0];
+  let chosenExcess = Infinity;
+  for (const corridor of corridors) {
+    const excess = Math.abs(corridor.lateral) - corridor.limit;
+    if (excess < chosenExcess) {
+      chosenExcess = excess;
+      chosen = corridor;
+    }
+  }
+  const side = chosen.lateral >= 0 ? 1 : -1;
+  const outX = chosen.nx * side;
+  const outY = chosen.ny * side;
+  kart.x = chosen.cx + outX * chosen.limit;
+  kart.y = chosen.cy + outY * chosen.limit;
+  const intoWall = kart.vx * outX + kart.vy * outY;
+  if (intoWall > 0) {
+    // Reflect the inward component with a bounce, then shed speed overall.
+    kart.vx -= 1.45 * intoWall * outX;
+    kart.vy -= 1.45 * intoWall * outY;
+    kart.vx *= 0.78;
+    kart.vy *= 0.78;
+    result.hit = true;
+    result.impact = intoWall;
+    result.nx = -outX;
+    result.ny = -outY;
+  }
+  return result;
+}
+
+/**
+ * Whether a move crossed a checkpoint gate in the driving direction.
+ * @param {object} track - The runtime track.
+ * @param {number} gateIndex - The checkpoint index.
+ * @param {number} ax - Previous x.
+ * @param {number} ay - Previous y.
+ * @param {number} bx - New x.
+ * @param {number} by - New y.
+ * @returns {boolean} True when the gate was crossed forward.
+ */
+export function crossedGate(track, gateIndex, ax, ay, bx, by) {
+  const gate = track.checkpoints[gateIndex];
+  if (!gate) return false;
+  const first = { x: gate.x - gate.nx * gate.half, y: gate.y - gate.ny * gate.half };
+  const second = { x: gate.x + gate.nx * gate.half, y: gate.y + gate.ny * gate.half };
+  const hit = segmentIntersect({ x: ax, y: ay }, { x: bx, y: by }, first, second);
+  if (!hit) return false;
+  return (bx - ax) * gate.tx + (by - ay) * gate.ty > 0;
+}
+
+/**
+ * Spawn transform for a grid slot behind the start line.
+ * @param {object} track - The runtime track.
+ * @param {number} index - Participant index (row-major, two per row).
+ * @returns {object} Spawn x, y, angle, sample hint and distance along.
+ */
+export function spawnPoint(track, index) {
+  const row = Math.floor(index / 2);
+  const column = index % 2;
+  const behind = 300 + row * 190;
+  const lateral = column === 0 ? -95 : 95;
+  const at = sampleAtDistance(track, -behind);
+  return {
+    x: at.x + at.nx * lateral,
+    y: at.y + at.ny * lateral,
+    angle: Math.atan2(at.ty, at.tx),
+    distAlong: at.distAlong,
+    sampleIndex: at.index,
+    behind,
+  };
+}
