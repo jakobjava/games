@@ -3,6 +3,20 @@ import { drawSymbol } from '../../../src/gfx/avatar.js';
 import { formatTimeLeft } from '../../../src/match/hud.js';
 
 /**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: (r && r.width) || 1920, h: (r && r.height) || 1080 };
+}
+
+/**
  * Draw one score race row: slot symbol, name and knockouts.
  * @param {object} r - The renderer drawing kit.
  * @param {object} info - Participant info.
@@ -44,8 +58,9 @@ function drawScoreRow(r, info, score, x, y, panelWidth, opts) {
  * @returns {void}
  */
 export function drawScoreRace(r, view, ctx) {
-  const panelX = 32;
-  const panelY = 28;
+  const rect = visibleRect(r);
+  const panelX = rect.x + 32;
+  const panelY = rect.y + 28;
   const panelWidth = 340;
   const rowHeight = 42;
   const headerHeight = 36;
@@ -151,7 +166,8 @@ export function drawTimer(r, view) {
     return;
   }
   const low = view.timeLeft < 30;
-  r.text(formatTimeLeft(view.timeLeft), r.width / 2, 62, {
+  const rect = visibleRect(r);
+  r.text(formatTimeLeft(view.timeLeft), rect.x + rect.w / 2, rect.y + 62, {
     font: 'display',
     size: 52,
     weight: 700,

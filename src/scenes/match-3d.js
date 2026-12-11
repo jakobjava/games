@@ -158,10 +158,10 @@ export function destroySession3d(session) {
 /**
  * Make the just-begun 2D frame transparent so the 3D canvas below shows
  * through. `renderer.begin()` painted the opaque background and set the
- * logical transform plus clip; this keeps both (screenSpace and the shape
- * helpers rely on the same transform) and only clears the pixels. The
- * clip is re-established over the logical rectangle, as begin() set it,
- * before the camera transform from the captured matrix is restored.
+ * logical transform; this keeps that transform (screenSpace and the shape
+ * helpers rely on it) and only clears the pixels. The clip is re-established
+ * over the visible rectangle (`r.view`), before the camera transform from
+ * the captured matrix is restored.
  * @param {object} renderer - The 2D renderer drawing kit.
  * @returns {void}
  */
@@ -173,7 +173,7 @@ export function clear2dFor3d(renderer) {
     return;
   }
   const transform = ctx.getTransform();
-  // Undo begin()'s save and clip so the whole backing store can clear.
+  // Undo begin()'s save so the whole backing store can clear.
   ctx.restore();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -183,7 +183,11 @@ export function clear2dFor3d(renderer) {
   const offsetY = (canvas.height - renderer.height * scale) / 2;
   ctx.setTransform(scale, 0, 0, scale, offsetX, offsetY);
   ctx.beginPath();
-  ctx.rect(0, 0, renderer.width, renderer.height);
+  const rect = renderer.view && Number.isFinite(renderer.view.x)
+    && Number.isFinite(renderer.view.w)
+    ? renderer.view
+    : { x: 0, y: 0, w: renderer.width, h: renderer.height };
+  ctx.rect(rect.x, rect.y, rect.w, rect.h);
   ctx.clip();
   ctx.setTransform(transform);
 }

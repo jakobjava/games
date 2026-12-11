@@ -13,6 +13,20 @@ import { boostLevelColor } from './track.js';
 const lapMemory = { trackId: null, id: null, lap: 0 };
 
 /**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: 1920, h: 1080 };
+}
+
+/**
  * Forget the final-lap detection memory.
  * @returns {void}
  */
@@ -96,8 +110,9 @@ function gapBehind(view, focus) {
  * @returns {void}
  */
 function drawPositionPanel(r, view, focus) {
-  const panelX = 24;
-  const panelY = 24;
+  const rect = visibleRect(r);
+  const panelX = rect.x + 24;
+  const panelY = rect.y + 24;
   const panelW = 380;
   const panelH = 98;
   drawPanel(r, panelX, panelY, panelW, panelH);
@@ -164,18 +179,20 @@ function drawClockPanel(r, view, track, focus, now) {
     timeW = r.text.measure(timeText, { size: 42, font: 'display', weight: 700 });
     subW = r.text.measure(subText, { size: 19, weight: 800 });
   }
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
   const panelW = clamp(Math.max(timeW, subW) + 64, 230, 460);
   const panelH = 84;
-  const panelX = 960 - panelW / 2;
-  drawPanel(r, panelX, 24, panelW, panelH);
+  const panelX = centreX - panelW / 2;
+  drawPanel(r, panelX, rect.y + 24, panelW, panelH);
   const urgent = anyFinished && !focus?.fin && (view.timeLeft || 0) <= 20;
   let timeAlpha = 1;
   if (urgent && (view.timeLeft || 0) <= 10) timeAlpha = 0.8 + 0.2 * Math.sin(now * 5);
-  r.text(subText, 960, 46, {
+  r.text(subText, centreX, rect.y + 46, {
     size: 19, weight: 800, align: 'center', baseline: 'middle', color: palette.textMuted,
     maxWidth: panelW - 32, alpha: timeAlpha,
   });
-  r.text(timeText, 960, 80, {
+  r.text(timeText, centreX, rect.y + 80, {
     size: 42, font: 'display', weight: 700, align: 'center', baseline: 'middle',
     color: urgent ? palette.danger : palette.text, alpha: timeAlpha,
   });
@@ -200,16 +217,18 @@ function drawBanner(r, now) {
     titleW = r.text.measure(current.text, { size: 54, font: 'display', weight: 700 });
     if (current.sub) subW = r.text.measure(current.sub, { size: 24, weight: 800 });
   }
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
   const panelW = clamp(Math.max(titleW, subW) + 110, 380, 760);
   const panelH = current.sub ? 118 : 96;
-  const panelX = 960 - panelW / 2;
-  const panelY = 126;
+  const panelX = centreX - panelW / 2;
+  const panelY = rect.y + 126;
   const pop = ease.outBack(clamp(current.age / 0.28, 0, 1));
   const scaleValue = 0.92 + 0.08 * pop;
   r.ctx.save();
-  r.ctx.translate(960, panelY + panelH / 2);
+  r.ctx.translate(centreX, panelY + panelH / 2);
   r.ctx.scale(scaleValue, scaleValue);
-  r.ctx.translate(-960, -(panelY + panelH / 2));
+  r.ctx.translate(-centreX, -(panelY + panelH / 2));
   r.shape.roundRect(panelX + 4, panelY + 6, panelW, panelH, 18, {
     fill: palette.ink, outline: null, width: 0, alpha: 0.35 * bannerAlpha,
   });
@@ -220,12 +239,12 @@ function drawBanner(r, now) {
     fill: current.color, outline: null, width: 0, alpha: bannerAlpha,
   });
   const titleY = current.sub ? panelY + 48 : panelY + panelH / 2 + 2;
-  r.text(current.text, 960, titleY, {
+  r.text(current.text, centreX, titleY, {
     size: 54, font: 'display', weight: 700, align: 'center', baseline: 'middle',
     color: current.color, alpha: bannerAlpha, maxWidth: panelW - 80,
   });
   if (current.sub) {
-    r.text(current.sub, 960, panelY + 92, {
+    r.text(current.sub, centreX, panelY + 92, {
       size: 24, weight: 800, align: 'center', baseline: 'middle',
       color: palette.textMuted, alpha: bannerAlpha, maxWidth: panelW - 80,
     });
@@ -243,10 +262,11 @@ function drawBanner(r, now) {
  */
 function drawBoostMeter(r, focus, now) {
   if (!focus) return;
+  const rect = visibleRect(r);
   const panelW = 410;
   const panelH = 48;
-  const panelX = 960 - panelW / 2;
-  const panelY = 1080 - 72;
+  const panelX = rect.x + rect.w / 2 - panelW / 2;
+  const panelY = rect.y + rect.h - 72;
   drawPanel(r, panelX, panelY, panelW, panelH);
   r.text('Boost', panelX + 20, panelY + panelH / 2 + 1, {
     size: 22, weight: 800, align: 'left', baseline: 'middle', color: palette.textMuted,
