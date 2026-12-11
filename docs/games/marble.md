@@ -36,8 +36,14 @@ others can bump you off. Fall off and you respawn at the last checkpoint. Kind:
 
 ## Courses
 
-Three courses, each 60-90 s for a good player: Candy Cliffs (wide, friendly), Clockwork
-(spinners and moving platforms), Sky Rails (narrow beams, big shortcuts).
+Four downhill courses, each 75 to 95 m of drop over about 530 to 610 m, 60 to 80 s for
+a good player. Every course winds down in switchbacks (5 to 7 banked hairpins), with a
+split (a safe long way and a risky beam or jump shortcut), at least three gaps to
+jump, open edges where too much speed throws you off, and a spiral or funnel finale.
+Candy Cliffs (friendly), Clockwork Tower (gears, pistons, spinners), Sky Rails (narrow
+beams, conveyors), Pinball Plunge (bumpers, flipper spinners, a funnel finale). The
+physics uses continuous ribbon surfaces (slopes, banks, half-pipes) so contact never
+flickers at seams. Scenery stays out of the camera's corridor.
 
 ## Look and readability
 
