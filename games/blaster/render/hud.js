@@ -40,6 +40,9 @@ export function createHudState() {
     damageT: 0,
     damageAngle: 0,
     hurtT: 0,
+    finalePhase: null,
+    finaleRevealed: 0,
+    finaleWinnerPlayed: false,
   };
 }
 

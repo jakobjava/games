@@ -209,7 +209,7 @@ export function updateAvatar(record, entry, frame, groundY) {
     }
   }
   const hurt = time < record.hurtUntil;
-  const expression = hurt ? 'hurt' : (entry.sprint ? 'determined' : 'normal');
+  const expression = frame.expression || (hurt ? 'hurt' : (entry.sprint ? 'determined' : 'normal'));
   const tilt = grounded && speed > 0.4 ? Math.sin(record.bobPhase) * 0.05 : 0;
   record.avatar.update({
     expression,

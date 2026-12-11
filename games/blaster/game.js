@@ -14,6 +14,9 @@ import {
 import {
   platformsForTick, platformsFromView, predictMapProps,
 } from './prop-platforms.js';
+import {
+  FINALE_TOTAL_SECONDS, startFinale, stepFinale,
+} from './finale-sim.js';
 import { buildResults } from './results.js';
 import { getMapWorld, mapById, pickMap } from './maps/index.js';
 import { botInput } from './bot.js';
@@ -31,6 +34,7 @@ const SETTINGS = [
       { value: 'rooftops', label: 'Rooftops' },
       { value: 'toy-factory', label: 'Toy Factory' },
       { value: 'frost-yard', label: 'Frost Yard' },
+      { value: 'pocket-yard', label: 'Pocket Yard (2-4 players)' },
     ],
   },
 ];
@@ -117,6 +121,7 @@ export default {
   dimension: '3d',
   camera: 'follow',
   firstPerson: true,
+  finale: true,
   netRate: 30,
   lagCompensation: true,
   ownTimer: true,
@@ -155,6 +160,8 @@ export default {
       )),
       props: createMapProps(map),
       propAttackers: {},
+      finale: null,
+      lastKo: null,
       pads: [],
       projectiles: [],
       nextPadId: 1,
@@ -182,6 +189,11 @@ export default {
     state.time = ctx.time;
     const map = mapById(state.mapId);
     const world = getMapWorld(map);
+
+    if (state.finale) {
+      stepFinale(state, ctx, map, world);
+      return;
+    }
 
     for (const player of state.players) {
       if (!player.alive) {
@@ -226,6 +238,10 @@ export default {
     updateHealth(state, ctx);
     applyPropsTick(state, ctx);
     updateFalls(state, ctx, map.killY);
+
+    if (isRoundOver(state, ctx)) {
+      startFinale(state, ctx);
+    }
   },
 
   /**
@@ -240,12 +256,17 @@ export default {
   },
 
   /**
-   * The round ends at a score limit or the time limit.
+   * The round ends at a score limit or the time limit, then plays its
+   * own finale; over only when the finale is done.
    * @param {object} state - The game state.
    * @param {object} ctx - The simulation context.
    * @returns {boolean} True when the round is over.
    */
   isOver(state, ctx) {
+    if (state.finale) {
+      const now = ctx && typeof ctx.time === 'number' ? ctx.time : (state.time || 0);
+      return now - state.finale.startTime >= FINALE_TOTAL_SECONDS;
+    }
     return isRoundOver(state, ctx);
   },
 
@@ -261,7 +282,8 @@ export default {
 
   /**
    * Make a compact snapshot: rounded positions, per-player blaster state,
-   * pack flags and placed bounce pads. Sparse fields appear only when set.
+   * prop rows and placed bounce pads, plus the finale phase while the
+   * ending plays. Sparse fields appear only when set.
    * @param {object} state - The game state.
    * @returns {object} The snapshot for clients.
    */
@@ -304,7 +326,7 @@ export default {
       if ((player.abilityCd || 0) > 0) entry.ability = round1(player.abilityCd);
       return entry;
     });
-    return {
+    const snapshot = {
       map: state.mapId,
       timeLeft: round1(Math.max(0, (state.timeLimit || 0) - (state.time || 0))),
       target: state.scoreLimit || 0,
@@ -313,6 +335,27 @@ export default {
       props: propRowsForView(state.props),
       pads: state.pads.map((pad) => [wire(pad.x), wire(pad.y), wire(pad.z), wire(pad.yaw || 0, 'angle')]),
     };
+    if (state.finale) {
+      const finale = state.finale;
+      snapshot.finale = {
+        phase: finale.phase,
+        t: wire(Math.max(0, (state.time || 0) - finale.startTime)),
+        start: finale.startTick,
+        variant: finale.variant,
+        ko: finale.ko ? {
+          victim: finale.ko.victimId,
+          attacker: finale.ko.attackerId,
+          weapon: finale.ko.weapon,
+          head: Boolean(finale.ko.headshot),
+          x: wire(finale.ko.x),
+          y: wire(finale.ko.y),
+          z: wire(finale.ko.z),
+        } : null,
+        ranking: finale.ranking,
+        teamRanking: finale.teamRanking,
+      };
+    }
+    return snapshot;
   },
 
   /**
@@ -368,6 +411,8 @@ export default {
    */
   predictSelf(me, input, dt, view) {
     if (!me || !me.alive) return;
+    // The finale ignores inputs; the snapshot alone carries the settle.
+    if (view && view.finale && view.finale.phase !== 'done') return;
     const map = mapById(view && view.map ? view.map : 'rooftops');
     const temp = {
       pos: { x: me.x || 0, y: me.y || 0, z: me.z || 0 },
