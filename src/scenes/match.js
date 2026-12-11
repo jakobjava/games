@@ -14,7 +14,7 @@ import { createMatchMenu } from './match-menu.js';
 import {
   copyParticipants, copyTeams, drawPhaseOverlay, enterFinalePhase, enterResultsPhase,
   interpolatedView, localViewTick, noteViewAfterStep, noteViewBeforeStep, playSound,
-  processGameEvents, releasePointerLock, renderContext, updateFinaleSounds,
+  prepareLocalInput, processGameEvents, releasePointerLock, renderContext, updateFinaleSounds,
 } from './match-helpers.js';
 import {
   attachPointerLockMenu, clear2dFor3d, create3dLayer, destroySession3d,
@@ -66,6 +66,14 @@ function startCountdown(session) {
 function startPlay(session) {
   session.phase = 'play';
   session.phaseTime = 0;
+  // Local-judgment games share their song start on the host clock: online
+  // it is the shared start time (set when the session was created); offline
+  // play begins now, on this machine's clock.
+  if (!session.netSetup && session.game && session.game.localJudge === true
+    && session.simulation && session.simulation.state
+    && typeof performance !== 'undefined') {
+    session.simulation.state.songStart = performance.now();
+  }
 }
 
 /**
@@ -176,6 +184,15 @@ function teardownSession(session) {
   }
   if (session.loop) {
     session.loop.stop();
+  }
+  // Client-side game resources (a rhythm game's music and key listeners)
+  // stop with the session, whatever phase the player leaves from.
+  if (session.game && typeof session.game.destroyClient === 'function') {
+    try {
+      session.game.destroyClient();
+    } catch (error) {
+      console.warn('Game destroyClient failed:', error);
+    }
   }
   if (Array.isArray(session.netCleanups)) {
     for (const cleanup of session.netCleanups) {
@@ -421,6 +438,14 @@ export default {
     };
     activeSession = session;
 
+    // Local-judgment games: every machine (host stepping, clients only
+    // holding the setup view) stamps the shared song start from the
+    // shared play start time, so each machine can start its music and
+    // judge presses against the same clock.
+    if (netSetup && game && game.localJudge === true && simulation.state) {
+      simulation.state.songStart = netSetup.startAt;
+    }
+
     if (netSetup) {
       for (const cleanup of attachNetListeners(session, {
         onHostLeft: () => startHostLeft(session),
@@ -546,7 +571,9 @@ export default {
           // throttles the sends and replays unacked inputs for prediction
           // when the game provides predictSelf) and play due effects.
           if (session.isParticipant) {
-            netSetup.sync.sendInput(input.read());
+            const rawInput = input.read();
+            prepareLocalInput(session, rawInput, netSetup.sync.getView() || simulation.view());
+            netSetup.sync.sendInput(rawInput);
           }
           processGameEvents(session, renderer, netSetup.sync.drainEvents());
           return;
@@ -555,7 +582,9 @@ export default {
           // Host: feed the local raw input to host sync and step with the
           // tick inputs it built from every player, bots included by the sim.
           if (session.isParticipant) {
-            netSetup.sync.receiveInput(myId, input.read());
+            const rawInput = input.read();
+            prepareLocalInput(session, rawInput, simulation.view());
+            netSetup.sync.receiveInput(myId, rawInput);
           }
           const netInputs = applyLeftPlayers(session, netSetup.sync.getInputs());
           noteViewBeforeStep(session);
@@ -570,6 +599,7 @@ export default {
         } else {
           const humanInputs = {};
           if (myId) {
+            prepareLocalInput(session, converted.input, simulation.view());
             humanInputs[myId] = converted.input;
           }
           noteViewBeforeStep(session);

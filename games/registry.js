@@ -344,19 +344,46 @@ export const games = [
             label: 'Candy Cliffs'
           },
           {
-            value: 'clockwork',
-            label: 'Clockwork'
+            value: 'clockwork-tower',
+            label: 'Clockwork Tower'
           },
           {
             value: 'sky-rails',
             label: 'Sky Rails'
+          },
+          {
+            value: 'pinball-plunge',
+            label: 'Pinball Plunge'
           }
         ]
       }
     ],
     thumb: () => import('./marble/thumb.js'),
-    hidden: true,
     load: () => import('./marble/game.js'),
+  },
+  {
+    id: 'thruster',
+    title: 'Thruster Rush',
+    tagline: 'Tap to thrust through the asteroid field. Do not fall off the left edge.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 150,
+    kind: 'simple',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [],
+    load: () => import('./thruster/game.js'),
+    thumb: () => import('./thruster/thumb.js'),
   },
   {
     id: 'football',
@@ -404,7 +431,125 @@ export const games = [
     ],
     load: () => import('./football/game.js'),
     thumb: () => import('./football/thumb.js'),
-    hidden: true,
+  },
+  {
+    id: 'beat',
+    title: 'Beat Battle',
+    tagline: 'Hit the notes on the beat. Most accurate wins.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 110,
+    kind: 'skill',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [
+      {
+        key: 'song',
+        label: 'Song',
+        default: 'random',
+        options: [
+          {
+            value: 'random',
+            label: 'Random song'
+          },
+          {
+            value: 'chip-bounce',
+            label: 'Chip Bounce (124 BPM)'
+          },
+          {
+            value: 'corner-funk',
+            label: 'Corner Store Funk (105 BPM)'
+          },
+          {
+            value: 'rush-hour',
+            label: 'Rush Hour (174 BPM)'
+          },
+          {
+            value: 'sunday-rain',
+            label: 'Sunday Rain (88 BPM)'
+          }
+        ]
+      },
+      {
+        key: 'difficulty',
+        label: 'Chart',
+        default: 'normal',
+        options: [
+          {
+            value: 'easy',
+            label: 'Easy chart'
+          },
+          {
+            value: 'normal',
+            label: 'Normal chart'
+          },
+          {
+            value: 'hard',
+            label: 'Hard chart'
+          }
+        ]
+      }
+    ],
+    load: () => import('./beat/game.js'),
+    thumb: () => import('./beat/thumb.js'),
+  },
+  {
+    id: 'hook',
+    title: 'Hook Rush',
+    tagline: 'Swing the ropes, fly the gaps, beat everyone to the line.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 150,
+    kind: 'skill',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [
+      {
+        key: 'course',
+        label: 'Course',
+        default: 'random',
+        options: [
+          {
+            value: 'random',
+            label: 'Random'
+          },
+          {
+            value: 'jungle',
+            label: 'Jungle Vines'
+          },
+          {
+            value: 'clocktower',
+            label: 'Clocktower'
+          },
+          {
+            value: 'neon',
+            label: 'Neon Skyline'
+          }
+        ]
+      }
+    ],
+    load: () => import('./hook/game.js'),
+    thumb: () => import('./hook/thumb.js'),
   },
 ];
 

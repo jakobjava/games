@@ -1,368 +1,402 @@
-import { createRng } from '../../../src/engine/rng.js';
-import { palette, shade } from '../../../src/gfx/palette.js';
-import { surfaceYAt } from '../../../src/engine/world3d.js';
+import { palette, shade, tint } from '../../../src/gfx/palette.js';
 import { toonMesh } from '../../../src/gfx3d/helpers.js';
 import { toonMaterial, toThreeColor } from '../../../src/gfx3d/toon.js';
 import { makeCanvas } from '../../../src/gfx3d/avatar3dFace.js';
-import { ferryCenterAt, spinnerAngleAt } from '../elements.js';
-import { addSkyDecor } from './decor.js';
+import { createProps3d } from '../../../src/gfx3d/props/index.js';
+import { applyPropsView, propsView } from '../../../src/props/index.js';
+import { profileHeight } from '../track.js';
+import { seesawAngleAt } from '../elements.js';
+import { addSkyDecor, distToSegment } from './decor.js';
 
-// Static course meshes: two-tone platforms and wedges, checkpoint and
-// finish arches, boost pads with chevrons, bumper poles, spinner bars,
-// ferry platforms and distant floating-island dressing. Built once per
-// course (a few dozen meshes) and posed per frame only where something
-// moves: ferries and spinners are pure functions of the view time.
+// Course meshes from the ribbon samples: one textured ribbon per track
+// (shortcut beams included) with coloured edge trim and a skirt, support
+// pillars and trackside flags, checkpoint and finish arches, the props
+// library's own 3D kits for pads/strips/bumpers/spinners/platforms, disc
+// and seesaw platforms, and the sky dressing from decor.js. Moving pieces
+// are posed from the view time and the compact snapshot prop rows.
+
+const patternTextures = new Map();
 
 /**
- * Wedge geometry for a ramp block, as flat-shaded triangles.
+ * Grayscale pattern texture for one theme (multiplied by vertex colours):
+ * candy swirls, metal plates, wood planks or pinball diamonds.
  * @param {object} three - The three.js namespace.
- * @param {object} block - Course block {min, max, ramp}.
- * @returns {object} The wedge BufferGeometry.
- */
-function wedgeGeometry(three, block) {
-  const { min, max } = block;
-  const surf = (x, z) => surfaceYAt(block, x, z) ?? min.y;
-  const v = [
-    [min.x, min.y, min.z], [max.x, min.y, min.z],
-    [max.x, min.y, max.z], [min.x, min.y, max.z],
-    [min.x, surf(min.x, min.z), min.z], [max.x, surf(max.x, min.z), min.z],
-    [max.x, surf(max.x, max.z), max.z], [min.x, surf(min.x, max.z), max.z],
-  ];
-  const tris = [
-    4, 5, 6, 4, 6, 7,
-    0, 1, 5, 0, 5, 4,
-    3, 2, 6, 3, 6, 7,
-    0, 3, 7, 0, 7, 4,
-    1, 2, 6, 1, 6, 5,
-    0, 2, 1, 0, 3, 2,
-  ];
-  const positions = [];
-  const uvs = [];
-  for (const index of tris) {
-    positions.push(...v[index]);
-    uvs.push(v[index][0] / 3, v[index][2] / 3);
-  }
-  const geometry = new three.BufferGeometry();
-  geometry.setAttribute('position', new three.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new three.Float32BufferAttribute(uvs, 2));
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-/**
- * Darker side shade of a palette token, as a hex string for toonMaterial.
- * @param {string} token - Palette token.
- * @param {number} amount - Darkening amount 0..1.
- * @returns {string} Hex colour.
- */
-function darkened(token, amount) {
-  return shade(palette[token] || palette.stone, amount);
-}
-
-const slabTextures = new Map();
-const slabMaterials = new Map();
-const TRIM_TOKENS = ['danger', 'water', 'accent', 'success', 'lava', 'grass'];
-
-/**
- * Subtle tile/stripe pattern texture for one surface token: transverse
- * speed bands plus a tile grid, drawn in the token colour's shades.
- * @param {object} three - The three.js namespace.
- * @param {string} token - Palette token.
+ * @param {string} pattern - Theme pattern name.
  * @returns {object} The canvas texture (repeat wrapping).
  */
-function slabTextureFor(three, token) {
-  let texture = slabTextures.get(token);
+function patternTextureFor(three, pattern) {
+  let texture = patternTextures.get(pattern);
   if (texture) return texture;
-  const base = palette[token] || palette.stone;
-  const { canvas, ctx: ctx2d } = makeCanvas(256, 256);
-  ctx2d.fillStyle = base;
-  ctx2d.fillRect(0, 0, 256, 256);
-  // Transverse speed bands along the texture's v axis.
-  ctx2d.fillStyle = shade(base, 0.16);
-  ctx2d.globalAlpha = 0.55;
-  for (let y = 0; y < 256; y += 86) ctx2d.fillRect(0, y, 256, 30);
-  ctx2d.globalAlpha = 0.35;
-  ctx2d.fillStyle = shade(base, 0.3);
-  for (let y = 0; y < 256; y += 86) ctx2d.fillRect(0, y + 32, 256, 4);
-  // Tile grid lines.
-  ctx2d.globalAlpha = 0.3;
-  ctx2d.fillStyle = shade(base, 0.38);
-  for (let x = 0; x <= 256; x += 64) ctx2d.fillRect(x - 1.5, 0, 3, 256);
-  for (let y = 0; y <= 256; y += 64) ctx2d.fillRect(0, y - 1.5, 256, 3);
-  // Light centre dashes running along the track direction.
-  ctx2d.globalAlpha = 0.5;
-  ctx2d.fillStyle = palette.text;
-  for (let y = 8; y < 256; y += 86) ctx2d.fillRect(124, y, 8, 36);
-  ctx2d.globalAlpha = 1;
+  const base = palette.text;
+  const { canvas, ctx } = makeCanvas(256, 256);
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 256, 256);
+  const mid = shade(base, 0.14);
+  const dark = shade(base, 0.3);
+  if (pattern === 'candy') {
+    // Candy stripes with sprinkles: bold diagonal bands and short
+    // capsule sprinkles at varied angles (no circles or letter shapes).
+    ctx.fillStyle = mid;
+    ctx.globalAlpha = 0.75;
+    for (let k = -2; k < 6; k += 1) {
+      ctx.beginPath();
+      ctx.moveTo(k * 64, 256);
+      ctx.lineTo(k * 64 + 30, 256);
+      ctx.lineTo(k * 64 + 30 + 128, 0);
+      ctx.lineTo(k * 64 + 128, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = dark;
+    for (let i = 0; i < 44; i += 1) {
+      const x = (i * 67 + 23) % 256;
+      const y = (i * 113 + 41) % 256;
+      const angle = i * 1.37;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.arc(-6, 0, 3.2, 0, Math.PI * 2);
+      ctx.arc(6, 0, 3.2, 0, Math.PI * 2);
+      ctx.rect(-6, -3.2, 12, 6.4);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 0.55;
+    for (let i = 0; i < 26; i += 1) {
+      const x = (i * 89 + 12) % 256;
+      const y = (i * 61 + 90) % 256;
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (pattern === 'metal') {
+    ctx.fillStyle = mid;
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillRect(128, 128, 128, 128);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, 252, 252);
+    ctx.beginPath();
+    ctx.moveTo(128, 0); ctx.lineTo(128, 256);
+    ctx.moveTo(0, 128); ctx.lineTo(256, 128);
+    ctx.stroke();
+    ctx.fillStyle = dark;
+    for (const [x, y] of [[18, 18], [238, 18], [18, 238], [238, 238], [128, 128]]) {
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (pattern === 'planks') {
+    for (let y = 0; y < 256; y += 52) {
+      ctx.fillStyle = (y / 52) % 2 ? mid : base;
+      ctx.globalAlpha = 0.65;
+      ctx.fillRect(0, y, 256, 52);
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = 4;
+    for (let y = 0; y <= 256; y += 52) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(256, y);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.6;
+    for (let i = 0; i < 22; i += 1) {
+      const y = (i * 53 + 20) % 256;
+      const x = (i * 97 + 30) % 200;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 42, y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = dark;
+    for (const x of [20, 236]) {
+      for (let y = 26; y < 256; y += 52) {
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (pattern === 'diamonds') {
+    // Pinball checkerboard with dots (filled squares, no outline glyphs).
+    ctx.fillStyle = mid;
+    ctx.globalAlpha = 0.8;
+    const cell = 64;
+    for (let gy = 0; gy < 4; gy += 1) {
+      for (let gx = 0; gx < 4; gx += 1) {
+        if ((gx + gy) % 2 === 0) ctx.fillRect(gx * cell, gy * cell, cell, cell);
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = dark;
+    for (let gy = 0; gy <= 4; gy += 1) {
+      for (let gx = 0; gx <= 4; gx += 1) {
+        ctx.beginPath();
+        ctx.arc((gx * cell) % 256, (gy * cell) % 256, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else {
+    ctx.fillStyle = mid;
+    ctx.globalAlpha = 0.55;
+    for (let y = 0; y < 256; y += 86) ctx.fillRect(0, y, 256, 30);
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = tint(base, 0.2);
+    for (let y = 8; y < 256; y += 86) ctx.fillRect(124, y, 8, 36);
+    ctx.globalAlpha = 1;
+  }
+  ctx.globalAlpha = 1;
   texture = new three.CanvasTexture(canvas);
   texture.wrapS = three.RepeatWrapping;
   texture.wrapT = three.RepeatWrapping;
   texture.colorSpace = three.SRGBColorSpace;
   texture.anisotropy = 4;
-  slabTextures.set(token, texture);
+  patternTextures.set(pattern, texture);
   return texture;
 }
 
 /**
- * Shared patterned slab material for a token (white toon base × pattern).
+ * Ribbon geometry for one track: cross-section points from skirt bottom,
+ * across the profile, to the other skirt bottom, with vertex colours for
+ * surface token, edge trim and skirt.
  * @param {object} three - The three.js namespace.
- * @param {string} token - Palette token.
- * @returns {object} The toon material with the slab pattern map.
+ * @param {Array<object>} samples - Track samples.
+ * @param {string} trimToken - Edge trim palette token.
+ * @returns {?object} The BufferGeometry, or null for a short track.
  */
-function slabMaterialFor(three, token) {
-  let material = slabMaterials.get(token);
-  if (material) return material;
-  material = toonMaterial('text').clone();
-  material.map = slabTextureFor(three, token);
-  material.side = three.DoubleSide;
-  material.needsUpdate = true;
-  slabMaterials.set(token, material);
-  return material;
+function ribbonGeometry(three, samples, trimToken) {
+  if (!samples || samples.length < 2) return null;
+  const across = [-1.18, -1, -0.72, -0.4, -0.14, 0.14, 0.4, 0.72, 1, 1.18];
+  const positions = [];
+  const colors = [];
+  const uvs = [];
+  const indices = [];
+  const trimColor = toThreeColor(trimToken);
+  samples.forEach((sample, sampleIndex) => {
+    const band = Math.floor((sample.s || 0) / 3) % 2 === 0 ? 1 : 0.9;
+    const tokenHex = palette[sample.token] || palette.stone;
+    const surfaceColor = toThreeColor(shade(tokenHex, 1 - band));
+    const skirtColor = toThreeColor(shade(tokenHex, 0.42));
+    for (const t of across) {
+      const u = t * sample.halfW;
+      const isSkirt = Math.abs(t) > 1.05;
+      const edgeY = profileHeight(sample, Math.sign(t) * sample.halfW);
+      const y = sample.y + profileHeight(sample, u) - (isSkirt ? 1.7 - Math.abs(edgeY) * 0 : 0);
+      positions.push(sample.x + sample.rx * u, isSkirt ? sample.y + edgeY - 1.7 : y, sample.z + sample.rz * u);
+      const c = isSkirt ? skirtColor
+        : (Math.abs(u) > sample.halfW - 0.35 ? trimColor : surfaceColor);
+      colors.push(c.r, c.g, c.b);
+      uvs.push(u / 3, (sample.s || 0) / 3);
+    }
+    if (sampleIndex === 0) return;
+    const prev = samples[sampleIndex - 1];
+    if (prev.noSurf || sample.noSurf) return;
+    const row0 = (sampleIndex - 1) * across.length;
+    const row1 = sampleIndex * across.length;
+    for (let k = 0; k < across.length - 1; k += 1) {
+      indices.push(row0 + k, row1 + k, row0 + k + 1, row0 + k + 1, row1 + k, row1 + k + 1);
+    }
+  });
+  const geometry = new three.BufferGeometry();
+  geometry.setAttribute('position', new three.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new three.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('uv', new three.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 /**
  * Build all meshes for one course.
  * @param {object} three - The three.js namespace.
  * @param {object} course - The course definition.
- * @returns {object} Record {group, update(time), dispose()}.
+ * @returns {object} Record {group, update(time, propsRows, dt), dispose()}.
  */
 export function buildCourse(three, course) {
   const group = new three.Group();
   group.name = `marble-course-${course.id}`;
   const disposables = [];
   const ownMaterials = [];
-  const ferries = [];
-  const spinners = [];
-  const knobs = [];
-
-  /**
-   * Which checkpoint section a z position falls in (for trim colours).
-   * @param {number} z - World z.
-   * @returns {number} Section index 0-based.
-   */
-  function sectionAt(z) {
-    let section = 0;
-    for (let index = 1; index < course.checkpoints.length; index += 1) {
-      if (z <= course.checkpoints[index].z) section = index;
-    }
-    return section;
-  }
-
   const track = (geometry) => {
     disposables.push(geometry);
     return geometry;
   };
-  const unitBox = track(new three.BoxGeometry(1, 1, 1));
-  const cylinder = track(new three.CylinderGeometry(1, 1, 1, 18));
-  const sphere = track(new three.SphereGeometry(1, 18, 12));
-  const ringGeo = track(new three.RingGeometry(0.78, 1, 36));
 
-  /**
-   * A flat ring on the surface, used for arch bases.
-   * @param {number} x - Centre x.
-   * @param {number} y - Surface y.
-   * @param {number} z - Centre z.
-   * @param {string} token - Palette token.
-   * @param {number} radius - Ring outer radius.
-   * @returns {object} The ring mesh.
-   */
-  function groundRing(x, y, z, token, radius) {
-    const material = new three.MeshBasicMaterial({
-      color: toThreeColor(token), transparent: true, opacity: 0.35, depthWrite: false,
-    });
-    ownMaterials.push(material);
-    const mesh = new three.Mesh(ringGeo, material);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(x, y + 0.06, z);
-    mesh.scale.set(radius, radius, radius);
-    mesh.renderOrder = 1;
+  const ribbonMaterial = toonMaterial('text').clone();
+  ribbonMaterial.map = patternTextureFor(three, course.theme.pattern);
+  ribbonMaterial.vertexColors = true;
+  ribbonMaterial.side = three.DoubleSide;
+  ribbonMaterial.needsUpdate = true;
+  ownMaterials.push(ribbonMaterial);
+
+  const tracks = [course.samples, ...(course.altTracks || []).map((alt) => alt.samples)];
+  for (const samples of tracks) {
+    const geometry = ribbonGeometry(three, samples, course.theme.trim);
+    if (!geometry) continue;
+    track(geometry);
+    const mesh = new three.Mesh(geometry, ribbonMaterial);
+    mesh.name = 'course-ribbon';
     group.add(mesh);
-    return mesh;
   }
 
-  // Platforms: a darker body with a bright top slab. Floors carry no
-  // outline (style guide); thin tall props get a small ink outline.
-  for (const block of course.blocks) {
-    const w = block.max.x - block.min.x;
-    const h = block.max.y - block.min.y;
-    const d = block.max.z - block.min.z;
-    const token = block.color || 'stone';
-    if (block.ramp) {
-      const geometry = track(wedgeGeometry(three, block));
-      const mesh = toonMesh(geometry, token, { outline: 3 });
-      mesh.material = slabMaterialFor(three, token);
-      group.add(mesh);
-      continue;
-    }
-    const propLike = h >= 1.1 && Math.min(w, d) < 1.3;
-    const body = toonMesh(unitBox, darkened(token, 0.3), { outline: propLike ? 3 : false });
-    const slabH = h > 0.5 && Math.min(w, d) >= 1.2 ? Math.min(0.16, h * 0.3) : 0;
-    body.scale.set(w, h - slabH, d);
-    body.position.set(
-      (block.min.x + block.max.x) / 2,
-      block.min.y + (h - slabH) / 2,
-      (block.min.z + block.max.z) / 2,
-    );
-    group.add(body);
-    if (slabH > 0) {
-      // Narrow beams along the course get a lava-orange top so the risky
-      // line reads at a glance; everything else keeps its surface colour.
-      // The patterned top slab carries the ink outline along the track
-      // edges, and wide platforms get coloured edge trims per section.
-      const isBeam = w <= 2.4 && d >= 4;
-      const topToken = isBeam ? 'lava' : token;
-      const top = toonMesh(unitBox, topToken, { outline: 3 });
-      top.material = slabMaterialFor(three, topToken);
-      top.scale.set(w, slabH, d);
-      top.position.set(body.position.x, block.max.y - slabH / 2, body.position.z);
-      group.add(top);
-      if (!isBeam && w >= 4) {
-        const trimToken = TRIM_TOKENS[sectionAt(body.position.z) % TRIM_TOKENS.length];
-        for (const side of [-1, 1]) {
-          const trim = toonMesh(unitBox, trimToken, { outline: false });
-          trim.scale.set(0.42, 0.1, d);
-          trim.position.set(
-            body.position.x + side * (w / 2 - 0.21),
-            block.max.y + 0.05,
-            body.position.z,
-          );
-          group.add(trim);
-        }
-      }
-    }
+  const unitBox = track(new three.BoxGeometry(1, 1, 1));
+  const cylinder = track(new three.CylinderGeometry(1, 1, 1, 14));
+  const cone = track(new three.ConeGeometry(1, 1, 9));
+  const sphere = track(new three.SphereGeometry(1, 16, 12));
+
+  // Support pillars and trackside flags along the main ribbon.
+  const pillarToken = shade(palette[course.samples[0]?.token || 'stone'], 0.3);
+  for (let i = 6; i < course.samples.length - 4; i += 9) {
+    const sample = course.samples[i];
+    if (sample.noSurf) continue;
+    const rock = toonMesh(cone, 'stone', { outline: false });
+    rock.material = toonMaterial(pillarToken);
+    rock.rotation.x = Math.PI;
+    rock.scale.set(sample.halfW * 1.1, 7, sample.halfW * 1.1);
+    rock.position.set(sample.x, sample.y - 5.2, sample.z);
+    group.add(rock);
+    const side = i % 18 === 6 ? -1 : 1;
+    const edgeU = side * (sample.halfW + 0.35);
+    const flagX = sample.x + sample.rx * edgeU;
+    const flagZ = sample.z + sample.rz * edgeU;
+    const flagY = sample.y + profileHeight(sample, side * sample.halfW);
+    const pole = toonMesh(cylinder, 'text', { outline: 3 });
+    pole.scale.set(0.07, 1.5, 0.07);
+    pole.position.set(flagX, flagY + 0.75, flagZ);
+    group.add(pole);
+    const flag = toonMesh(unitBox, course.theme.trim, { outline: 3 });
+    flag.scale.set(0.85, 0.5, 0.08);
+    flag.position.set(flagX - sample.rx * side * 0.42, flagY + 1.25, flagZ - sample.rz * side * 0.42);
+    flag.rotation.y = sample.yaw;
+    group.add(flag);
   }
 
   /**
-   * Add an arch over the track at a point.
-   * @param {object} point - Centre point {x, y, z} on the surface.
-   * @param {object} opts - {token, width, height, bulbs} styling.
+   * An arch across the track at a sample.
+   * @param {object} sample - Track sample.
+   * @param {string} token - Arch palette token.
+   * @param {boolean} bulbs - Whether to add finish bulbs.
    * @returns {void}
    */
-  function addArch(point, opts) {
-    const width = opts.width || 7.2;
-    const height = opts.height || 3.5;
+  function addArch(sample, token, bulbs) {
+    const arch = new three.Group();
+    arch.position.set(sample.x, sample.y + profileHeight(sample, 0), sample.z);
+    arch.rotation.y = sample.yaw;
+    const width = Math.max(6.4, sample.halfW * 2 - 0.8);
+    const height = 3.9;
     for (const side of [-1, 1]) {
-      const post = toonMesh(cylinder, opts.token, { outline: 3 });
+      const post = toonMesh(cylinder, token, { outline: 3 });
       post.scale.set(0.24, height, 0.24);
-      post.position.set(point.x + side * (width / 2), point.y + height / 2, point.z);
-      group.add(post);
-      const knob = toonMesh(sphere, opts.token, { outline: 3 });
+      post.position.set(side * width / 2, height / 2, 0);
+      arch.add(post);
+      const knob = toonMesh(sphere, token, { outline: 3 });
       knob.scale.setScalar(0.34);
-      knob.position.set(post.position.x, point.y + height + 0.18, post.position.z);
-      group.add(knob);
+      knob.position.set(side * width / 2, height + 0.15, 0);
+      arch.add(knob);
     }
-    const bar = toonMesh(unitBox, opts.token, { outline: 3 });
-    bar.scale.set(width + 0.7, 0.5, 0.5);
-    bar.position.set(point.x, point.y + height, point.z);
-    group.add(bar);
-    if (opts.bulbs) {
+    const bar = toonMesh(unitBox, token, { outline: 3 });
+    bar.scale.set(width + 0.8, 0.5, 0.5);
+    bar.position.y = height;
+    arch.add(bar);
+    if (bulbs) {
       for (let index = 0; index < 7; index += 1) {
         const bulb = toonMesh(sphere, index % 2 ? 'ink' : 'text', { outline: false });
         bulb.scale.setScalar(0.21);
         const frac = index / 6 - 0.5;
-        bulb.position.set(point.x + frac * width * 0.92, point.y + height, point.z - 0.28);
-        group.add(bulb);
+        bulb.position.set(frac * width * 0.92, height, -0.3);
+        arch.add(bulb);
       }
     }
-    groundRing(point.x, point.y, point.z, opts.token, width / 2 + 0.1);
+    group.add(arch);
   }
 
-  addArch(course.startLine, { token: 'water', width: 8.4, height: 3.8 });
-  // Start line stripe across the track surface.
-  const stripe = toonMesh(unitBox, 'text', { outline: false });
-  stripe.scale.set(11, 0.08, 0.7);
-  stripe.position.set(course.startLine.x, course.startLine.y + 0.04, course.startLine.z);
-  group.add(stripe);
+  addArch(course.samples[course.startLine.index], 'water', false);
   course.checkpoints.forEach((point, index) => {
-    if (index > 0) addArch(point, { token: 'success', width: 7.2, height: 3.5 });
+    if (index > 0) addArch(course.samples[point.index], 'success', false);
   });
-  if (course.finish) {
-    addArch(course.finish, { token: 'accent', width: 8.6, height: 4.3, bulbs: true });
-  }
+  if (course.finish) addArch(course.samples[course.finish.index], 'accent', true);
 
-  // Boost pads with forward chevrons.
-  const chevronGeo = track(new three.ConeGeometry(0.55, 1.1, 4));
-  for (const strip of course.boosts) {
-    const pad = toonMesh(unitBox, 'accent', { outline: 3 });
-    pad.scale.set(strip.hw * 2, 0.12, strip.hd * 2);
-    pad.position.set(strip.x, strip.topY + 0.06, strip.z);
-    group.add(pad);
-    for (let index = 0; index < 3; index += 1) {
-      const chevron = toonMesh(chevronGeo, 'danger', { outline: false });
-      chevron.rotation.x = -Math.PI / 2;
-      chevron.rotation.y = Math.PI / 4;
-      chevron.scale.set(1.55, 1.15, 0.35);
-      const frac = index / 2 - 0.5;
-      chevron.position.set(strip.x, strip.topY + 0.18, strip.z + frac * strip.hd * 1.3);
-      group.add(chevron);
-    }
-  }
+  // Props library 3D kits (pads, strips, bumpers, spinners, moving blocks).
+  const propsFull = propsView(course.propsTemplate, { full: true });
+  const propsKit = createProps3d(course.propsTemplate);
+  group.add(propsKit.object);
 
-  // Bumper poles with a pulsing knob.
-  for (const bumper of course.bumpers) {
-    const base = toonMesh(cylinder, 'stone', { outline: 3 });
-    base.scale.set(bumper.r + 0.18, 0.28, bumper.r + 0.18);
-    base.position.set(bumper.x, bumper.baseY + 0.14, bumper.z);
-    group.add(base);
-    const pole = toonMesh(cylinder, 'accent', { outline: 3 });
-    pole.scale.set(bumper.r * 0.72, 1.05, bumper.r * 0.72);
-    pole.position.set(bumper.x, bumper.baseY + 0.78, bumper.z);
-    group.add(pole);
-    const knob = toonMesh(sphere, 'danger', { outline: 3 });
-    knob.scale.setScalar(bumper.r * 1.05);
-    knob.position.set(bumper.x, bumper.baseY + 1.42, bumper.z);
-    group.add(knob);
-    knobs.push({ mesh: knob, phase: bumper.x * 1.7 + bumper.z });
-  }
-
-  // Spinner poles and rotating bars.
-  for (const spinner of course.spinners) {
-    const baseY = spinner.y - 0.78;
-    const pole = toonMesh(cylinder, 'surface2', { outline: 3 });
-    pole.scale.set(0.3, spinner.y - baseY + 0.3, 0.3);
-    pole.position.set(spinner.x, baseY + (spinner.y - baseY + 0.3) / 2, spinner.z);
-    group.add(pole);
+  // Rotating discs: turning heads with rim teeth and marker balls.
+  const discs = [];
+  for (const disc of course.discs || []) {
     const holder = new three.Group();
-    holder.position.set(spinner.x, spinner.y, spinner.z);
-    const bar = toonMesh(cylinder, 'danger', { outline: 3 });
-    bar.rotation.z = Math.PI / 2;
-    bar.scale.set(spinner.radius, spinner.halfLen * 2, spinner.radius);
-    holder.add(bar);
-    for (const side of [-1, 1]) {
-      const tip = toonMesh(sphere, 'accent', { outline: 3 });
-      tip.scale.setScalar(spinner.radius * 1.5);
-      tip.position.set(side * spinner.halfLen, 0, 0);
-      holder.add(tip);
+    holder.position.set(disc.x, disc.topY - 0.32, disc.z);
+    const head = new three.Group();
+    const top = toonMesh(cylinder, course.theme.pattern === 'metal' ? 'stone' : 'wood', { outline: 3 });
+    top.scale.set(disc.r, 0.32, disc.r);
+    top.position.y = 0.16;
+    head.add(top);
+    const rim = toonMesh(cylinder, 'accent', { outline: false });
+    rim.scale.set(disc.r * 0.82, 0.36, disc.r * 0.82);
+    rim.position.y = 0.18;
+    head.add(rim);
+    for (let tooth = 0; tooth < 10; tooth += 1) {
+      const angle = (tooth / 10) * Math.PI * 2;
+      const block = toonMesh(unitBox, 'stone', { outline: 3 });
+      block.scale.set(0.5, 0.3, 0.5);
+      block.position.set(Math.cos(angle) * disc.r, 0.16, Math.sin(angle) * disc.r);
+      block.rotation.y = -angle;
+      head.add(block);
     }
-    const hub = toonMesh(sphere, 'accent', { outline: 3 });
-    hub.scale.setScalar(spinner.radius * 1.6);
-    holder.add(hub);
+    for (let dot = 0; dot < 4; dot += 1) {
+      const angle = (dot / 4) * Math.PI * 2 + 0.4;
+      const ball = toonMesh(sphere, 'danger', { outline: false });
+      ball.scale.setScalar(0.26);
+      ball.position.set(Math.cos(angle) * disc.r * 0.55, 0.4, Math.sin(angle) * disc.r * 0.55);
+      head.add(ball);
+    }
+    const hub = toonMesh(cylinder, 'ink', { outline: 3 });
+    hub.scale.set(0.4, 0.7, 0.4);
+    hub.position.y = 0.35;
+    head.add(hub);
+    holder.add(head);
+    const stem = toonMesh(cylinder, 'stone', { outline: false });
+    stem.scale.set(0.5, 2.2, 0.5);
+    stem.position.y = -1.2;
+    holder.add(stem);
     group.add(holder);
-    spinners.push({ holder, spinner });
+    discs.push({ head, disc });
   }
 
-  // Ferry platforms: a group at the surface centre, posed by pure time.
-  for (const mover of course.movers) {
-    const ferry = new three.Group();
-    const body = toonMesh(unitBox, darkened('wood', 0.18), { outline: 3 });
-    body.scale.set(mover.w, 1.1, mover.d);
-    body.position.y = -0.62;
-    ferry.add(body);
-    const top = toonMesh(unitBox, 'accent', { outline: 3 });
-    top.scale.set(mover.w, 0.16, mover.d);
-    top.position.y = -0.08;
-    ferry.add(top);
-    for (const side of [-1, 1]) {
-      const lamp = toonMesh(sphere, 'danger', { outline: false });
-      lamp.scale.setScalar(0.2);
-      lamp.position.set(side * (mover.w / 2 - 0.3), 0.12, -mover.d / 2 + 0.4);
-      ferry.add(lamp);
-    }
-    group.add(ferry);
-    ferries.push({ group: ferry, mover });
+  // Seesaw planks over their gaps, on a pivot post.
+  const seesaws = [];
+  for (const plank of course.seesaws || []) {
+    const holder = new three.Group();
+    holder.position.set(plank.x, plank.y, plank.z);
+    holder.rotation.y = Math.atan2(-plank.hx, -plank.hz);
+    const board = toonMesh(unitBox, 'wood', { outline: 3 });
+    board.scale.set(plank.halfW * 2, 0.22, plank.halfLen * 2);
+    holder.add(board);
+    const stripe = toonMesh(unitBox, 'danger', { outline: false });
+    stripe.scale.set(plank.halfW * 2, 0.1, 0.5);
+    stripe.position.y = 0.16;
+    holder.add(stripe);
+    const axle = toonMesh(cylinder, 'ink', { outline: 3 });
+    axle.rotation.z = Math.PI / 2;
+    axle.scale.set(0.22, plank.halfW * 2 + 0.4, 0.22);
+    holder.add(axle);
+    const post = toonMesh(cylinder, 'stone', { outline: 3 });
+    post.scale.set(0.34, 2.4, 0.34);
+    post.position.y = -1.2;
+    holder.add(post);
+    group.add(holder);
+    seesaws.push({ holder, board, plank, stripe });
   }
 
   const decor = addSkyDecor(three, course, { group, track, unitBox, cylinder, sphere });
+  const scenery = decor.scenery || [];
   const clouds = decor.clouds;
   const pennants = decor.pennants;
   const flagHolders = decor.flagHolders;
@@ -370,24 +404,40 @@ export function buildCourse(three, course) {
   /**
    * Pose moving elements for a view time.
    * @param {number} time - Seconds since play started.
+   * @param {Array} [propsRows] - Compact snapshot prop rows.
+   * @param {number} [dt] - Frame time in seconds.
    * @returns {void}
    */
-  function update(time) {
-    for (const ferry of ferries) {
-      const centre = ferryCenterAt(ferry.mover, time);
-      ferry.group.position.set(centre.x, centre.y, centre.z);
+  function update(time, propsRows, dt, viewInfo) {
+    let live = course.propsTemplate;
+    if (propsRows) live = applyPropsView(propsFull, propsRows);
+    propsKit.update(live, time, dt || 1 / 60);
+    for (const item of discs) {
+      item.head.rotation.y = -item.disc.omega * time;
     }
-    for (const spinner of spinners) {
-      spinner.holder.rotation.y = -spinnerAngleAt(spinner.spinner, time);
-    }
-    for (const knob of knobs) {
-      const pulse = 1 + Math.sin(time * 2.4 + knob.phase) * 0.07;
-      const base = knob.mesh.userData.baseScale || knob.mesh.scale.x;
-      knob.mesh.userData.baseScale = base;
-      knob.mesh.scale.setScalar(base * pulse);
+    for (const item of seesaws) {
+      const tilt = seesawAngleAt(item.plank, time);
+      item.board.rotation.z = tilt;
+      item.stripe.rotation.z = tilt;
+      item.stripe.position.y = 0.16;
     }
     for (const cloud of clouds) {
       cloud.group.position.x = cloud.baseX + Math.sin(time * 0.07 + cloud.phase) * 3;
+    }
+    // Fade any scenery that still crosses the camera-to-marble line, so
+    // nothing decorative ever blocks the view of the local marble.
+    if (viewInfo && viewInfo.camPos && viewInfo.localPos) {
+      for (const item of scenery) {
+        const centre = item.group.position;
+        const dist = distToSegment(viewInfo.camPos, viewInfo.localPos, centre);
+        const inner = item.radius * 0.85;
+        const outer = item.radius * 1.9 + 2;
+        let frac = Math.max(0, Math.min(1, (dist - inner) / Math.max(0.1, outer - inner)));
+        frac = frac * frac * (3 - 2 * frac);
+        const opacity = 0.12 + 0.88 * frac;
+        item.group.visible = opacity > 0.05;
+        for (const material of item.materials) material.opacity = opacity;
+      }
     }
     for (const pennant of pennants) {
       pennant.mesh.rotation.x = Math.sin(time * 2.2 + pennant.phase) * 0.22;
@@ -402,6 +452,7 @@ export function buildCourse(three, course) {
    * @returns {void}
    */
   function dispose() {
+    propsKit.dispose();
     for (const geometry of disposables) geometry.dispose();
     for (const material of ownMaterials) material.dispose();
   }

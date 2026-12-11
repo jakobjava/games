@@ -1,7 +1,7 @@
 # Ricochet Tanks
 
-Small cartoon tanks in a maze. Shells bounce off walls, often back at you. One hit
-knocks a tank out. Kind: **skill**. Dimension: **2d**.
+Small cartoon tanks in an arena. Shells bounce off walls, often back at you. Three
+hits knock a tank out. Kind: **skill**. Dimension: **2d**.
 
 - id `tanks`; modes `ffa`, `teams`; players 2-8 (bots fill to 2); `roundSeconds: 180`;
   camera fixed; `showdown: true`; `entities: ['tanks', 'shells']`; `predictSelf` for
