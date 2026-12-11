@@ -17,6 +17,7 @@ import { defaultSettings, updateOlympiad } from '../lobby/state.js';
 import { createSimulation } from '../engine/sim.js';
 import { createOlympiad } from '../olympiad/olympiad.js';
 import { createOlympiadRun } from '../olympiad/run.js';
+import { VOTE_SECONDS } from '../match/transitions.js';
 
 /**
  * Build the parameters handed to the match scene for quick play.
@@ -433,6 +434,8 @@ export function startOlympiad(ctx = {}) {
         gameId: step.gameId, game, mode: step.mode, participants: step.participants,
         teams: step.teams, seed: step.seed, settings,
         myId: ctx.myId, net: ctx.net, room: ctx.room,
+        // Olympiad rounds skip the results card: standings follow the finale.
+        olympiad: true, skipResults: true,
       });
     };
     const voteOffline = async (step) => {
@@ -497,6 +500,7 @@ export function startOlympiad(ctx = {}) {
           ctx.goto('match', {
             gameId: step.gameId, game, mode: step.mode, participants: step.participants,
             teams: step.teams, seed: step.seed, settings, myId: ctx.myId, net, room,
+            olympiad: true, skipResults: true,
             onDone: (result, meta) => {
               if (meta && (meta.left || meta.hostLeft)) {
                 reject(new Error('Olympiad match left'));
@@ -558,8 +562,10 @@ export function startOlympiad(ctx = {}) {
             maybeFinish();
           });
         }
-        // The vote scene lasts 10s; collect stragglers' abstentions after.
-        timer = setTimeout(finish, 10500);
+        // The vote scene lasts 8s (VOTE_SECONDS); collect stragglers'
+        // abstentions when it runs out. maybeFinish above ends the vote
+        // as soon as every human has voted.
+        timer = setTimeout(finish, VOTE_SECONDS * 1000);
         try {
           ctx.goto('vote', {
             options: step.games, participants: step.participants, myId: ctx.myId,

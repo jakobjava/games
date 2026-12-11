@@ -153,6 +153,26 @@ const DEFINITIONS = {
     tone({ type: 'triangle', freq: 392, freqEnd: 370, dur: 0.16, gain: 0.17 });
     tone({ type: 'triangle', freq: 329.63, freqEnd: 300, at: 0.14, dur: 0.2, gain: 0.17 }); return 0.34;
   },
+  drumroll({ tone, noise }) {
+    // A building roll for the finale reveal: soft taps that quicken and
+    // grow over just over a second, over a low drum bed. Kept low and
+    // mellow so it builds tension without drilling.
+    for (let step = 0; step < 14; step += 1) {
+      const at = (step / 14) * 0.95 + (step * step) * 0.002;
+      const gain = 0.05 + (step / 14) * 0.13;
+      noise({ at, dur: 0.05, gain, filterType: 'bandpass', filterFreq: 900, q: 1.1, attack: 0.002 });
+    }
+    tone({ type: 'triangle', freq: 120, freqEnd: 85, dur: 1.15, gain: 0.1, attack: 0.25 });
+    return 1.2;
+  },
+  revealHit({ tone, noise }) {
+    // The winner-lands hit: a deep thump under a bright, short clang.
+    tone({ freq: 150, freqEnd: 45, dur: 0.32, gain: 0.3, attack: 0.003 });
+    tone({ type: 'triangle', freq: 660, freqEnd: 520, dur: 0.16, gain: 0.14, attack: 0.002 });
+    tone({ type: 'triangle', freq: 990, at: 0.03, dur: 0.12, gain: 0.08, attack: 0.002 });
+    noise({ dur: 0.12, gain: 0.1, filterType: 'bandpass', filterFreq: 2400, q: 1.4, attack: 0.002 });
+    return 0.36;
+  },
   // Prop sounds (see src/props/README.md). Short and soft like the rest;
   // the repeating ones stay low, quiet and pitch-varied by the detune.
   propLaunch({ tone }) {

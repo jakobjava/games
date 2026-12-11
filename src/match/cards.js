@@ -259,7 +259,7 @@ export function drawCountdown(r, label, progress = 0, opts = {}) {
  * Draw the results card: places with avatars (happy for the winner group),
  * names and highlights. In teams mode the team order is shown first.
  * @param {object} r - The renderer drawing kit.
- * @param {object} opts - Results, participants or players, teams, mode, alpha and time.
+ * @param {object} opts - Results, participants or players, teams, mode, alpha, time and optional progress (0 to 1) for the countdown bar.
  * @returns {void}
  */
 export function drawResults(r, opts = {}) {
@@ -410,11 +410,26 @@ export function drawResults(r, opts = {}) {
     }
   }
 
-  r.text('Press Space to continue', centreX, panelY + panelHeight - promptHeight + 8, {
+  r.text('Press Space or click to continue', centreX, panelY + panelHeight - promptHeight + 2, {
     size: 24,
     align: 'center',
     baseline: 'top',
     color: palette.textMuted,
     alpha,
   });
+  // Countdown bar under the hint, when the caller passes progress: the
+  // card stays up about four seconds, or until everyone continues.
+  if (typeof opts.progress === 'number' && Number.isFinite(opts.progress)) {
+    const barWidth = panelWidth - padX * 2;
+    const barY = panelY + panelHeight - 20;
+    r.shape.roundRect(panelX + padX, barY, barWidth, 8, 4, {
+      fill: palette.surface2, outline: null, width: 0, alpha,
+    });
+    const filled = barWidth * clamp(opts.progress, 0, 1);
+    if (filled > 0) {
+      r.shape.roundRect(panelX + padX, barY, Math.max(8, filled), 8, 4, {
+        fill: palette.accent, outline: null, width: 0, alpha,
+      });
+    }
+  }
 }

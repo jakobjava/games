@@ -185,7 +185,7 @@ export function drawStandings(r, session) {
       maxWidth: panelWidth - 160,
     });
   }
-  r.text('Press Space to continue', centreX, panelY + panelHeight - 54, {
+  r.text('Press Space or click to continue', centreX, panelY + panelHeight - 54, {
     size: 23, align: 'center', baseline: 'top', color: palette.textMuted,
   });
   drawProgress(r, session, panelX + 44, panelY + panelHeight - 18, panelWidth - 88);

@@ -14,11 +14,18 @@ picked, it gets a design doc in `docs/games/<id>.md`.
 | Blaster Arena (FPS) | skill | 3D | ffa, teams (TDM) | playable (first version; needs an online playtest) |
 | Drift Derby (top-down kart racing) | skill | 2D | ffa, teams | playable |
 | Junk Tower (stack odd objects from a crane, tallest wins) | simple | 2D | ffa, teams | playable |
+| Bean Football | skill | 2D | teams | designed (`docs/games/football.md`) |
+| Thruster Rush (tap-to-thrust space race, the screen follows the leader) | simple | 2D | ffa, teams | designed |
+| Hook Rush (swing race on hooks) | skill | 2D | ffa, teams | designed |
+| Beat Battle (four-lane rhythm game, generated music) | skill | 2D | ffa, teams | designed |
 
 ## Next candidates
 
 | Game | Kind | Dim | Modes | Pitch |
 |---|---|---|---|---|
+| Dodgeball | skill | 3D | teams | Throw, catch (a timed catch brings a teammate back), dodge. A second 3D ball game. |
+| Bean Volley | simple | 2D | ffa, teams | Side view, jump, bump and smash with silly ball physics. |
+| Ice Hockey | skill | 2D | teams | Slippery skating, puck passes, body checks. |
 | Hot Fuse | simple | 2D | ffa | Bomb tag: pass the bomb by touching. The fuse is hidden; the carrier is faster but glows. One player drops out each round. |
 | Ricochet Tanks | skill | 2D | ffa, teams | Small tanks in a maze; bullets bounce off walls (often back at you); shells can be shot out of the air. Good final duel. |
 | Marble Run | skill | 3D | ffa | Roll your marble down a tilting obstacle course; bump others off the track. |

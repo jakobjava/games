@@ -7,7 +7,7 @@ import { createHostSync, createClientSync } from '../net/sync.js';
 import { createRng } from '../engine/rng.js';
 import { emptyInput } from '../engine/input-state.js';
 import { COUNTDOWN_SECONDS } from '../match/cards.js';
-import { playSound, releasePointerLock, resultSound } from './match-helpers.js';
+import { enterFinalePhase, enterResultsPhase } from './match-helpers.js';
 
 /** Seconds a client shows the host-left card before returning to the lobby. */
 export const HOST_LEFT_SECONDS = 2;
@@ -256,21 +256,82 @@ export function startHostLeft(session) {
  */
 export function receiveResults(session, results) {
   if (session.destroyed || session.done || session.phase === 'results'
-    || session.phase === 'host-left' || !results) {
+    || session.phase === 'finale' || session.phase === 'host-left' || !results) {
     return;
   }
-  session.resultsData = results;
-  session.phase = 'results';
-  session.phaseTime = 0;
-  // Free the mouse for the results card; this unlock must not pause.
-  releasePointerLock(session);
-  if (!session.resultsSoundPlayed) {
-    session.resultsSoundPlayed = true;
-    const sound = resultSound(session, session.resultsData);
-    if (sound) {
-      playSound(session, sound);
-    }
+  // The host flags the framework's generic finale on the results it
+  // sends; without the flag the game ran its own finale in its
+  // simulation, so the short results card (or the Olympiad standings)
+  // follows straight away.
+  if (results.finale === 'generic') {
+    enterFinalePhase(session, results);
+  } else {
+    session.resultsData = results;
+    enterResultsPhase(session);
   }
+}
+
+/**
+ * The ids of the session's human participants (bots never continue).
+ * @param {object} session - The match session.
+ * @returns {Array<string>} Human player ids, in participant order.
+ */
+export function humanIds(session) {
+  return ((session && session.participants) || [])
+    .filter((player) => player && !player.isBot && player.id)
+    .map((player) => String(player.id));
+}
+
+/**
+ * Whether every human participant has pressed continue on the results
+ * card (with no humans, always false: the timer decides instead).
+ * @param {object} session - The match session.
+ * @returns {boolean} True when all humans continued.
+ */
+export function allHumansContinued(session) {
+  const humans = humanIds(session);
+  if (humans.length === 0 || !session || !(session.continueIds instanceof Set)) {
+    return false;
+  }
+  return humans.every((id) => session.continueIds.has(id));
+}
+
+/**
+ * Note that a human pressed continue on the results card.
+ * @param {object} session - The match session.
+ * @param {string} playerId - The player who continued.
+ * @returns {boolean} True when that completes the set of humans.
+ */
+export function noteContinue(session, playerId) {
+  if (!session || !playerId) return false;
+  if (!(session.continueIds instanceof Set)) {
+    session.continueIds = new Set();
+  }
+  if (!humanIds(session).includes(String(playerId))) return false;
+  session.continueIds.add(String(playerId));
+  return allHumansContinued(session);
+}
+
+/**
+ * Tell the host that the local player pressed continue on the results
+ * card, so the host can finish as soon as every human has continued.
+ * @param {object} session - The match session (online client side).
+ * @returns {boolean} True when a message was sent.
+ */
+export function sendContinueMessage(session) {
+  const setup = session && session.netSetup;
+  const room = setup && setup.room;
+  if (!setup || setup.isHost || !room || session.continueSent) return false;
+  const message = { playerId: session.myId };
+  if (typeof room.sendToHost === 'function') {
+    room.sendToHost('matchContinue', message);
+  } else if (typeof room.send === 'function' && setup.hostId) {
+    room.send('matchContinue', message, setup.hostId);
+  } else {
+    return false;
+  }
+  session.continueSent = true;
+  return true;
 }
 
 /**
@@ -281,7 +342,8 @@ export function receiveResults(session, results) {
  * @returns {void}
  */
 export function syncNetPhase(session, handlers = {}) {
-  if (!session.netSetup || ['play', 'results', 'host-left'].includes(session.phase)) {
+  if (!session.netSetup
+    || ['play', 'finale', 'results', 'host-left'].includes(session.phase)) {
     return;
   }
   const clock = session.netSetup.clock;
@@ -323,7 +385,7 @@ export function syncNetPhase(session, handlers = {}) {
  * Listen for host changes, shared-state aborts, results and mid-match
  * leaves, and report them through the handlers. Returns unsubscribes.
  * @param {object} session - The match session.
- * @param {object} [handlers] - Optional `onHostLeft()` and `onResults(results)` callbacks.
+ * @param {object} [handlers] - Optional `onHostLeft()`, `onResults(results)` and `onAllContinue()` callbacks.
  * @returns {Array<Function>} Cleanup functions.
  */
 export function attachNetListeners(session, handlers = {}) {
@@ -365,6 +427,15 @@ export function attachNetListeners(session, handlers = {}) {
     return cleanups;
   }
 
+  add(room && typeof room.on === 'function'
+    ? room.on('matchContinue', (data, from) => {
+      const id = (data && data.playerId) || (from && from.id);
+      if (id && noteContinue(session, id)
+        && typeof handlers.onAllContinue === 'function') {
+        handlers.onAllContinue();
+      }
+    })
+    : null);
   add(room && typeof room.on === 'function'
     ? room.on('matchLeave', (data, from) => {
       const id = (data && data.playerId) || (from && from.id);

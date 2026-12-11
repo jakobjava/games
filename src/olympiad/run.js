@@ -31,6 +31,9 @@ import {
   voteWinner,
 } from './run-data.js';
 
+import { transitionBreakdown } from '../match/transitions.js';
+
+export { transitionBreakdown };
 export {
   buildStandings,
   lastHighlights,
@@ -39,6 +42,13 @@ export {
   showdownParticipants,
   showdownWinner,
 } from './run-data.js';
+export {
+  OLYMPIAD_TRANSITION_BUDGET_SECONDS,
+  RESULTS_SECONDS,
+  SHOWDOWN_SECONDS,
+  STANDINGS_SECONDS,
+  VOTE_SECONDS,
+} from '../match/transitions.js';
 
 const MAX_SHOWDOWN_GAMES = 12;
 
@@ -74,6 +84,7 @@ export function createOlympiadRun(options = {}) {
       const step = {
         type: 'vote', state, round: plan.round, rounds: plan.rounds,
         multiplier: plan.multiplier, options: plan.options,
+        transition: transitionBreakdown({ vote: true }),
         games: plan.options.map((id) => findEntry(id) || { id }).filter(Boolean),
         participants: roundPlayers, teams: copyTeams(teams),
       };
@@ -106,6 +117,9 @@ export function createOlympiadRun(options = {}) {
           rows: buildStandings(state, participants, teams),
           previousRows: buildStandings(previousState, participants, teams),
           highlights: lastHighlights(state), ...preview,
+          transition: transitionBreakdown({
+            vote: Boolean(preview.isVote), showdown: showdownPending(state),
+          }),
         });
       }
     }

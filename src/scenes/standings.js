@@ -7,9 +7,7 @@ import { sfx } from '../audio/sfx.js';
 import { buildStandings } from '../olympiad/run.js';
 import { finalStandings } from '../olympiad/olympiad.js';
 import { drawFinal, drawShowdown, drawStandings } from './standings-draw.js';
-
-const STANDINGS_SECONDS = 8;
-const SHOWDOWN_SECONDS = 3.5;
+import { SHOWDOWN_SECONDS, STANDINGS_SECONDS } from '../match/transitions.js';
 const CONFETTI_COLORS = [
   palette.accent, palette.p0, palette.p1, palette.p2, palette.p3,
   palette.p4, palette.p5, palette.p6, palette.p7, palette.success, palette.water,
@@ -163,7 +161,9 @@ export default {
     if (kind === 'showdown') resolveShowdown(session);
     activeSession = session;
 
-    const canContinue = () => kind !== 'final' || session.elapsed >= 0.8;
+    // Space or click continues on every standings screen, once the
+    // entry animation has had a beat so a held key cannot skip it.
+    const canContinue = () => session.elapsed >= 0.7;
     session.onKey = (event) => {
       if (!event || event.code !== 'Space' || !canContinue()) return;
       finishSession(session);

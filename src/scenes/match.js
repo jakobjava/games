@@ -6,11 +6,15 @@ import { createSimulation } from '../engine/sim.js';
 import { createLoop } from '../engine/loop.js';
 import { createHud } from '../match/hud.js';
 import { COUNTDOWN_SECONDS } from '../match/cards.js';
+import {
+  GENERIC_FINALE_SECONDS, RESULTS_SECONDS, shouldSkipResultsCard,
+} from '../match/transitions.js';
+import { gameHasOwnFinale } from '../gfx/finale.js';
 import { createMatchMenu } from './match-menu.js';
 import {
-  copyParticipants, copyTeams, drawPhaseOverlay, interpolatedView, localViewTick,
-  noteViewAfterStep, noteViewBeforeStep, playSound,
-  processGameEvents, releasePointerLock, renderContext, resultSound,
+  copyParticipants, copyTeams, drawPhaseOverlay, enterFinalePhase, enterResultsPhase,
+  interpolatedView, localViewTick, noteViewAfterStep, noteViewBeforeStep, playSound,
+  processGameEvents, releasePointerLock, renderContext, updateFinaleSounds,
 } from './match-helpers.js';
 import {
   attachPointerLockMenu, clear2dFor3d, create3dLayer, destroySession3d,
@@ -20,8 +24,10 @@ import {
   HOST_LEFT_SECONDS,
   applyLeftPlayers,
   attachNetListeners,
+  noteContinue,
   rankLeaversLast,
   receiveResults,
+  sendContinueMessage,
   setupMatchNet,
   startHostLeft,
   syncNetPhase,
@@ -29,7 +35,8 @@ import {
 import { sfx } from '../audio/sfx.js';
 
 const INTRO_SECONDS = 5;
-const RESULTS_SECONDS = 6;
+// The results card lasts RESULTS_SECONDS (about 4 s, see
+// src/match/transitions.js), or is skipped entirely in an Olympiad.
 // Length of each numbered countdown step, matching cards.js.
 const COUNTDOWN_STEP_SECONDS = 1;
 
@@ -96,6 +103,61 @@ function finishSession(session, result, meta) {
   if (typeof onDone === 'function') {
     onDone(result, meta);
   }
+}
+
+/**
+ * Whether the shared app state says this online match is an Olympiad
+ * round (the shared match carries an Olympiad step id), so the results
+ * card is skipped in favour of the standings.
+ * @param {object} params - The match scene parameters.
+ * @param {object|null} netSetup - The net setup for this match, if any.
+ * @returns {boolean} True when the shared match is an Olympiad round.
+ */
+function sharedIsOlympiad(params, netSetup) {
+  const room = (netSetup && netSetup.room) || params.room;
+  if (!room || typeof room.sharedState !== 'function') {
+    return false;
+  }
+  const shared = room.sharedState('app');
+  const state = shared && typeof shared.get === 'function' ? shared.get() : null;
+  const match = state && typeof state === 'object' ? state.match : null;
+  return Boolean(match && (match.olympiadStepId !== undefined || match.olympiad === true));
+}
+
+/**
+ * Continue pressed (Space or click) on the finale or results card.
+ * Offline the local human skips ahead at once; online the host ends the
+ * card once every human continued, and a client tells the host and
+ * moves on locally while the shared scene catches up. The timers in
+ * advancePhase remain the fallback everywhere.
+ * @param {object} session - The match session.
+ * @returns {void}
+ */
+function continueFromResults(session) {
+  if (!session || session.destroyed || session.done) {
+    return;
+  }
+  if (session.phase === 'finale') {
+    if (!session.netSetup) {
+      enterResultsPhase(session);
+    }
+    return;
+  }
+  if (session.phase !== 'results') {
+    return;
+  }
+  if (!session.netSetup) {
+    finishSession(session, session.resultsData);
+    return;
+  }
+  if (session.netSetup.isHost) {
+    if (!session.isParticipant || noteContinue(session, session.myId)) {
+      finishSession(session, session.resultsData);
+    }
+    return;
+  }
+  sendContinueMessage(session);
+  finishSession(session, session.resultsData);
 }
 
 /**
@@ -176,9 +238,17 @@ function advancePhase(session, dt) {
       }
       return;
     }
+    if (session.phase === 'finale') {
+      session.phaseTime += dt;
+      updateFinaleSounds(session);
+      if (session.phaseTime >= session.finaleSeconds) {
+        enterResultsPhase(session);
+      }
+      return;
+    }
     if (session.phase === 'results') {
       session.phaseTime += dt;
-      if (session.phaseTime >= RESULTS_SECONDS) {
+      if (session.phaseTime >= session.resultsSeconds) {
         finishSession(session, session.resultsData);
       }
       return;
@@ -203,11 +273,14 @@ function advancePhase(session, dt) {
     }
   }
 
+  updateFinaleSounds(session);
   if (session.phase === 'intro' && session.phaseTime >= INTRO_SECONDS) {
     startCountdown(session);
   } else if (session.phase === 'countdown' && session.phaseTime >= COUNTDOWN_SECONDS) {
     startPlay(session);
-  } else if (session.phase === 'results' && session.phaseTime >= RESULTS_SECONDS) {
+  } else if (session.phase === 'finale' && session.phaseTime >= session.finaleSeconds) {
+    enterResultsPhase(session);
+  } else if (session.phase === 'results' && session.phaseTime >= session.resultsSeconds) {
     finishSession(session, session.resultsData);
   }
 }
@@ -284,6 +357,12 @@ export default {
       seed: params.seed,
     });
 
+    const skipResults = shouldSkipResultsCard(params) || sharedIsOlympiad(params, netSetup);
+    const resultsSeconds = skipResults
+      ? 0
+      : (Number.isFinite(params.resultsSeconds) && params.resultsSeconds > 0
+        ? params.resultsSeconds
+        : RESULTS_SECONDS);
     const session = {
       game,
       mode,
@@ -316,6 +395,13 @@ export default {
       countdownSoundsPlayed: 0,
       resultsSoundPlayed: false,
       resultsData: null,
+      skipResults,
+      resultsSeconds,
+      finaleSeconds: GENERIC_FINALE_SECONDS,
+      finaleRevealsPlayed: 0,
+      finaleHitPlayed: false,
+      continueIds: new Set(),
+      continueSent: false,
       done: false,
       destroyed: false,
       onSkipKey: null,
@@ -339,6 +425,11 @@ export default {
       for (const cleanup of attachNetListeners(session, {
         onHostLeft: () => startHostLeft(session),
         onResults: (results) => receiveResults(session, results),
+        onAllContinue: () => {
+          if (session.phase === 'results') {
+            finishSession(session, session.resultsData);
+          }
+        },
       })) {
         session.netCleanups.push(cleanup);
       }
@@ -365,16 +456,18 @@ export default {
     startSession3d(session, renderContext(session));
 
     session.onSkipKey = (event) => {
-      // Online phases are timed by the shared start time, never skipped.
-      if (session.destroyed || session.done || session.netSetup
+      // Intro stays synced online (timed by the shared start time);
+      // finale and results continue through continueFromResults, which
+      // keeps every online machine in step.
+      if (session.destroyed || session.done
         || (session.menu && session.menu.isOpen)
-        || !event || event.code !== 'Space') {
+        || !event || event.code !== 'Space' || event.repeat) {
         return;
       }
-      if (session.phase === 'intro') {
+      if (session.phase === 'intro' && !session.netSetup) {
         startCountdown(session);
-      } else if (session.phase === 'results') {
-        finishSession(session, session.resultsData);
+      } else if (session.phase === 'finale' || session.phase === 'results') {
+        continueFromResults(session);
       }
     };
     if (typeof window !== 'undefined') {
@@ -382,12 +475,14 @@ export default {
     }
 
     session.onSkipClick = () => {
-      if (session.destroyed || session.done || session.netSetup
+      if (session.destroyed || session.done
         || (session.menu && session.menu.isOpen)) {
         return;
       }
-      if (session.phase === 'intro') {
+      if (session.phase === 'intro' && !session.netSetup) {
         startCountdown(session);
+      } else if (session.phase === 'finale' || session.phase === 'results') {
+        continueFromResults(session);
       }
     };
     if (app.canvas && typeof app.canvas.addEventListener === 'function') {
@@ -487,20 +582,23 @@ export default {
           if (netSetup) {
             results = rankLeaversLast(results, session.leftOrder);
           }
-          session.resultsData = results;
-          if (netSetup) {
-            netSetup.sync.sendResults(session.resultsData);
-          }
-          session.phase = 'results';
-          session.phaseTime = 0;
-          // Free the mouse for the results card; this unlock must not pause.
-          releasePointerLock(session);
-          if (!session.resultsSoundPlayed) {
-            session.resultsSoundPlayed = true;
-            const sound = resultSound(session, session.resultsData);
-            if (sound) {
-              playSound(session, sound);
+          if (gameHasOwnFinale(game, session.currView)) {
+            // The game already ran its settle and reveal in its own
+            // simulation; only the short results card (or, in an
+            // Olympiad, the standings) follows.
+            session.resultsData = results;
+            if (netSetup) {
+              netSetup.sync.sendResults(session.resultsData);
             }
+            enterResultsPhase(session);
+          } else {
+            // No finale of its own yet: flag the results so online
+            // clients run the same generic finale, then present it.
+            const flagged = { ...results, finale: 'generic' };
+            if (netSetup) {
+              netSetup.sync.sendResults(flagged);
+            }
+            enterFinalePhase(session, flagged);
           }
         }
       },

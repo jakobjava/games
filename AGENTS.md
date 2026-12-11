@@ -108,7 +108,10 @@ every game (see `docs/game-contract.md`):
    Reuse one profile for a series of BiDi captures instead of creating one per shot.
    `/tmp` is small and lives in RAM: never leave screenshots or profiles behind there;
    keep only the screenshots you name in your report, in `/tmp/opencode/`.
-4. Stop every server or browser you started before you finish.
+4. Stop every server or browser you started before you finish, by its own process id
+   (save `$!` when you start it, then `kill <pid>`). Several agents run on the same
+   machine at once: never use `pkill`, `killall`, `fuser -k` or `kill` with a name or
+   pattern, since that can stop another agent's work.
 
 ## 8. Before you finish
 

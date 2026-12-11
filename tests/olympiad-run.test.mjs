@@ -209,6 +209,7 @@ test('startOlympiad drives scenes through goto and returns to the lobby', async 
   lobby.olympiad.rounds = 2;
   lobby = syncAssignments(setBotFillTo(lobby, 4), ['local-player']);
   const scenes = [];
+  const matchParams = [];
   let finalKind = null;
   let doneState = null;
   const started = await startOlympiad({
@@ -221,6 +222,7 @@ test('startOlympiad drives scenes through goto and returns to the lobby', async 
     goto: (name, params) => {
       scenes.push(name);
       if (name === 'match') {
+        matchParams.push(params);
         const ids = params.participants.map((p) => p.id);
         params.onDone({ ranking: ids.map((id) => [id]) });
       } else if (name === 'standings') {
@@ -233,6 +235,12 @@ test('startOlympiad drives scenes through goto and returns to the lobby', async 
   });
   assert.equal(started, true);
   assert.deepEqual(scenes, ['match', 'standings', 'match', 'standings', 'lobby']);
+  // Every Olympiad match carries the flag that skips the results card.
+  assert.equal(matchParams.length, 2);
+  for (const params of matchParams) {
+    assert.equal(params.olympiad, true);
+    assert.equal(params.skipResults, true);
+  }
   assert.equal(finalKind, 'final');
   assert.equal(doneState.current, 2);
   assert.equal(doneState.played.length, 2);
@@ -288,6 +296,128 @@ test('startOlympiad forwards lobby filters to the run', async () => {
   assert.deepEqual(playedGames, ['beta', 'beta']);
   assert.deepEqual(doneState.played, ['beta', 'beta']);
   assert.deepEqual(doneState.settings.filters, { dimension: '3d', kind: 'skill' });
+});
+
+/**
+ * Build a fake online room for startOlympiad: shared app state in
+ * memory, message handlers recorded so tests can deliver votes.
+ * @returns {object} The fake room, with its handler and shared-state accessors.
+ */
+function fakeOnlineRoom() {
+  const handlers = new Map();
+  let shared = null;
+  const sharedHandle = {
+    get: () => shared,
+    set: (value) => { shared = value; },
+    onChange: () => () => {},
+  };
+  return {
+    hostId: 'local-player',
+    players: [{ id: 'local-player' }, { id: 'other' }],
+    sharedState: () => sharedHandle,
+    on: (type, fn) => {
+      handlers.set(type, fn);
+      return () => { handlers.delete(type); };
+    },
+    send: () => {},
+    sendToHost: () => {},
+    handler: (type) => handlers.get(type),
+    sharedNow: () => shared,
+  };
+}
+
+/**
+ * Start a one-round online vote Olympiad with a fake room and goto fake.
+ * @returns {object} The room, captured scenes/params and the run promise.
+ */
+function startOnlineVoteOlympiad() {
+  const fakeGame = (id) => ({
+    id, title: id, tagline: 'Fake.', modes: ['ffa'], players: { min: 2, max: 8 },
+    roundSeconds: 60, showdown: false, settings: [],
+  });
+  const games = ['alpha', 'beta', 'gamma'].map((id) => ({
+    id, title: id, tagline: 'Fake.', modes: ['ffa'], players: { min: 2, max: 8 },
+    load: async () => ({ default: fakeGame(id) }),
+  }));
+  let lobby = createLobbyState(games);
+  lobby = updateOlympiad({ ...lobby, view: 'olympiad' }, {
+    type: 'solo', gameChoice: 'vote', rounds: 5, showdown: false,
+  });
+  lobby.olympiad.rounds = 1;
+  lobby = syncAssignments(setBotFillTo(lobby, 4), ['local-player', 'other']);
+  const room = fakeOnlineRoom();
+  const seen = { vote: null, matches: [] };
+  const promise = startOlympiad({
+    lobby,
+    humans: [{ id: 'local-player', name: 'You' }, { id: 'other', name: 'Other' }],
+    games,
+    seed: 11,
+    myId: 'local-player',
+    room,
+    clock: { hostNow: () => 1000 },
+    goto: (name, params) => {
+      if (name === 'vote') {
+        seen.vote = params;
+      } else if (name === 'match') {
+        seen.matches.push(params);
+        const ids = params.participants.map((p) => p.id);
+        params.onDone({ ranking: ids.map((id) => [id]) });
+      } else if (name === 'standings') {
+        params.onDone();
+      }
+    },
+  });
+  return { room, seen, promise };
+}
+
+/**
+ * Let queued microtasks (the fake catalog loads and run driver) settle.
+ * @returns {Promise<void>} Resolves when the flush loop ends.
+ */
+async function flushMicrotasks() {
+  for (let i = 0; i < 60; i += 1) await Promise.resolve();
+}
+
+test('online Olympiad vote ends early once every human voted', async () => {
+  const { room, seen, promise } = startOnlineVoteOlympiad();
+  await flushMicrotasks();
+  assert.ok(seen.vote, 'vote scene shown');
+  assert.equal(seen.matches.length, 0);
+  const choice = seen.vote.options[0].id;
+  seen.vote.onVote(choice);
+  await flushMicrotasks();
+  assert.equal(seen.matches.length, 0, 'still waiting for the other human');
+  const stepId = room.sharedNow()?.olympiad?.stepId;
+  room.handler('olympiadVote')(
+    { playerId: 'other', gameId: choice, stepId },
+    { id: 'other' },
+  );
+  await flushMicrotasks();
+  assert.equal(seen.matches.length, 1, 'match starts without waiting out the vote');
+  assert.equal(seen.matches[0].olympiad, true);
+  assert.equal(seen.matches[0].skipResults, true);
+  assert.equal(await promise, true);
+});
+
+test('online Olympiad vote falls back after 8 seconds when a human abstains', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const { seen, promise } = startOnlineVoteOlympiad();
+    await flushMicrotasks();
+    assert.ok(seen.vote, 'vote scene shown');
+    seen.vote.onVote(seen.vote.options[0].id);
+    await flushMicrotasks();
+    t.mock.timers.tick(7999);
+    await flushMicrotasks();
+    assert.equal(seen.matches.length, 0, 'vote still open just before 8 s');
+    t.mock.timers.tick(1);
+    await flushMicrotasks();
+    assert.equal(seen.matches.length, 1, 'vote resolved by the 8 s fallback');
+    assert.equal(seen.matches[0].olympiad, true);
+    assert.equal(await promise, true);
+  } finally {
+    t.mock.timers.reset();
+  }
 });
 
 test('solo olympiad shortcut parses autoplay and stage flags', () => {
