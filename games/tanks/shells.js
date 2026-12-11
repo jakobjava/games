@@ -11,17 +11,17 @@ import { damageProp, teleporterExit } from '../../src/props/index.js';
 import { castShellPath, closestBetweenPaths } from './path.js';
 import { rayShellBlockers } from './raycast.js';
 import { TANK_RADIUS, turnToward } from './movement.js';
-import { detonateMines, knockOutTank, MINE_RADIUS, layMine } from './combat.js';
+import { damageTank, detonateMines, MINE_RADIUS, layMine, SHELL_DAMAGE } from './combat.js';
 import {
   grantDrop, MISSILE_MAX_AGE, MISSILE_RANGE, MISSILE_SPEED, MISSILE_TURN_HOMING,
   MISSILE_TURN_LOCK, MISSILE_LOCK_SECONDS, TRIPLE_SPREAD,
 } from './powerups.js';
 import { playerName } from './results.js';
 
-export const SHELL_SPEED = 520;
+export const SHELL_SPEED = 380;
 export const SHELL_RADIUS = 7;
 export const SHELL_MAX_BOUNCES = 3;
-export const FIRE_COOLDOWN = 1;
+export const FIRE_COOLDOWN = 1.15;
 export const RELOAD_SECONDS = FIRE_COOLDOWN;
 export const MAX_SHELLS_PER_PLAYER = 2;
 export const MAX_TRIPLE_SHELLS_PER_PLAYER = 3;
@@ -473,7 +473,12 @@ export function advanceShells(state, ctx) {
     } else if (hit.kind === 'tank') {
       const victim = state.tanks.find((tank) => tank.id === hit.id);
       if (victim && victim.alive) {
-        knockOutTank(state, victim, shell.ownerId, shell.kind === 'missile' ? 'missile' : 'shell', hit.x, hit.y, ctx);
+        const speed = Math.hypot(shell.vx, shell.vy) || 1;
+        damageTank(state, victim, shell.ownerId, shell.kind === 'missile' ? 'missile' : 'shell', hit.x, hit.y, ctx, {
+          damage: SHELL_DAMAGE,
+          kx: (shell.vx / speed) * 260,
+          ky: (shell.vy / speed) * 260,
+        });
       }
     } else if (hit.kind === 'mine') {
       const mine = (state.mines || []).find((entry) => entry.id === hit.id);

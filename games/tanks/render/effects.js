@@ -225,8 +225,28 @@ export function onTanksEvent(r, event, ctx) {
     return;
   }
 
+  if (event.type === 'blocked') {
+    playAt('bounce', data.x, data.y, ctx, { volume: 0.4, pitch: 1.3 });
+    burstAt(r, data.x, data.y, {
+      count: 6,
+      colors: [palette.text, palette.props.bounce],
+      shape: 'spark',
+      speed: [120, 260],
+      size: [3, 6],
+      life: [0.15, 0.3],
+    });
+    return;
+  }
+
   if (event.type === 'hit') {
     const color = colorOf(ctx, data.byId);
+    if (ctx && ctx.myId && data.playerId === ctx.myId) {
+      playAt('hit', data.x, data.y, ctx, {
+        volume: 0.6, pitch: (data.damage || 1) >= 2 ? 0.8 : 1.1,
+      });
+    } else if (ctx && ctx.myId && data.byId === ctx.myId) {
+      playAt('hitConfirm', data.x, data.y, ctx, { volume: 0.35 });
+    }
     burstAt(r, data.x, data.y, {
       count: 10,
       colors: [palette.accent, palette.text, color],

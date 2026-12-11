@@ -1,8 +1,9 @@
 # Ricochet Tanks
 
 Small cartoon tanks in designed arenas. Shells bounce off walls, often
-back at you. One hit knocks a tank out, so aiming around corners is half
-the game and the other half is not standing where your own shell lands.
+back at you. Every tank has three hit points, so aiming around corners
+is half the game and the other half is not standing where your own
+shell lands — or holding your nerve at one pip left.
 
 ## Goal
 
@@ -50,14 +51,14 @@ in every game:
   spill a power-up to the nearest tank besides).
 - **Explosive barrels** light a sputtering fuse when shot, then blow
   up with a chain reaction between neighbours. Standing in the blast
-  knocks you out; whoever lit it gets the credit.
+  takes two hit points; whoever lit it gets the credit.
 - **Switches and gates**: driving over (or shooting) a switch opens
   its gate for a while, then it closes again.
 - **Mirror walls** reflect shells perfectly without spending bounce
   budget, and **bumpers** bounce shells and shove tanks.
 - **Conveyors** carry idle tanks along the belt; driving against one
   is a fight you mostly lose. **Mud** slows driving to a crawl.
-- **Pickup pedestals** in the middle of the action offer four
+- **Pickup pedestals** in the middle of the action offer five
   power-ups (below), respawning after a while.
 
 ## Power-ups
@@ -71,27 +72,37 @@ in every game:
   lock brackets and a closing ring, plus a feed warning — then steers
   firmly after a short lock-on moment. Walls stop it, and breaking
   line of sight stops the steering, so keep cover between you and it.
+- **Health**: repairs one hit point (the green cross on some
+  pedestals and in some crates). Useless at full health for bots,
+  who skip it then.
 
 ## Rules
 
 - A match is a series of rounds. Tanks spawn spread around the
   perimeter, opposite-ish corners first, facing the centre.
-- A round ends when one tank (or one team) remains, or after 30 s. On
+- A round ends when one tank (or one team) remains, or after 60 s. On
   timeout the leader wins the round: most knockouts that round in
   free-for-all, then most tanks alive and most team knockouts in
   teams. A tie awards no win. There is a 2.5 s break between rounds.
-- **Sudden death**: at 15 s a warning appears; at 19 s the arena
+- **Sudden death**: at 38 s a warning appears; at 45 s the arena
   starts shrinking toward the centre. The safe ground is rimmed in
   danger red, and a tank that stays outside it for over a second is
   knocked out. Nobody gets to camp a stalemate until the timer.
-- One hit of any kind knocks a tank out for the rest of the round,
-  unless a shield soaks it.
-- Shells fly at 520 px/s and bounce off walls up to 3 times, then
+- Every tank has **3 hit points**, shown as three pips above the
+  tank (yours always, others once hurt) and in the HUD status bar.
+  A shell takes 1 pip, a mine or barrel blast takes 2. A landed hit
+  flashes white, knocks the tank back, and grants 0.6 s of
+  invulnerability (the tank blinks at 2 flashes a second). A tank
+  at zero is knocked out for the rest of the round. The shield
+  power-up still soaks one whole hit before any pip is lost.
+- Tanks spawn under a **2 s spawn shield** (a bubble): hits landing
+  in the first volley are blocked, so nobody dies before moving.
+- Shells fly at 380 px/s and bounce off walls up to 3 times, then
   fizzle at the next wall. Mirror walls reflect without spending that
   budget. Shells destroy each other on contact. A shell hits any
   tank, including your own and your teammates', once it has left your
   barrel.
-- Firing takes about 1 s to reload between shots, and at most 2 of
+- Firing takes about 1.15 s to reload between shots, and at most 2 of
   your own shells may be alive at once. The barrel recoils, a ring
   around the turret fills as the reload runs, and your own tank
   clicks softly when loaded (the HUD fire bar fills the same way;
@@ -99,9 +110,9 @@ in every game:
   exception that stays special: its three-shell volley still fits
   under its own cap of 3, fired together in one reload or not at all.
 - Mines arm after 1 s, explode on touch when armed or when shot at any
-  time, and chain-detonate nearby mines and barrels. The blast knocks
-  out every tank in it, owner included. The mine's owner is credited
-  with the knockouts.
+  time, and chain-detonate nearby mines and barrels. The blast takes
+  two hit points from every tank in it, owner included, and shoves
+  them away. The mine's owner is credited with the knockouts.
 - Ranking is by round wins, then knockouts, then fewer deaths. Teams
   rank by team round wins, then team knockouts, then team deaths.
   Bonus is +2 per knockout, capped at 20.
@@ -118,7 +129,7 @@ in every game:
 |---|---|
 | move | Drive twin-stick style: WASD moves in that direction at up to 270 px/s; the hull turns smoothly toward it. |
 | aim | Turret follows the mouse, turning at up to 10 rad/s. |
-| primary | Fire a shell. About 1 s reload between shots and at most 2 of your shells alive at once (triple shot fires 3 together under a cap of 3). Holding fire keeps shooting as the reload and the cap allow. |
+| primary | Fire a shell. About 1.15 s reload between shots and at most 2 of your shells alive at once (triple shot fires 3 together under a cap of 3). Holding fire keeps shooting as the reload and the cap allow. |
 | secondary | Lay a mine at your tank. At most 2 live mines, 0.4 s between lays. |
 
 ## Scoring
@@ -141,10 +152,17 @@ They also respect the reload instead of spending it: a bot only
 fires when its cast shot clears the difficulty's score bar (a real
 direct or banked hit, a mine or barrel beside an enemy, a switch),
 and ordinary shots then wait out a patience pause after the reload
-before leaving the barrel — excellent casts (score 95+) go as soon
+before leaving the barrel — excellent casts (score 98+) go as soon
 as the barrel loads. While the barrel reloads they use the second
 to reposition: strafing in their preferred range and slipping
 behind cover with the enemy watching, on top of dodging.
+
+Bots value hit points. On one pip a bot breaks away from its target
+(or detours to a health pack) instead of closing in, and target
+choice presses hurt enemies — harder difficulties weight a
+low-health enemy much more heavily. Mine and barrel shots score
+higher against enemies they can finish (two damage kills at two
+pips or fewer).
 
 They understand the props, each at its difficulty's level:
 
@@ -170,9 +188,9 @@ not there.
 
 | Difficulty | Reaction | Aim noise | Shot planning | Patience after reload |
 |---|---|---|---|---|
-| easy | 0.45 s | +/-10 degrees | Direct shots only, poor target lead, dodges rarely. | None: fires when loaded if the cast hits. |
-| normal | 0.27 s | +/-4 degrees | Direct and one-bounce shots, leads targets partly. | About 1.25 s on ordinary shots. |
-| hard | 0.15 s | +/-1.5 degrees | Direct, one-bounce and swept multi-bounce shots, reliable dodging. | About 1.75 s unless the cast scores 95+. |
+| easy | 0.45 s | +/-10 degrees | Direct shots only, poor target lead, dodges rarely. | About 0.5 s on ordinary shots. |
+| normal | 0.27 s | +/-4 degrees | Direct and one-bounce shots, leads targets partly. | About 2.6 s on ordinary shots. |
+| hard | 0.15 s | +/-1.5 degrees | Direct, one-bounce and swept multi-bounce shots, reliable dodging. | About 3.1 s unless the cast scores 98+. |
 
 Bots re-plan on their reaction timer and act on that snapshot in
 between, so the delay is real.
@@ -190,11 +208,13 @@ between, so the delay is real.
 - `path.js`: shell path casting against walls, diagonals, pillars,
   mirrors, gates, bumpers, crates and portal warps, shared by shell
   flight and bot aim planning.
-- `shells.js`: firing with the 1 s reload and shell caps (triple
+- `shells.js`: firing with the 1.15 s reload and shell caps (triple
   shot, homing missiles), the once-only loaded event when a reload
   finishes, shell flight, bounces, portal warps, fizzles and clashes.
-- `combat.js`: knockouts and shields, mines, barrel explosions and
-  chain credits, crate drops. `powerups.js`: the four pedestal items.
+- `combat.js`: damage and hit points, shields and the spawn shield,
+  post-hit invulnerability, knockback, mines, barrel explosions and
+  chain credits, crate drops. `powerups.js`: the five pedestal items
+  (health repairs one pip; shield still soaks one whole hit).
 - `rounds.js`: arena picking per round, elimination and timeout
   decisions, sudden-death shrinking, breaks, and match ending.
 - `aiming.js`, `bot.js` and `bot-move.js`: shot search, target choice,
@@ -203,16 +223,18 @@ between, so the delay is real.
 - `render/`: `arena.js` (floor, wall blocks, low slabs, diagonals,
   pillars, shrink zone, and the rebuilt arena props), `tanks.js`
   (treads, hulls, turrets with recoil and reload rings, drivers,
-  wrecks, shield rings and homing lock warnings), `projectiles.js`
-  (shell and missile trails, blinking mines), `hud.js` (round wins,
-  round pill with sudden-death states, the fire bar on the same 1 s
-  reload as the barrel ring, local power-up chips, announcements),
-  `effects.js` (event sounds via the props FX including the own-only
-  reload-done click, particles and shake) and `state.js`
+  wrecks, health pips, shield and spawn-shield bubbles, homing lock
+  warnings), `projectiles.js` (shell and missile trails, blinking
+  mines), `hud.js` (round wins, round pill with sudden-death states,
+  your health pips and the fire bar on the same 1.15 s reload as the
+  barrel ring, local power-up chips, announcements), `effects.js`
+  (event sounds via the props FX including the own-only reload-done
+  click and hit feedback, particles and shake) and `state.js`
   (render-only trails, recoil, reload-glow and hit marks).
 - The view carries the arena key `[id, variant, flip]`, compact prop
   rows from the props library, the shrink zone when sudden death is
   live, per-tank position, velocity, angles, cooldown, own live
-  shell count, mine count and any active power timers (short field
-  names, only while active), plus shells and mines as bare positions
-  (missiles add their lock target and lock fraction).
+  shell count, hit points, mine count and any active power, spawn
+  shield or invulnerability timers (short field names, only while
+  active), plus shells and mines as bare positions (missiles add
+  their lock target and lock fraction).

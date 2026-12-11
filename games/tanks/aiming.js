@@ -92,6 +92,7 @@ export function scoreAngle(state, me, ctx, angle, maxBounces) {
     }
     let enemyInBlast = false;
     let friendlyInBlast = false;
+    let weakestEnemyHp = Infinity;
     for (const tank of state.tanks || []) {
       if (!tank.alive) {
         continue;
@@ -103,6 +104,8 @@ export function scoreAngle(state, me, ctx, angle, maxBounces) {
         friendlyInBlast = true;
       } else if (isEnemyTank(me, tank, ctx)) {
         enemyInBlast = true;
+        weakestEnemyHp = Math.min(weakestEnemyHp,
+          typeof tank.hp === 'number' ? tank.hp : 3);
       } else {
         friendlyInBlast = true;
       }
@@ -111,7 +114,9 @@ export function scoreAngle(state, me, ctx, angle, maxBounces) {
       return { score: -900, kind: 'mine', hit: cast.hit, closest };
     }
     if (enemyInBlast) {
-      return { score: 75 - cast.hit.dist * 0.01, kind: 'mine', hit: cast.hit, closest };
+      // A mine blast deals two: against a hurt enemy it can finish.
+      const base = weakestEnemyHp <= 2 ? 92 : 75;
+      return { score: base - cast.hit.dist * 0.01, kind: 'mine', hit: cast.hit, closest };
     }
     return { score: 10, kind: 'mine', hit: cast.hit, closest };
   }
@@ -123,6 +128,7 @@ export function scoreAngle(state, me, ctx, angle, maxBounces) {
     const blast = barrel.blastRadius || 175;
     let enemyInBlast = false;
     let friendlyInBlast = false;
+    let weakestEnemyHp = Infinity;
     for (const tank of state.tanks || []) {
       if (!tank.alive) {
         continue;
@@ -134,13 +140,17 @@ export function scoreAngle(state, me, ctx, angle, maxBounces) {
         friendlyInBlast = true;
       } else {
         enemyInBlast = true;
+        weakestEnemyHp = Math.min(weakestEnemyHp,
+          typeof tank.hp === 'number' ? tank.hp : 3);
       }
     }
     if (friendlyInBlast) {
       return { score: -900, kind: 'barrel', hit: cast.hit, closest };
     }
     if (enemyInBlast) {
-      return { score: 88 - cast.hit.dist * 0.008, kind: 'barrel', hit: cast.hit, closest };
+      // A barrel blast deals two: against a hurt enemy it can finish.
+      const base = weakestEnemyHp <= 2 ? 94 : 88;
+      return { score: base - cast.hit.dist * 0.008, kind: 'barrel', hit: cast.hit, closest };
     }
     return { score: -40, kind: 'barrel', hit: cast.hit, closest };
   }

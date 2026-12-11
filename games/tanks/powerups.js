@@ -1,9 +1,11 @@
-// Tank power-ups from pickup pedestals. Four items, all short and fair:
+// Tank power-ups from pickup pedestals. Five items, all short and fair:
 // triple shot (three shells in a spread for a few seconds), shield (soaks
-// one hit), speed (faster driving) and a homing missile charge (the next
-// shot homes with a visible lock warning, and walls still stop it).
+// one hit), speed (faster driving), a homing missile charge (the next
+// shot homes with a visible lock warning, and walls still stop it),
+// and health (repairs one hit point).
 
 import { playerName } from './results.js';
+import { MAX_TANK_HP } from './movement.js';
 
 export const TRIPLE_SECONDS = 8;
 export const TRIPLE_SPREAD = 0.21;
@@ -23,6 +25,7 @@ export const POWERUP_FEED = {
   shield: 'a shield',
   speed: 'a speed boost',
   homing: 'a homing missile',
+  health: 'a health pack',
 };
 
 /**
@@ -88,6 +91,9 @@ export function applyPowerUp(state, tank, item, ctx) {
     tank.speedUntil = now + SPEED_SECONDS;
   } else if (item === 'homing') {
     tank.homing = true;
+  } else if (item === 'health') {
+    const hp = typeof tank.hp === 'number' ? tank.hp : MAX_TANK_HP;
+    tank.hp = Math.min(MAX_TANK_HP, hp + 1);
   }
   ctx.emit('powerup', { playerId: tank.id, item, x: tank.x, y: tank.y });
   ctx.emit('feed', { text: `${playerName(ctx, tank.id)} grabbed ${POWERUP_FEED[item]}.` });

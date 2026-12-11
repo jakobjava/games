@@ -7,7 +7,7 @@ import { alpha, colorFor, palette, shade, tint } from '../../../src/gfx/palette.
 import { SLOT_SYMBOLS } from '../../../src/gfx/palette.js';
 import { drawSymbol } from '../../../src/gfx/avatar.js';
 import { clamp } from '../../../src/engine/math.js';
-import { TANK_RADIUS } from '../movement.js';
+import { MAX_TANK_HP, TANK_RADIUS } from '../movement.js';
 import { RELOAD_SECONDS } from '../shells.js';
 import {
   effectDue, firePulse, hitPulse, reloadGlowPulse, tankVisual,
@@ -301,7 +301,8 @@ function drawTank(r, tank, ctx, time, missiles) {
     r.youMarker(tank.x, tank.y + MARKER_Y, { scale: MARKER_SCALE, time });
   }
 
-  if (!wreck && typeof tank.sh === 'number' && tank.sh > 0) {
+  if (!wreck && ((typeof tank.sh === 'number' && tank.sh > 0)
+    || (typeof tank.ss === 'number' && tank.ss > 0))) {
     const pulse = 0.55 + 0.3 * Math.sin(time * 4 + slotPhase);
     r.shape.circle(tank.x, tank.y, 42, {
       fill: null,
@@ -314,6 +315,15 @@ function drawTank(r, tank, ctx, time, missiles) {
       width: 2,
     });
   }
+  if (!wreck && typeof tank.inv === 'number' && tank.inv > 0) {
+    // Post-hit invulnerability blinks at 2 flashes a second.
+    const blink = 0.5 + 0.5 * Math.sin(time * Math.PI * 4);
+    r.shape.circle(tank.x, tank.y, 36, {
+      fill: null,
+      outline: alpha(palette.text, 0.15 + 0.4 * blink),
+      width: 3,
+    });
+  }
   if (!wreck && missiles) {
     for (const missile of missiles) {
       if (missile.targetId === tank.id) {
@@ -322,13 +332,28 @@ function drawTank(r, tank, ctx, time, missiles) {
     }
   }
   if (!wreck) {
+    const hp = typeof tank.hp === 'number' ? tank.hp : MAX_TANK_HP;
+    const showHp = hp < MAX_TANK_HP || isMine;
+    if (showHp) {
+      for (let index = 0; index < MAX_TANK_HP; index += 1) {
+        const pipX = tank.x + (index - (MAX_TANK_HP - 1) / 2) * 15;
+        const alive = index < hp;
+        r.shape.circle(pipX, tank.y - 44, 5, {
+          fill: alive
+            ? (hp === 1 ? palette.danger : palette.success)
+            : alpha(palette.ink, 0.55),
+          outline: palette.ink, width: 2,
+        });
+      }
+    }
     const pips = [];
     if (typeof tank.tr === 'number' && tank.tr > 0) pips.push(palette.accent);
     if (typeof tank.bo === 'number' && tank.bo > 0) pips.push(palette.props.movement);
     if (tank.hm) pips.push(palette.danger);
+    const pipY = showHp ? -64 : -46;
     pips.forEach((pip, index) => {
       const pipX = tank.x + (index - (pips.length - 1) / 2) * 18;
-      r.shape.circle(pipX, tank.y - 46, 5, {
+      r.shape.circle(pipX, tank.y + pipY, 5, {
         fill: pip, outline: palette.ink, width: 2,
       });
     });
@@ -383,6 +408,14 @@ function drawTank(r, tank, ctx, time, missiles) {
     } else if (firing > 0.45) {
       expression = 'determined';
     }
+    if (pulse > 0) {
+      r.shape.circle(tank.x, tank.y, 32, {
+        fill: alpha(palette.text, pulse * 0.32), outline: null, width: 0,
+      });
+    }
+    const invBlink = typeof tank.inv === 'number' && tank.inv > 0
+      ? 0.6 + 0.35 * Math.sin(time * Math.PI * 4)
+      : 1;
     // The upright driver sits beside the barrel, in screen space like
     // the racing karts, so the shared avatar stays readable and clear
     // of the turret line whichever way the guns point.
@@ -398,6 +431,7 @@ function drawTank(r, tank, ctx, time, missiles) {
       expression,
       scale: AVATAR_SCALE,
       squash,
+      alpha: invBlink,
       tilt: clamp(perpVelocity * 0.0005, -0.12, 0.12),
       highlight: isMine ? 'accent' : undefined,
       time: time + slotPhase,

@@ -9,6 +9,7 @@ import { drawSymbol } from '../../../src/gfx/avatar.js';
 import { clamp } from '../../../src/engine/math.js';
 import { BETWEEN_SECONDS, ROUND_TIME_LIMIT } from '../rounds.js';
 import { RELOAD_SECONDS } from '../shells.js';
+import { MAX_TANK_HP } from '../movement.js';
 import { roundAnnouncement, shrinkAnnouncement } from './state.js';
 
 const PANEL_X = 20;
@@ -269,7 +270,7 @@ function drawLocalStatus(r, view, ctx) {
     (total, chip) => total + measureText(r, chip.label, { size: 19, weight: 800 }) + 34,
     0,
   );
-  const width = Math.max(430, chips.length > 0 ? chipsWidth + 52 : 430);
+  const width = Math.max(480, chips.length > 0 ? chipsWidth + 52 : 480);
   const height = chips.length > 0 ? 88 : 52;
   const x = centreX - width / 2;
   const y = rect.y + rect.h - height - 12;
@@ -279,9 +280,18 @@ function drawLocalStatus(r, view, ctx) {
   });
 
   const centerY = y + (chips.length > 0 ? 27 : height / 2);
-  r.shape.circle(x + 28, centerY, 11, {
+  r.shape.circle(x + 24, centerY, 11, {
     fill: color, outline: palette.ink, width: 2,
   });
+  const myHp = typeof mine.hp === 'number' ? mine.hp : MAX_TANK_HP;
+  for (let index = 0; index < MAX_TANK_HP; index += 1) {
+    r.shape.circle(x + 52 + index * 19, centerY, 6.5, {
+      fill: index < myHp
+        ? (myHp === 1 ? palette.danger : palette.success)
+        : alpha(palette.ink, 0.55),
+      outline: palette.ink, width: 2,
+    });
+  }
 
   if (mine.out) {
     r.text('Knocked out', centreX, centerY, {
@@ -291,12 +301,12 @@ function drawLocalStatus(r, view, ctx) {
     return;
   }
 
-  r.text('Fire', x + 52, centerY, {
+  r.text('Fire', x + 112, centerY, {
     size: 20, weight: 800, align: 'left', baseline: 'middle',
     color: palette.textMuted,
   });
-  const barX = x + 104;
-  const barWidth = 118;
+  const barX = x + 158;
+  const barWidth = 108;
   const barY = centerY - 6;
   const cooldown = typeof mine.cd === 'number' ? mine.cd : 0;
   const reloading = cooldown > 0;
@@ -312,13 +322,13 @@ function drawLocalStatus(r, view, ctx) {
     outline: null, width: 0,
   });
 
-  r.text('Mines', x + 248, centerY, {
+  r.text('Mines', x + 284, centerY, {
     size: 20, weight: 800, align: 'left', baseline: 'middle',
     color: palette.textMuted,
   });
   const laid = typeof mine.mines === 'number' ? mine.mines : 0;
   for (let index = 0; index < 2; index += 1) {
-    r.shape.circle(x + 322 + index * 30, centerY, 10, {
+    r.shape.circle(x + 358 + index * 30, centerY, 10, {
       fill: index < laid ? palette.danger : palette.surface2,
       outline: palette.ink,
       width: 2,

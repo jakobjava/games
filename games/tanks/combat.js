@@ -1,15 +1,24 @@
-// Knockouts, mines and explosions. One hit of any kind knocks a tank out.
+// Damage, knockouts, mines and explosions. Tanks have three hit
+// points: a shell takes one, a mine or barrel blast takes two. A
+// landed hit knocks the tank back and protects it for a short beat,
+// a shield power-up soaks one hit whole, and the shrinking arena
+// still takes a tank out outright.
 
 import { damageProp } from '../../src/props/index.js';
 import { playerName, statsFor } from './results.js';
 import { grantDrop, shieldActive } from './powerups.js';
-import { TANK_RADIUS } from './movement.js';
+import { MAX_TANK_HP, TANK_RADIUS } from './movement.js';
 
 export const MINE_RADIUS = 14;
 export const MINE_ARM_SECONDS = 1;
 export const MINE_BLAST_RADIUS = 95;
 export const MAX_MINES_PER_PLAYER = 2;
 export const MINE_COOLDOWN = 0.4;
+export const SHELL_DAMAGE = 1;
+export const MINE_DAMAGE = 2;
+export const BARREL_DAMAGE = 2;
+export const HIT_INVULN_SECONDS = 0.6;
+export const SPAWN_SHIELD_SECONDS = 2;
 
 /**
  * Feed line for a knockout.
@@ -66,29 +75,88 @@ function knockoutFeed(ctx, victimId, byId, cause) {
 }
 
 /**
- * Knock a tank out: credit the killer, update stats and emit events.
+ * Seconds of spawn-shield protection left on a tank at a round time.
+ * @param {object} tank - The tank.
+ * @param {number} now - Current round time.
+ * @returns {number} Seconds remaining, 0 when unprotected.
+ */
+export function spawnShieldLeft(tank, now) {
+  if (!tank || typeof tank.spawnShieldUntil !== 'number') {
+    return 0;
+  }
+  return Math.max(0, tank.spawnShieldUntil - now);
+}
+
+/**
+ * Seconds of post-hit invulnerability left on a tank at a round time.
+ * @param {object} tank - The tank.
+ * @param {number} now - Current round time.
+ * @returns {number} Seconds remaining, 0 when vulnerable.
+ */
+export function invulnerableLeft(tank, now) {
+  if (!tank || typeof tank.invulnerableUntil !== 'number') {
+    return 0;
+  }
+  return Math.max(0, tank.invulnerableUntil - now);
+}
+
+/**
+ * Apply damage to a tank: invulnerability and the spawn shield block
+ * the hit whole, a shield power-up soaks one hit, otherwise the tank
+ * loses hit points, is knocked back and blinks briefly. At zero hit
+ * points the tank is knocked out. The shrinking arena ('shrink')
+ * bypasses every protection, as it did before hit points existed.
  * @param {object} state - The game state.
- * @param {object} victim - The tank being knocked out.
+ * @param {object} victim - The tank being hit.
  * @param {?string} byId - The credited player id, or null for a self-hit.
- * @param {string} cause - 'shell' or 'mine'.
+ * @param {string} cause - 'shell', 'missile', 'mine', 'barrel' or 'shrink'.
  * @param {number} x - Effect x.
  * @param {number} y - Effect y.
  * @param {object} ctx - The simulation context.
- * @returns {boolean} True when the tank was actually knocked out.
+ * @param {object} [opts] - {damage, kx, ky} hit points and knockback velocity.
+ * @returns {boolean} True when the tank was knocked out.
  */
-export function knockOutTank(state, victim, byId, cause, x, y, ctx) {
+export function damageTank(state, victim, byId, cause, x, y, ctx, opts = {}) {
   if (!victim || !victim.alive) {
     return false;
   }
-  // A shield soaks one hit of any kind except the shrinking arena,
-  // which is a place, not a hit. The shell or blast is spent either way.
-  if (cause !== 'shrink' && shieldActive(victim, state.roundTime || 0)) {
-    victim.shieldUp = false;
-    const credited = byId && byId !== victim.id ? byId : null;
-    ctx.emit('shieldHit', {
-      playerId: victim.id, byId: credited, x, y, cause,
-    });
-    ctx.emit('feed', { text: `${playerName(ctx, victim.id)}'s shield took the hit.` });
+  const now = state.roundTime || 0;
+  const credited = byId && byId !== victim.id ? byId : null;
+  const knockKx = typeof opts.kx === 'number' ? opts.kx : 0;
+  const knockKy = typeof opts.ky === 'number' ? opts.ky : 0;
+  if (cause !== 'shrink') {
+    if (spawnShieldLeft(victim, now) > 0 || invulnerableLeft(victim, now) > 0) {
+      ctx.emit('blocked', {
+        playerId: victim.id, byId: credited, x, y, cause,
+        hp: typeof victim.hp === 'number' ? victim.hp : MAX_TANK_HP,
+      });
+      return false;
+    }
+    // A shield soaks one hit of any kind except the shrinking arena,
+    // which is a place, not a hit. The shell or blast is spent either way.
+    if (shieldActive(victim, now)) {
+      victim.shieldUp = false;
+      victim.vx = (victim.vx || 0) + knockKx * 0.5;
+      victim.vy = (victim.vy || 0) + knockKy * 0.5;
+      ctx.emit('shieldHit', {
+        playerId: victim.id, byId: credited, x, y, cause,
+      });
+      ctx.emit('feed', { text: `${playerName(ctx, victim.id)}'s shield took the hit.` });
+      return false;
+    }
+  }
+  const damage = cause === 'shrink'
+    ? MAX_TANK_HP + 1
+    : (typeof opts.damage === 'number' ? opts.damage : SHELL_DAMAGE);
+  const hpBefore = typeof victim.hp === 'number' ? victim.hp : MAX_TANK_HP;
+  victim.hp = Math.max(0, hpBefore - damage);
+  victim.invulnerableUntil = now + HIT_INVULN_SECONDS;
+  victim.vx = (victim.vx || 0) + knockKx;
+  victim.vy = (victim.vy || 0) + knockKy;
+  ctx.emit('hit', {
+    playerId: victim.id, byId: credited, x, y, cause, damage, hp: victim.hp,
+  });
+  if (victim.hp > 0) {
     return false;
   }
   victim.alive = false;
@@ -99,7 +167,6 @@ export function knockOutTank(state, victim, byId, cause, x, y, ctx) {
 
   const victimStats = statsFor(state, victim.id);
   victimStats.deaths += 1;
-  const credited = byId && byId !== victim.id ? byId : null;
   if (credited && state.stats[credited]) {
     state.stats[credited].kos += 1;
     if (!state.roundKos) {
@@ -108,10 +175,25 @@ export function knockOutTank(state, victim, byId, cause, x, y, ctx) {
     state.roundKos[credited] = (state.roundKos[credited] || 0) + 1;
   }
 
-  ctx.emit('hit', { playerId: victim.id, byId: credited, x, y, cause });
   ctx.emit('ko', { playerId: victim.id, byId: credited, x, y, cause });
   ctx.emit('feed', { text: knockoutFeed(ctx, victim.id, credited, cause) });
   return true;
+}
+
+/**
+ * Knock a tank out outright (the shrinking arena): credit the killer,
+ * update stats and emit events.
+ * @param {object} state - The game state.
+ * @param {object} victim - The tank being knocked out.
+ * @param {?string} byId - The credited player id, or null for a self-hit.
+ * @param {string} cause - 'shrink'.
+ * @param {number} x - Effect x.
+ * @param {number} y - Effect y.
+ * @param {object} ctx - The simulation context.
+ * @returns {boolean} True when the tank was actually knocked out.
+ */
+export function knockOutTank(state, victim, byId, cause, x, y, ctx) {
+  return damageTank(state, victim, byId, cause, x, y, ctx, { damage: MAX_TANK_HP + 1 });
 }
 
 /**
@@ -179,14 +261,19 @@ export function detonateMines(state, initial, ctx) {
       mineId: mine.id, playerId: mine.ownerId, x: mine.x, y: mine.y,
     });
 
-    // Every tank in the blast goes out, including the owner and teammates.
+    // Every tank in the blast takes mine damage, including the owner
+    // and teammates, knocked away from the mine.
     for (const tank of state.tanks) {
       if (!tank.alive) {
         continue;
       }
       const dist = Math.hypot(tank.x - mine.x, tank.y - mine.y);
       if (dist <= MINE_BLAST_RADIUS + 26) {
-        knockOutTank(state, tank, mine.ownerId, 'mine', tank.x, tank.y, ctx);
+        const ux = dist > 1 ? (tank.x - mine.x) / dist : 1;
+        const uy = dist > 1 ? (tank.y - mine.y) / dist : 0;
+        damageTank(state, tank, mine.ownerId, 'mine', tank.x, tank.y, ctx, {
+          damage: MINE_DAMAGE, kx: ux * 340, ky: uy * 340,
+        });
       }
     }
 
@@ -295,8 +382,13 @@ export function processPropEvents(state, events, ctx) {
         if (!tank.alive) {
           continue;
         }
-        if (Math.hypot(tank.x - event.x, tank.y - event.y) <= radius + TANK_RADIUS) {
-          knockOutTank(state, tank, credit, 'barrel', tank.x, tank.y, ctx);
+        const dist = Math.hypot(tank.x - event.x, tank.y - event.y);
+        if (dist <= radius + TANK_RADIUS) {
+          const ux = dist > 1 ? (tank.x - event.x) / dist : 1;
+          const uy = dist > 1 ? (tank.y - event.y) / dist : 0;
+          damageTank(state, tank, credit, 'barrel', tank.x, tank.y, ctx, {
+            damage: BARREL_DAMAGE, kx: ux * 380, ky: uy * 380,
+          });
         }
       }
     } else if (event.type === 'break' && event.drop) {

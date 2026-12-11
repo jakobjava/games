@@ -12,6 +12,7 @@ import { findFiringSolution, scoreAngle } from '../games/tanks/aiming.js';
 import { layMine, MINE_ARM_SECONDS } from '../games/tanks/combat.js';
 import { SHELL_SPEED } from '../games/tanks/shells.js';
 import { findNavPath, pointBlockedForTank } from '../games/tanks/navigate.js';
+import { ROUND_TIME_LIMIT, SHRINK_END, SHRINK_WARN } from '../games/tanks/rounds.js';
 import { createProps } from '../src/props/index.js';
 import { palette } from '../src/gfx/palette.js';
 
@@ -159,6 +160,9 @@ function placeTank(tank, x, y, angle = 0) {
   tank.turret = angle;
   tank.fireCd = 0;
   tank.mineCd = 0;
+  tank.hp = 3;
+  tank.invulnerableUntil = 0;
+  tank.spawnShieldUntil = 0;
 }
 
 /**
@@ -265,7 +269,7 @@ test('a shell bounces off the far wall and keeps flying', () => {
   placeTank(p1, 300, 300);
   placeTank(p2, 300, 800);
   const shell = addShell(sim, 'p1', 900, 595, SHELL_SPEED, 0);
-  const events = runTicks(sim, 130, () => idleInputs(sim));
+  const events = runTicks(sim, 150, () => idleInputs(sim));
   assert.ok(events.some((event) => event.type === 'bounce'));
   assert.ok(sim.state.shells.some((entry) => entry.id === shell.id));
   assert.ok(shell.vx < 0);
@@ -350,7 +354,7 @@ test('crates soak shells and break', () => {
   assert.ok(events.some((event) => event.type === 'break'));
 });
 
-test('a shot barrel explodes, chains, and credits the shooter', () => {
+test('a shot barrel explodes for two damage, chains, and credits the shooter', () => {
   const sim = makeSim(2);
   borderOnlyWalls(sim);
   sim.state.props = createProps([
@@ -361,17 +365,21 @@ test('a shot barrel explodes, chains, and credits the shooter', () => {
   placeTank(p1, 300, 590, 0);
   placeTank(p2, 1090, 590, Math.PI);
   const events = [];
-  for (let tick = 0; tick < 300 && p2.alive; tick += 1) {
+  for (let tick = 0; tick < 300; tick += 1) {
     sim.step({
       p1: makeInput({ primary: tick === 0, aim: { x: p1.x + 300, y: p1.y } }),
       p2: makeInput({ aim: { x: p2.x - 100, y: p2.y } }),
     });
     events.push(...sim.drainEvents());
   }
-  const ko = events.find((event) => event.type === 'ko');
-  assert.ok(ko, 'target should be knocked out by the barrel chain');
-  assert.equal(ko.data.cause, 'barrel');
-  assert.equal(ko.data.byId, 'p1');
+  const hit = events.find((event) => event.type === 'hit' && event.data.cause === 'barrel');
+  assert.ok(hit, 'target should take barrel damage');
+  assert.equal(hit.data.byId, 'p1');
+  assert.equal(hit.data.damage, 2);
+  // Two damage leaves one hit point; the chained second blast lands
+  // inside the brief invulnerability and is blocked.
+  assert.equal(p2.hp, 1);
+  assert.equal(p2.alive, true);
   assert.equal(p1.alive, true);
 });
 
@@ -421,25 +429,27 @@ test('shells destroy each other on contact', () => {
   assert.equal(p2.alive, true);
 });
 
-test('a bounced shell can knock out its own shooter, with no credit', () => {
+test('a bounced shell can damage its own shooter, with no credit', () => {
   const sim = makeSim(2);
   borderOnlyWalls(sim);
   const [p1, p2] = sim.state.tanks;
-  placeTank(p1, 300, 595);
+  placeTank(p1, 900, 595);
   placeTank(p2, 300, 800);
-  addShell(sim, 'p1', 450, 595, SHELL_SPEED, 0);
-  const events = runTicks(sim, 360, () => idleInputs(sim));
-  const ko = events.find((event) => event.type === 'ko');
-  assert.ok(ko);
-  assert.equal(ko.data.playerId, 'p1');
-  assert.equal(ko.data.byId, null);
-  assert.equal(ko.data.cause, 'shell');
+  addShell(sim, 'p1', 1050, 595, SHELL_SPEED, 0);
+  const events = runTicks(sim, 500, () => idleInputs(sim));
+  const hit = events.find((event) => event.type === 'hit');
+  assert.ok(hit, 'the returning shell should hit its shooter');
+  assert.equal(hit.data.playerId, 'p1');
+  assert.equal(hit.data.byId, null);
+  assert.equal(hit.data.cause, 'shell');
+  assert.equal(hit.data.damage, 1);
+  assert.equal(p1.hp, 2);
+  assert.equal(p1.alive, true);
   assert.equal(sim.state.stats.p1.kos, 0);
-  assert.equal(sim.state.stats.p1.deaths, 1);
-  assert.ok(events.some((event) => event.type === 'feed'));
+  assert.equal(sim.state.stats.p1.deaths, 0);
 });
 
-test('firing respects the 1 s reload and the two-shell cap', () => {
+test('firing respects the 1.15 s reload and the two-shell cap', () => {
   const sim = makeSim(2);
   borderOnlyWalls(sim);
   const [p1, p2] = sim.state.tanks;
@@ -462,7 +472,7 @@ test('firing respects the 1 s reload and the two-shell cap', () => {
     maxOwned = Math.max(maxOwned, owned);
     if (tick === 0) {
       assert.equal(owned, 1);
-      assert.ok(Math.abs(p1.fireCd - 1) < 0.02, `reload ${p1.fireCd}`);
+      assert.ok(Math.abs(p1.fireCd - 1.15) < 0.02, `reload ${p1.fireCd}`);
     }
     if (tick === 30) {
       assert.equal(owned, 1, 'still reloading after half a second');
@@ -510,7 +520,7 @@ test('two live shells block a third shot until one dies', () => {
   assert.equal(sim.state.shells.filter((shell) => shell.ownerId === 'p1').length, 2);
 });
 
-test('a fired shell knocks out the tank it hits and credits the shooter', () => {
+test('fired shells knock out the tank they hit and credit the shooter', () => {
   const sim = makeSim(2);
   borderOnlyWalls(sim);
   const [p1, p2] = sim.state.tanks;
@@ -518,10 +528,10 @@ test('a fired shell knocks out the tank it hits and credits the shooter', () => 
   placeTank(p2, 900, 595, Math.PI);
 
   const events = [];
-  for (let tick = 0; tick < 90 && p2.alive; tick += 1) {
+  for (let tick = 0; tick < 400 && p2.alive; tick += 1) {
     sim.step({
       p1: makeInput({
-        primary: tick === 0,
+        primary: true,
         aim: { x: p1.x + 300, y: p1.y },
       }),
       p2: makeInput({ aim: { x: p2.x - 100, y: p2.y } }),
@@ -548,9 +558,9 @@ test('in teams a shell still knocks out a teammate', () => {
   placeTank(p3, 900, 595, Math.PI);
   placeTank(p4, 1600, 800);
 
-  for (let tick = 0; tick < 90 && p3.alive; tick += 1) {
+  for (let tick = 0; tick < 400 && p3.alive; tick += 1) {
     sim.step({
-      p1: makeInput({ primary: tick === 0, aim: { x: p1.x + 300, y: p1.y } }),
+      p1: makeInput({ primary: true, aim: { x: p1.x + 300, y: p1.y } }),
       p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
       p3: makeInput({ aim: { x: p3.x - 100, y: p3.y } }),
       p4: makeInput({ aim: { x: p4.x, y: p4.y } }),
@@ -597,9 +607,16 @@ test('mines arm after 1 s, respect the cap, and explode on touch', () => {
   p2.y = mine.y;
   p2.vx = 0;
   p2.vy = 0;
+  p2.hp = 3;
+  p2.invulnerableUntil = 0;
+  p2.spawnShieldUntil = 0;
   const events = runTicks(sim, 3, () => idleInputs(sim));
   assert.ok(events.some((event) => event.type === 'mineExplode'));
-  assert.equal(p2.alive, false);
+  const hit = events.find((event) => event.type === 'hit' && event.data.cause === 'mine');
+  assert.ok(hit, 'mine should damage the tank it touches');
+  assert.equal(hit.data.damage, 2);
+  assert.equal(p2.hp, 1);
+  assert.equal(p2.alive, true);
 });
 
 test('a shell shooting a mine detonates it', () => {
@@ -673,12 +690,14 @@ test('a shield soaks one shell hit, then is gone', () => {
   addShell(sim, 'p2', 900, 595, -SHELL_SPEED, 0);
   const events = runTicks(sim, 60, () => idleInputs(sim));
   assert.ok(events.some((event) => event.type === 'shieldHit'));
+  assert.equal(p1.hp, 3, 'the shield soaked the whole hit');
   assert.equal(p1.alive, true);
   assert.equal(p1.shieldUp, false);
 
   addShell(sim, 'p2', 900, 595, -SHELL_SPEED, 0);
   runTicks(sim, 60, () => idleInputs(sim));
-  assert.equal(p1.alive, false);
+  assert.equal(p1.hp, 2, 'the next shell takes one hit point');
+  assert.equal(p1.alive, true);
 });
 
 test('a homing charge fires a locking missile that steers', () => {
@@ -713,8 +732,11 @@ test('a homing charge fires a locking missile that steers', () => {
 
   // Let it find the target; p2 may dodge late but this one flies true.
   const more = runTicks(sim, 320, () => idleInputs(sim));
-  assert.equal(p2.alive, false, 'missile should knock out its target');
-  assert.ok(more.some((event) => event.type === 'ko' && event.data.cause === 'missile'));
+  const hit = more.find((event) => event.type === 'hit' && event.data.cause === 'missile');
+  assert.ok(hit, 'missile should hit its target');
+  assert.equal(hit.data.damage, 1);
+  assert.equal(p2.hp, 2);
+  assert.equal(p2.alive, true);
 });
 
 test('sudden death warns, shrinks the zone, and catches stragglers', () => {
@@ -723,11 +745,11 @@ test('sudden death warns, shrinks the zone, and catches stragglers', () => {
   const [p1, p2] = sim.state.tanks;
   placeTank(p1, 960, 590);
   placeTank(p2, 200, 300);
-  sim.state.roundTime = 18.99;
+  sim.state.roundTime = SHRINK_WARN - 0.01;
   const warnEvents = runTicks(sim, 2, () => idleInputs(sim));
   assert.ok(warnEvents.some((event) => event.type === 'shrinkWarn' && event.data.stage === 'soon'));
 
-  sim.state.roundTime = 26;
+  sim.state.roundTime = SHRINK_END - 1;
   const events = runTicks(sim, 120, () => idleInputs(sim));
   const ko = events.find((event) => event.type === 'ko' && event.data.cause === 'shrink');
   assert.ok(ko, 'straggler should be caught by the shrinking arena');
@@ -773,7 +795,7 @@ test('first to three round wins ends the match', () => {
 
 test('a round timeout goes to the tank with the most round knockouts', () => {
   const sim = makeSim(2);
-  sim.state.roundTime = 29.99;
+  sim.state.roundTime = ROUND_TIME_LIMIT - 0.01;
   sim.state.roundKos = { p1: 2 };
   const events = runTicks(sim, 2, () => idleInputs(sim));
   const end = events.find((event) => event.type === 'roundEnd');
@@ -956,7 +978,7 @@ test('view stays compact with 8 tanks, shells and props', () => {
   assert.ok(Buffer.byteLength(JSON.stringify(view), 'utf8') < 2048,
     `plain view ${JSON.stringify(view).length} bytes`);
   for (const tank of view.tanks) {
-    for (const field of ['id', 'x', 'y', 'vx', 'vy', 'hull', 'turret', 'out', 'cd', 'mines']) {
+    for (const field of ['id', 'x', 'y', 'vx', 'vy', 'hull', 'turret', 'out', 'cd', 'own', 'hp', 'mines']) {
       assert.ok(field in tank, `missing ${field}`);
     }
   }
@@ -1176,7 +1198,8 @@ test('render and event effects run against a fake renderer', () => {
     { type: 'bounce', data: { playerId: 'p1', shellId: 9, x: 900, y: 500, bouncesLeft: 2 } },
     { type: 'fizzle', data: { playerId: 'p1', shellId: 9, x: 950, y: 500 } },
     { type: 'shellClash', data: { aId: 'p1', bId: 'p2', x: 600, y: 500 } },
-    { type: 'hit', data: { playerId: 'p2', byId: 'p1', x: 800, y: 500, cause: 'shell' } },
+    { type: 'hit', data: { playerId: 'p2', byId: 'p1', x: 800, y: 500, cause: 'shell', damage: 1, hp: 2 } },
+    { type: 'blocked', data: { playerId: 'p1', byId: 'p2', x: 600, y: 590, cause: 'shell', hp: 3 } },
     { type: 'ko', data: { playerId: 'p2', byId: 'p1', x: 800, y: 500, cause: 'shell' } },
     { type: 'mineLay', data: { playerId: 'p1', mineId: 3, x: 500, y: 600 } },
     { type: 'mineExplode', data: { mineId: 3, playerId: 'p1', x: 500, y: 600 } },
@@ -1230,15 +1253,119 @@ test('a bot waits out its patience on ordinary shots, not excellent ones', () =>
   // 60 ticks since the last shot: reloaded, but normal patience is longer.
   const held = tanks.bot(sim.state, 'p1', ctx);
   assert.ok(!held.down || !held.down.primary, 'ordinary shot held for patience');
-  ctx.tick = 170;
+  ctx.tick = 260;
   const fired = tanks.bot(sim.state, 'p1', ctx);
   assert.equal(fired.down && fired.down.primary, true);
-  assert.equal(ctx.memory.lastShotTick, 170);
+  assert.equal(ctx.memory.lastShotTick, 260);
 
-  ctx.memory = { ...baseMemory(), fireScore: 95 };
+  ctx.memory = { ...baseMemory(), fireScore: 98 };
   ctx.tick = 100;
   const excellent = tanks.bot(sim.state, 'p1', ctx);
   assert.equal(excellent.down && excellent.down.primary, true);
+});
+
+test('a hit costs one pip, knocks back, and a quick second hit is blocked', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 600, 595, 0);
+  placeTank(p2, 1500, 900, Math.PI);
+  addShell(sim, 'p2', 900, 595, -SHELL_SPEED, 0);
+  for (let tick = 0; tick < 120 && p1.hp === 3; tick += 1) {
+    sim.step(idleInputs(sim));
+    sim.drainEvents();
+  }
+  assert.equal(p1.hp, 2);
+  assert.ok(p1.invulnerableUntil > sim.state.roundTime, 'brief invulnerability after a hit');
+  assert.ok(p1.vx < -40, `knocked back west, vx ${p1.vx}`);
+
+  addShell(sim, 'p2', p1.x + 140, p1.y, -SHELL_SPEED, 0);
+  const events = runTicks(sim, 60, () => idleInputs(sim));
+  assert.ok(events.some((event) => event.type === 'blocked'), 'second shell blocked');
+  assert.equal(p1.hp, 2);
+});
+
+test('the spawn shield blocks damage at round start and shows in the view', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  p1.x = 600;
+  p1.y = 595;
+  p1.vx = 0;
+  p1.vy = 0;
+  p2.x = 1500;
+  p2.y = 900;
+  const viewTank = sim.view().tanks.find((tank) => tank.id === 'p1');
+  assert.ok(viewTank.ss > 0, 'spawn shield seconds in the view');
+  assert.equal(viewTank.hp, 3);
+  addShell(sim, 'p2', 800, 595, -SHELL_SPEED, 0);
+  const events = runTicks(sim, 60, () => idleInputs(sim));
+  assert.ok(events.some((event) => event.type === 'blocked'));
+  assert.equal(p1.hp, 3);
+  assert.equal(p1.alive, true);
+});
+
+test('a health pack heals one pip', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.props = createProps([
+    { type: 'pedestal', id: 'prize-hp', x: 600, y: 595, item: 'health', respawn: 10 },
+  ], { dimension: '2d' });
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 600, 595, 0);
+  placeTank(p2, 1600, 300);
+  p1.hp = 1;
+  const events = runTicks(sim, 3, () => idleInputs(sim));
+  assert.ok(events.some((event) => event.type === 'powerup' && event.data.item === 'health'));
+  assert.equal(p1.hp, 2);
+});
+
+test('a bot on one hit point retreats from its target', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 480, 590, 0);
+  placeTank(p2, 700, 590, Math.PI);
+  p1.hp = 1;
+  const ctx = {
+    mode: 'ffa',
+    tick: 100,
+    rng: createRng(11),
+    memory: {},
+    players: [
+      { id: 'p1', name: 'Bot', slot: 0, team: null, isBot: true, difficulty: 'hard' },
+      { id: 'p2', name: 'Bot 2', slot: 1, team: null, isBot: true, difficulty: 'hard' },
+    ],
+    teams: [],
+    roundKos: {},
+  };
+  tanks.bot(sim.state, 'p1', ctx);
+  assert.ok(ctx.memory.destX < p1.x - 100, `flee dest x ${ctx.memory.destX}`);
+});
+
+test('a hard bot presses a hurt enemy over a healthier nearer one', () => {
+  const sim = makeSim(3);
+  borderOnlyWalls(sim);
+  const [p1, p2, p3] = sim.state.tanks;
+  placeTank(p1, 960, 590, 0);
+  placeTank(p2, 660, 590, Math.PI);
+  placeTank(p3, 1460, 590, Math.PI);
+  p3.hp = 1;
+  const ctx = {
+    mode: 'ffa',
+    tick: 100,
+    rng: createRng(13),
+    memory: {},
+    players: [
+      { id: 'p1', name: 'Bot', slot: 0, team: null, isBot: true, difficulty: 'hard' },
+      { id: 'p2', name: 'Bot 2', slot: 1, team: null, isBot: true, difficulty: 'hard' },
+      { id: 'p3', name: 'Bot 3', slot: 2, team: null, isBot: true, difficulty: 'hard' },
+    ],
+    teams: [],
+    roundKos: {},
+  };
+  tanks.bot(sim.state, 'p1', ctx);
+  assert.equal(ctx.memory.targetId, 'p3');
 });
 
 test('bots fire shells and knock each other out in a full match', () => {

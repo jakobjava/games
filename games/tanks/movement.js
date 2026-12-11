@@ -2,6 +2,7 @@ import { clamp, wrapAngle } from '../../src/engine/math.js';
 import { circleRect } from '../../src/engine/collide.js';
 
 export const TANK_RADIUS = 26;
+export const MAX_TANK_HP = 3;
 export const TANK_SPEED = 270;
 export const ACCELERATION = 1900;
 export const STOP_ACCELERATION = 1600;

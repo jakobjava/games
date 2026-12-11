@@ -7,18 +7,18 @@ import {
   MAZE_HEIGHT, MAZE_WIDTH,
 } from './arenas.js';
 import { playerName, statsFor } from './results.js';
-import { knockOutTank } from './combat.js';
-import { TANK_RADIUS } from './movement.js';
+import { knockOutTank, SPAWN_SHIELD_SECONDS } from './combat.js';
+import { MAX_TANK_HP, TANK_RADIUS } from './movement.js';
 
-export const ROUND_TIME_LIMIT = 30;
+export const ROUND_TIME_LIMIT = 60;
 export const BETWEEN_SECONDS = 2.5;
 export const MAX_ROUNDS = 7;
 export const WINS_TO_MATCH = 3;
 // Sudden death: warning first, then the safe rectangle shrinks toward the
 // centre. Tanks caught outside it for a moment are knocked out.
-export const SHRINK_WARN = 15;
-export const SHRINK_START = 19;
-export const SHRINK_END = 27;
+export const SHRINK_WARN = 38;
+export const SHRINK_START = 45;
+export const SHRINK_END = 57;
 export const SHRINK_GRACE = 1.2;
 const SHRINK_INSET_FRAC = 0.22;
 
@@ -43,6 +43,9 @@ function createTank(info, spawn) {
     alive: true,
     out: false,
     outTick: -1,
+    hp: MAX_TANK_HP,
+    invulnerableUntil: 0,
+    spawnShieldUntil: SPAWN_SHIELD_SECONDS,
     fireCd: 0,
     reloadPending: false,
     mineCd: 0,

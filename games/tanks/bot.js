@@ -7,7 +7,7 @@ import { hasLineOfSight, steer } from './bot-move.js';
 import { findNavPath, pointBlockedForTank, segmentClearForTank } from './navigate.js';
 import { mineCountFor } from './combat.js';
 import { canFire, RELOAD_SECONDS, shellCastOptions, SHELL_SPEED } from './shells.js';
-import { TANK_RADIUS } from './movement.js';
+import { MAX_TANK_HP, TANK_RADIUS } from './movement.js';
 import { isPowerup, shieldActive } from './powerups.js';
 import { insideSafeRect, safeRectAt } from './rounds.js';
 
@@ -18,23 +18,23 @@ const SETTINGS = {
     refine: false, refineStepDeg: 2, dodgeChance: 0.35, dodgeHorizon: 0.55,
     mineChance: 0.2, preferredMin: 180, preferredMax: 520, strafeChance: 0.3,
     barrelAware: 0.55, grabRange: 170, switchChance: 0.15, dangerWeight: 0, shrinkLead: 0,
-    fireScore: 45, utilityScore: 40, shotPatienceSeconds: 0,
+    fireScore: 45, utilityScore: 40, shotPatienceSeconds: 0.5, finishBonus: 30,
   },
   normal: {
     delayTicks: 16, speed: 0.92, aimNoiseDeg: 4, lead: 0.7, bounceDepth: 1,
     sweepRangeDeg: 40, sweepStepDeg: 4, sweepFull: false, mirrors: true,
     refine: true, refineStepDeg: 1.5, dodgeChance: 0.75, dodgeHorizon: 0.85,
-    mineChance: 0.55, preferredMin: 210, preferredMax: 480, strafeChance: 0.55,
+    mineChance: 0.55, preferredMin: 300, preferredMax: 540, strafeChance: 0.55,
     barrelAware: 0.85, grabRange: 380, switchChance: 0.6, dangerWeight: 3, shrinkLead: 1.5,
-    fireScore: 70, utilityScore: 45, shotPatienceSeconds: 1.25,
+    fireScore: 70, utilityScore: 45, shotPatienceSeconds: 2.6, finishBonus: 80,
   },
   hard: {
     delayTicks: 9, speed: 1, aimNoiseDeg: 1.5, lead: 1, bounceDepth: 3,
     sweepRangeDeg: 40, sweepStepDeg: 8, sweepFull: true, mirrors: true,
     refine: true, refineStepDeg: 2, dodgeChance: 1, dodgeHorizon: 1.15,
-    mineChance: 0.9, preferredMin: 240, preferredMax: 440, strafeChance: 0.7,
+    mineChance: 0.9, preferredMin: 340, preferredMax: 520, strafeChance: 0.7,
     barrelAware: 1.05, grabRange: 700, switchChance: 1, dangerWeight: 6, shrinkLead: 3,
-    fireScore: 80, utilityScore: 50, shotPatienceSeconds: 1.75,
+    fireScore: 80, utilityScore: 50, shotPatienceSeconds: 3.1, finishBonus: 160,
   },
 };
 
@@ -49,7 +49,7 @@ function settingsFor(difficulty) {
 
 // A cast score at or above this is a shot worth taking the moment
 // the barrel loads; weaker shots wait out the bot's patience.
-const EXCELLENT_SCORE = 95;
+const EXCELLENT_SCORE = 98;
 
 /**
  * Closest point on a polyline to a point, with distance along the path.
@@ -190,6 +190,9 @@ function pickTarget(state, me, ctx, settings, memory) {
     if (memory.targetId === enemy.id) {
       score -= 60;
     }
+    // A hurt enemy is worth pressing: finishing bonuses by difficulty.
+    const enemyHp = typeof enemy.hp === 'number' ? enemy.hp : 3;
+    score -= settings.finishBonus * Math.max(0, 3 - enemyHp);
     if (memory.difficulty === 'hard') {
       score -= (state.roundKos[enemy.id] || 0) * 120;
     }
@@ -221,6 +224,8 @@ function pedestalTarget(state, me, settings) {
     if (prop.item === 'shield' && shieldActive(me, now)) continue;
     if (prop.item === 'speed' && (me.speedUntil || 0) > now) continue;
     if (prop.item === 'homing' && me.homing) continue;
+    if (prop.item === 'health'
+      && (typeof me.hp === 'number' ? me.hp : MAX_TANK_HP) >= MAX_TANK_HP) continue;
     const dist = Math.hypot(prop.x - me.x, prop.y - me.y);
     if (dist < bestDist) {
       bestDist = dist;
@@ -350,6 +355,19 @@ function think(state, me, ctx, settings, memory) {
   const shrinkFlee = !insideSafeRect(rect, me.x, me.y, 24);
   const barrelDest = barrelFleePoint(state, me, settings);
   const prize = pedestalTarget(state, me, settings);
+  // On one hit point a bot breaks away from its target (unless a
+  // health pack is the nearer prize, handled in the chain below).
+  const myHp = typeof me.hp === 'number' ? me.hp : MAX_TANK_HP;
+  let lowHpFlee = null;
+  if (myHp <= 1 && target) {
+    const awayX = me.x - target.x;
+    const awayY = me.y - target.y;
+    const awayLen = Math.hypot(awayX, awayY) || 1;
+    lowHpFlee = {
+      x: me.x + (awayX / awayLen) * 330 - (awayY / awayLen) * memory.strafeDir * 90,
+      y: me.y + (awayY / awayLen) * 330 + (awayX / awayLen) * memory.strafeDir * 90,
+    };
+  }
 
   let destSet = false;
   if (shrinkFlee) {
@@ -364,6 +382,12 @@ function think(state, me, ctx, settings, memory) {
     destSet = true;
   } else if (barrelDest) {
     dest = barrelDest;
+    destSet = true;
+  } else if (prize && prize.item === 'health') {
+    dest = { x: prize.x, y: prize.y };
+    destSet = true;
+  } else if (lowHpFlee) {
+    dest = lowHpFlee;
     destSet = true;
   } else if (prize && (!solution
     || (prize.item === 'homing' && Math.hypot(prize.x - me.x, prize.y - me.y) < 300))) {

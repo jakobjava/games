@@ -4,11 +4,12 @@ import {
 } from '../../src/props/index.js';
 import { buildArena } from './arenas.js';
 import {
-  applyMovement, resolveTankPairs, resolveTankShapes,
+  applyMovement, MAX_TANK_HP, resolveTankPairs, resolveTankShapes,
 } from './movement.js';
 import { advanceShells, handleActions, shellCountFor } from './shells.js';
 import {
-  mineCountFor, MINE_ARM_SECONDS, processPropEvents, updateMineTouches,
+  invulnerableLeft, mineCountFor, MINE_ARM_SECONDS, processPropEvents,
+  spawnShieldLeft, updateMineTouches,
 } from './combat.js';
 import {
   createMatchState, ROUND_TIME_LIMIT, safeRectAt, updateRoundPhase, updateShrink,
@@ -273,8 +274,15 @@ export default {
           out: !tank.alive,
           cd: round2(tank.fireCd || 0),
           own: shellCountFor(state, tank.id),
+          hp: typeof tank.hp === 'number' ? tank.hp : MAX_TANK_HP,
           mines: mineCountFor(state, tank.id),
         };
+        // ss is the spawn shield and inv the post-hit blink, seconds
+        // left, only while they run.
+        const spawnLeft = spawnShieldLeft(tank, state.roundTime || 0);
+        if (spawnLeft > 0) entry.ss = round2(spawnLeft);
+        const invLeft = invulnerableLeft(tank, state.roundTime || 0);
+        if (invLeft > 0) entry.inv = round2(invLeft);
         // own counts this tank's live shells against its cap, and
         // power timers ride along only while active, under short names
         // (sh shield, tr triple, bo speed boost, hm homing charge,
