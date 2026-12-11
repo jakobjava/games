@@ -1,7 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProps, PROP_TYPES } from '../src/props/index.js';
-import { createProp3d, createProps3d } from '../src/gfx3d/props/index.js';
+import { PROP_DRAWERS_2D } from '../src/gfx/props/index.js';
+import { PROP_BUILDERS_3D, createProp3d, createProps3d } from '../src/gfx3d/props/index.js';
+
+test('2D and 3D registries cover exactly the catalog, both ways', () => {
+  const catalog = [...PROP_TYPES].sort();
+  assert.deepEqual(Object.keys(PROP_DRAWERS_2D).sort(), catalog, 'every prop has a 2D drawer');
+  assert.deepEqual(Object.keys(PROP_BUILDERS_3D).sort(), catalog, 'every prop has a 3D builder');
+});
 
 test('every 3D builder constructs, updates and disposes without a DOM', () => {
   const defs = PROP_TYPES.map((type, i) => ({
@@ -15,6 +22,7 @@ test('every 3D builder constructs, updates and disposes without a DOM', () => {
   for (const prop of props) {
     const kit = createProp3d(prop);
     assert.ok(kit.object, `${prop.type} built an object`);
+    assert.ok(kit.object.children.length > 0, `${prop.type} built a non-empty prop`);
     assert.equal(typeof kit.update, 'function');
     for (let frame = 0; frame < 20; frame++) {
       prop.flash = frame % 5 === 0 ? 1 : 0;
@@ -25,7 +33,7 @@ test('every 3D builder constructs, updates and disposes without a DOM', () => {
   }
 });
 
-test('the props3d manager hides broken props and mirrors are empty in 3D', () => {
+test('the props3d manager hides broken props and builds the mirror wall', () => {
   const props = createProps([
     { type: 'crate', id: 'c1', x: 0, z: 0 },
     { type: 'barrel', id: 'b1', x: 3, z: 0 },
@@ -43,7 +51,9 @@ test('the props3d manager hides broken props and mirrors are empty in 3D', () =>
   kit.update(props, 0.1, 1 / 60);
   assert.equal(crateKit.visible, true, 'respawned crate shows');
   const mirror = createProp3d(props[3]);
-  assert.equal(mirror.object.children.length, 0, 'mirror walls are 2D only');
+  assert.ok(mirror.object.children.length > 2, 'mirror wall builds panel, faces and posts in 3D');
+  mirror.update(props[3], 1.5, 1 / 60);
+  mirror.dispose();
   kit.dispose();
   kit.update(props, 1, 1 / 60);
 });

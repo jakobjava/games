@@ -19,7 +19,7 @@ const VIOLET = palette.props.travel;
 export function buildTeleporter3d(prop) {
   const group = propGroup(prop);
   const radius = prop.r || 0.95;
-  const ring = toonMesh(new THREE.TorusGeometry(radius, 0.11, 14, 48), VIOLET, { outline: 4 });
+  const ring = toonMesh(new THREE.TorusGeometry(radius, 0.14, 14, 48), VIOLET, { outline: 4 });
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.1;
   group.add(ring);
@@ -182,9 +182,9 @@ export function buildCapture3d(prop) {
   ring.position.y = 0.07;
   group.add(ring);
   const orbit = new THREE.Group();
-  for (let i = 0; i < 6; i++) {
-    const dash = boxMesh(0.5, 0.1, 0.18, tint(GOLD, 0.3), { y: 0.09, outline: false });
-    const angle = (i * Math.PI) / 3;
+  for (let i = 0; i < 8; i++) {
+    const dash = boxMesh(0.72, 0.12, 0.24, tint(GOLD, 0.3), { y: 0.1, outline: false });
+    const angle = (i * Math.PI) / 4;
     dash.position.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
     dash.rotation.y = -angle;
     orbit.add(dash);
@@ -257,7 +257,8 @@ export function buildPedestal3d(prop) {
   rim.position.y = 0.88;
   group.add(rim);
   const itemGroup = buildItem3d(prop.item || 'health');
-  itemGroup.position.y = 1.35;
+  itemGroup.scale.setScalar(1.35);
+  itemGroup.position.y = 1.42;
   group.add(itemGroup);
   const halo = discMesh(radius * 2.1, palette.props.reward, { opacity: 0.16, y: 0.035 });
   group.add(halo);
@@ -271,7 +272,7 @@ export function buildPedestal3d(prop) {
       halo.visible = ready;
       if (ready) {
         itemGroup.rotation.y = time * 1.8;
-        itemGroup.position.y = 1.35 + Math.sin(time * 2.2) * 0.07;
+        itemGroup.position.y = 1.42 + Math.sin(time * 2.2) * 0.1;
       }
     },
   };

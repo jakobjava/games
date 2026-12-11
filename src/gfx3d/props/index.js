@@ -1,11 +1,11 @@
-// 3D props: one three.js builder per prop type (mirror walls are 2D only,
-// per the catalog, and build to an empty group here so shared maps never
-// crash a 3D game). Builders return {object, update(state, time, dt)} like
-// the 3D avatar; createProps3d manages a whole map's builders by prop id.
+// 3D props: one three.js builder per prop type, mirroring the 2D look
+// (same colors, patterns and animation, with depth). Builders return
+// {object, update(state, time, dt)} like the 3D avatar; createProps3d
+// manages a whole map's builders by prop id.
 import * as THREE from '../../../assets/vendor/three/three.module.js';
 import {
   buildBoost3d, buildBumper3d, buildConveyor3d, buildJumpPad3d,
-  buildMovingBlock3d, buildSpinner3d,
+  buildMirror3d, buildMovingBlock3d, buildSpinner3d,
 } from './movement.js';
 import { buildBarrel3d, buildCrate3d, buildGlass3d } from './objects.js';
 import {
@@ -18,7 +18,7 @@ import {
 
 export {
   buildJumpPad3d, buildBoost3d, buildConveyor3d, buildBumper3d,
-  buildSpinner3d, buildMovingBlock3d,
+  buildSpinner3d, buildMovingBlock3d, buildMirror3d,
 } from './movement.js';
 export { buildCrate3d, buildGlass3d, buildBarrel3d } from './objects.js';
 export {
@@ -32,6 +32,7 @@ const BUILDERS = {
   boost: buildBoost3d,
   conveyor: buildConveyor3d,
   bumper: buildBumper3d,
+  mirror: buildMirror3d,
   spinner: buildSpinner3d,
   movingBlock: buildMovingBlock3d,
   crate: buildCrate3d,
@@ -49,6 +50,12 @@ const BUILDERS = {
   spikes: buildSpikes3d,
   pit: buildPit3d,
 };
+
+/**
+ * The 3D builder registry: prop type to builder function. Mirrors the 2D
+ * drawer registry in src/gfx/props (parity is tested).
+ */
+export const PROP_BUILDERS_3D = BUILDERS;
 
 /**
  * Dispose the geometries and owned materials under an object. Shared toon
@@ -79,7 +86,7 @@ function disposeObject(object) {
  * @returns {{object: THREE.Group, update: Function, dispose: Function}}
  *   The kit: add object to the scene, call update(state, time, dt) every
  *   frame with the live prop state, and dispose() when the map goes away.
- *   Mirror walls return an empty group (2D only in the catalog).
+ *   Unknown types (not in PROP_BUILDERS_3D) return an empty group.
  */
 export function createProp3d(prop) {
   const build = prop ? BUILDERS[prop.type] : null;

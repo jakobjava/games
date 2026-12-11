@@ -22,17 +22,18 @@ const props3d = createProps([
   { type: 'teleporter', id: 'tpB', x: 12, z: -9, link: 'pair' },
   { type: 'crate', id: 'crateA', x: -12.8, z: -3 },
   { type: 'crate', id: 'crateB', x: -11.2, z: -3 },
-  { type: 'barrel', id: 'barrelA', x: -6.8, z: -3 },
-  { type: 'barrel', id: 'barrelB', x: -5.2, z: -3 },
+  { type: 'barrel', id: 'barrelA', x: -6.8, z: -3, respawn: 2.5, blastRadius: 3.2 },
+  { type: 'barrel', id: 'barrelB', x: -5.2, z: -3, respawn: 2.5, blastRadius: 3.2 },
   { type: 'bumper', x: 0, z: -3 },
   { type: 'spinner', x: 6, z: -3 },
+  { type: 'mirror', x: 9, z: -3, angle: Math.PI / 2 },
   { type: 'capture', id: 'cap1', x: 12, z: -3 },
   { type: 'switch', id: 'sw1', x: -12.4, z: 3, link: 'gateA' },
   { type: 'gate', id: 'gateA', x: -10.6, z: 3, angle: Math.PI / 2, link: 'gateA' },
   { type: 'plate', id: 'plate1', x: -6.4, z: 3, link: 'gateB' },
   { type: 'gate', id: 'gateB', x: -4.6, z: 3, angle: Math.PI / 2, link: 'gateB' },
   { type: 'movingBlock', x: -1.2, z: 3, x2: 1.8, z2: 3, period: 5 },
-  { type: 'glass', x: 6, z: 3, angle: Math.PI / 2 },
+  { type: 'glass', x: 6, z: 3, angle: 0.7 },
   { type: 'pedestal', id: 'pedestal1', x: 12, z: 3, item: 'health' },
   { type: 'ice', x: -12, z: 9 },
   { type: 'mud', x: -6, z: 9 },
@@ -44,7 +45,7 @@ const props3d = createProps([
 const LABELS_3D = [
   ['Jump pad', -12, -9], ['Boost strip', -6, -9], ['Conveyor', 0, -9],
   ['Teleporter pair', 9, -9], ['Crates', -12, -3], ['Explosive barrels', -6, -3],
-  ['Bumper', 0, -3], ['Spinner', 6, -3], ['Capture zone', 12, -3],
+  ['Bumper', 0, -3], ['Spinner', 6, -3], ['Mirror wall', 9, -3, 3.9], ['Capture zone', 12, -3],
   ['Switch + gate', -11.5, 3], ['Plate + gate', -5.5, 3],
   ['Moving block', 0.3, 3], ['Glass panel', 6, 3], ['Pickup pedestal', 12, 3],
   ['Ice', -12, 9], ['Mud', -6, 9], ['Water', 0, 9], ['Spike strip', 6, 9], ['Pit', 12, 9],
@@ -79,6 +80,7 @@ export function createShowcase3d(deps) {
   let avatarKit = null;
   let testerShadow = null;
   let groundY3d = 0;
+  let nextBoomAt3d = 4.5;
   const basis3d = { fx: 0, fz: -1, rx: 1, rz: 0 };
 
   /**
@@ -218,9 +220,9 @@ export function createShowcase3d(deps) {
       }
     }
     const barrel = props3d.find((p) => p.id === 'barrelA');
-    if (ctx3.tick > 30 && barrel && !barrel.hidden && !barrel.fusing
-      && Math.abs(((ctx3.time / 10) % 1)) < DT * 2) {
+    if (ctx3.time >= nextBoomAt3d && barrel && !barrel.hidden && !barrel.fusing) {
       damageProp(props3d, ctx3, 'barrelA', 1, { kind: 'hit' });
+      nextBoomAt3d = ctx3.time + 8;
     }
     stepProps(props3d, ctx3, [body3d, ...shells3d], { dimension: '3d' });
     const pedestal = props3d.find((p) => p.id === 'pedestal1');
@@ -251,43 +253,55 @@ export function createShowcase3d(deps) {
   }
 
   /**
-   * Draw the station labels over the 3D view (projected to logical coords).
+   * Draw the station labels over the 3D view (projected to logical coords),
+   * each on the ground just south (below on screen) of its prop.
+   * @param {object} [labelTarget] - {r, canvas} overlay to draw on;
+   *   defaults to the main 2D overlay (split mode passes its own canvas).
    * @returns {void}
    */
-  function drawLabels3d() {
-    const ctx = r2.ctx;
+  function drawLabels3d(labelTarget) {
+    const targetR = (labelTarget && labelTarget.r) || r2;
+    const targetCanvas = (labelTarget && labelTarget.canvas) || canvas2d;
+    const ctx = targetR.ctx;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas2d.width, canvas2d.height);
-    const scale = Math.min(canvas2d.width / r2.width, canvas2d.height / r2.height);
-    const offsetX = (canvas2d.width - r2.width * scale) / 2;
-    const offsetY = (canvas2d.height - r2.height * scale) / 2;
+    ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+    const scale = Math.min(targetCanvas.width / targetR.width, targetCanvas.height / targetR.height);
+    const offsetX = (targetCanvas.width - targetR.width * scale) / 2;
+    const offsetY = (targetCanvas.height - targetR.height * scale) / 2;
     ctx.setTransform(scale, 0, 0, scale, offsetX, offsetY);
     ctx.beginPath();
-    ctx.rect(0, 0, r2.width, r2.height);
+    ctx.rect(0, 0, targetR.width, targetR.height);
     ctx.clip();
     const v = new three.Vector3();
-    for (const [text, lx, lz] of LABELS_3D) {
-      v.set(lx, 2.6, lz).project(camera);
+    for (const [text, lx, lz, dz] of LABELS_3D) {
+      v.set(lx, 0.5, lz + (dz === undefined ? 2.4 : dz)).project(camera);
       if (v.z > 1) continue;
-      const sx = (v.x * 0.5 + 0.5) * r2.width;
-      const sy = (-v.y * 0.5 + 0.5) * r2.height;
-      r2.text(text, sx, sy, { size: 24, align: 'center', color: palette.text });
+      const sx = (v.x * 0.5 + 0.5) * targetR.width;
+      const sy = (-v.y * 0.5 + 0.5) * targetR.height;
+      targetR.text(text, sx, sy, { size: 24, align: 'center', color: palette.text });
     }
-    r2.text('Mirror wall is 2D-only — see the 2D view', r2.width / 2, r2.height - 28, {
-      size: 24, align: 'center', color: palette.textMuted,
-    });
     ctx.restore();
   }
 
   /**
    * Draw the 3D showcase.
    * @param {number} frameDt - Real frame seconds (for builder easing).
+   * @param {object} [labelTarget] - Overlay for labels (split mode).
    * @returns {void}
    */
-  function render(frameDt) {
+  function render(frameDt, labelTarget) {
     ensureBuilt();
-    camera.position.set(0, 19, 16.5);
+    if (labelTarget) {
+      // Split view: pull back and widen so the narrow half still frames
+      // the whole arena instead of cropping its sides.
+      camera.position.set(0, 27, 24);
+      camera.fov = 66;
+    } else {
+      camera.position.set(0, 19, 16.5);
+      camera.fov = 55;
+    }
+    camera.updateProjectionMatrix();
     camera.lookAt(0, 0, 0.5);
     updateBasis3d();
     props3dKit.update(props3d, ctx3.time, frameDt || DT);
@@ -300,7 +314,7 @@ export function createShowcase3d(deps) {
     });
     testerShadow.position.set(body3d.pos.x, groundY3d + 0.03, body3d.pos.z);
     renderer3d.render();
-    drawLabels3d();
+    drawLabels3d(labelTarget);
   }
 
   return { stepOnce, render, fire, flushEvents, ensureBuilt, ctx: ctx3 };

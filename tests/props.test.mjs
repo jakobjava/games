@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRng } from '../src/engine/rng.js';
 import {
   PROP_TYPES, applyPropsView, createProps, damageProp, dangerAt,
-  explodeAt, gateIsPassable, isPassableAt, mirrorReflect, movingBlockPosition,
+  explodeAt, gateIsPassable, isPassableAt, mirrorReflect, mirrorReflect3d, movingBlockPosition,
   pedestalReady, propsView, spinnerAngleAt, stepProps, surfaceAt,
   takePedestal, teleporterExit, travelLinks,
 } from '../src/props/index.js';
@@ -266,6 +266,23 @@ test('a mirror wall reflects projectiles perfectly and slides bodies', () => {
   assert.equal(shell.vx, -300);
   assert.equal(shell.vy, 120);
   assert.equal(walker.vx, 0, 'non-projectile slides along the wall');
+});
+
+test('a 3D mirror wall reflects projectiles and balls perfectly', () => {
+  const east = mirrorReflect3d({ type: 'mirror', angle: 0 }, 3, 4);
+  assert.ok(Math.abs(east.x - 3) < 1e-9 && Math.abs(east.z + 4) < 1e-9);
+  const north = mirrorReflect3d({ type: 'mirror', angle: Math.PI / 2 }, 3, 4);
+  assert.ok(Math.abs(north.x + 3) < 1e-9 && Math.abs(north.z - 4) < 1e-9);
+  assert.equal(mirrorReflect3d({ type: 'crate' }, 1, 1), null);
+  const props = createProps([{ type: 'mirror', x: 6, z: 0, angle: Math.PI / 2 }], { dimension: '3d' });
+  const shell = {
+    id: 's1', pos: { x: 5.85, y: 1, z: 0 }, vel: { x: 8, y: 0, z: 2 }, radius: 0.18, projectile: true,
+  };
+  const ctx = makeCtx();
+  stepProps(props, ctx, [shell], { dimension: '3d' });
+  assert.ok(shell.vel.x < 0, `shell reflected in 3D, vx=${shell.vel.x}`);
+  assert.ok(Math.abs(shell.vel.z - 2) < 1e-9, 'tangential component preserved');
+  assert.ok(ctx.events.some((e) => e.type === 'propHit' && e.kind === 'mirror'));
 });
 
 test('projectiles damage crates on hard hits', () => {
