@@ -1,0 +1,404 @@
+import { clamp, lerp } from '../../src/engine/math.js';
+import { fromYawPitch } from '../../src/engine/vec3.js';
+import { blockContainsPoint, groundHeightAt } from '../../src/engine/world3d.js';
+import { GRAVITY } from './movement.js';
+
+export const MAIN_WEAPONS = ['zapper', 'boomer', 'longshot'];
+export const SWAP_TIME = 0.35;
+export const SPRINT_READY_TIME = 0.15;
+export const ABILITY_COOLDOWN = 12;
+export const PAD_LIFETIME = 8;
+export const LONGSHOT_CHARGE_TIME = 0.8;
+
+export const WEAPONS = {
+  zapper: {
+    id: 'zapper',
+    label: 'Zapper',
+    interval: 0.1,
+    auto: true,
+    damageBody: 12,
+    damageHead: 18,
+    pellets: 1,
+    magazine: 30,
+    reloadTime: 1.8,
+    falloffStart: 25,
+    falloffEnd: 45,
+    falloffMin: 0.6,
+  },
+  boomer: {
+    id: 'boomer',
+    label: 'Boomer',
+    interval: 0.6,
+    auto: true,
+    damageBody: 9,
+    damageHead: 13.5,
+    pellets: 8,
+    magazine: 2,
+    reloadTime: 2.2,
+    falloffStart: 8,
+    falloffEnd: 20,
+    falloffMin: 0.2,
+  },
+  longshot: {
+    id: 'longshot',
+    label: 'Longshot',
+    interval: 0.1,
+    auto: false,
+    chargeShot: true,
+    damageMin: 40,
+    damageMax: 90,
+    pellets: 1,
+    magazine: 5,
+    reloadTime: 2.4,
+    falloffStart: Infinity,
+    falloffEnd: Infinity,
+    falloffMin: 1,
+  },
+  pop: {
+    id: 'pop',
+    label: 'Pop pistol',
+    interval: 0.2,
+    auto: false,
+    damageBody: 22,
+    damageHead: 33,
+    pellets: 1,
+    magazine: 10,
+    reloadTime: 1.2,
+    falloffStart: Infinity,
+    falloffEnd: Infinity,
+    falloffMin: 1,
+  },
+};
+
+/**
+ * Shrink a damage value for range, linearly between the falloff bounds.
+ * @param {object} def - The weapon definition.
+ * @param {number} distance - Shot distance in meters.
+ * @param {number} damage - Undiminished damage.
+ * @returns {number} The damage after falloff.
+ */
+export function falloffDamage(def, distance, damage) {
+  if (!Number.isFinite(def.falloffStart) || distance <= def.falloffStart) {
+    return damage;
+  }
+  if (distance >= def.falloffEnd) {
+    return damage * def.falloffMin;
+  }
+  const frac = (distance - def.falloffStart) / (def.falloffEnd - def.falloffStart);
+  return damage * (1 + (def.falloffMin - 1) * frac);
+}
+
+/**
+ * Damage of one pellet at a range, before any health rules.
+ * @param {string} weaponId - The blaster id.
+ * @param {boolean} isHead - True for a head hit.
+ * @param {number} distance - Shot distance in meters.
+ * @param {number} [chargeFrac=1] - Longshot charge fraction 0..1.
+ * @returns {number} The damage.
+ */
+export function damageForShot(weaponId, isHead, distance, chargeFrac = 1) {
+  const def = WEAPONS[weaponId] || WEAPONS.zapper;
+  let damage;
+  if (def.chargeShot) {
+    const base = lerp(def.damageMin, def.damageMax, clamp(chargeFrac, 0, 1));
+    damage = isHead ? base * 2 : base;
+  } else {
+    damage = isHead ? def.damageHead : def.damageBody;
+  }
+  return falloffDamage(def, distance, damage);
+}
+
+/**
+ * Angular spread (radians) of one pellet for a player right now. Spread
+ * grows with the shooter's speed and, for the Zapper, with sustained fire.
+ * @param {object} player - The shooter (needs vel, heat and currentWeapon).
+ * @param {string} weaponId - The blaster id.
+ * @param {number} [chargeFrac=1] - Longshot charge fraction 0..1.
+ * @returns {number} The spread in radians.
+ */
+export function spreadFor(player, weaponId, chargeFrac = 1) {
+  const speed = player && player.vel ? Math.hypot(player.vel.x, player.vel.z) : 0;
+  const moveFrac = clamp(speed / 9, 0, 1.5);
+  if (weaponId === 'boomer') {
+    return (7 * Math.PI) / 180;
+  }
+  if (weaponId === 'longshot') {
+    return lerp(0.01, 0.0012, clamp(chargeFrac, 0, 1)) + moveFrac * 0.002;
+  }
+  if (weaponId === 'pop') {
+    return 0.005 + moveFrac * 0.007;
+  }
+  const heat = player && typeof player.heat === 'number' ? player.heat : 0;
+  return 0.0035 + moveFrac * 0.011 + heat * 0.02;
+}
+
+/**
+ * Reset a player's weapon fields for a fresh life.
+ * @param {object} player - The player to reset.
+ * @returns {void}
+ */
+export function resetWeapons(player) {
+  player.weaponMain = player.loadout;
+  player.currentWeapon = player.loadout;
+  player.ammo = {
+    zapper: WEAPONS.zapper.magazine,
+    boomer: WEAPONS.boomer.magazine,
+    longshot: WEAPONS.longshot.magazine,
+    pop: WEAPONS.pop.magazine,
+  };
+  player.fireTimer = 0;
+  player.reloadTimer = 0;
+  player.swapTimer = 0;
+  player.chargeTime = 0;
+  player.charging = false;
+  player.heat = 0;
+  player.readyTimer = 0;
+  player.wasSprinting = false;
+  player.zooming = false;
+}
+
+/**
+ * Read a held-button flag from a full or network-style input.
+ * @param {object} input - The input object.
+ * @param {string} name - The button name.
+ * @returns {boolean} True when held.
+ */
+function downFlag(input, name) {
+  if (input && input.down && input.down[name] === true) return true;
+  return Boolean(input && input.buttons && input.buttons[name] === true);
+}
+
+/**
+ * Read a pressed-button flag from a full or network-style input.
+ * @param {object} input - The input object.
+ * @param {string} name - The button name.
+ * @returns {boolean} True when it went down this tick.
+ */
+function pressedFlag(input, name) {
+  return Boolean(input && input.pressed && input.pressed[name] === true);
+}
+
+/**
+ * Decrease a timer field toward zero.
+ * @param {object} player - The player-like object to mutate.
+ * @param {string} field - The timer field name.
+ * @param {number} dt - Tick length in seconds.
+ * @returns {void}
+ */
+function tickDown(player, field, dt) {
+  if (typeof player[field] === 'number' && player[field] > 0) {
+    player[field] = Math.max(0, player[field] - dt);
+  }
+}
+
+/**
+ * Start a reload of the current blaster.
+ * @param {object} state - The game state (unused, kept for symmetry).
+ * @param {object} player - The shooter.
+ * @param {object} ctx - The simulation context.
+ * @returns {boolean} True when the reload started.
+ */
+function startReload(state, player, ctx) {
+  const def = WEAPONS[player.currentWeapon];
+  if (!def || player.reloadTimer > 0) return false;
+  if ((player.ammo[player.currentWeapon] || 0) >= def.magazine) return false;
+  player.reloadTimer = def.reloadTime;
+  player.charging = false;
+  player.chargeTime = 0;
+  ctx.emit('reload', { playerId: player.id, weapon: player.currentWeapon, done: false });
+  return true;
+}
+
+/**
+ * Advance one player's blasters by a tick and collect the shots to fire.
+ *
+ * Handles reload and swap timers, Longshot charging (a shot is returned on
+ * release), semi-automatic Pop pistol clicks, automatic fire, the sprint
+ * ready delay, spawn protection ending on the first shot, and throwing the
+ * bounce pad ability. Shots come back as {weapon, chargeFrac} for combat
+ * to resolve; ammo is spent here.
+ * @param {object} state - The game state.
+ * @param {object} player - The shooter (must be alive; movement already ran).
+ * @param {object} input - The player's sanitized input.
+ * @param {object} ctx - The simulation context.
+ * @returns {Array<object>} Shots fired this tick.
+ */
+export function updateWeapons(state, player, input, ctx) {
+  const shots = [];
+  if (!player || !player.alive) return shots;
+  const dt = ctx.dt;
+
+  tickDown(player, 'fireTimer', dt);
+  tickDown(player, 'swapTimer', dt);
+  tickDown(player, 'readyTimer', dt);
+  tickDown(player, 'abilityCd', dt);
+  player.heat = Math.max(0, (player.heat || 0) - dt * 0.9);
+
+  // Sprinting puts the blaster away; it needs a short ready time after.
+  if (player.wasSprinting && !player.sprinting) {
+    player.readyTimer = SPRINT_READY_TIME;
+  }
+  player.wasSprinting = Boolean(player.sprinting);
+
+  // Reload running for the current blaster.
+  if (player.reloadTimer > 0) {
+    player.reloadTimer = Math.max(0, player.reloadTimer - dt);
+    if (player.reloadTimer <= 0) {
+      const def = WEAPONS[player.currentWeapon];
+      player.ammo[player.currentWeapon] = def.magazine;
+      ctx.emit('reload', { playerId: player.id, weapon: player.currentWeapon, done: true });
+    }
+  }
+
+  // Swap main and sidearm.
+  if (pressedFlag(input, 'alt')) {
+    const other = player.currentWeapon === 'pop' ? player.weaponMain : 'pop';
+    if (other !== player.currentWeapon) {
+      player.currentWeapon = other;
+      player.swapTimer = SWAP_TIME;
+      player.reloadTimer = 0;
+      player.charging = false;
+      player.chargeTime = 0;
+      player.fireTimer = Math.max(player.fireTimer || 0, SWAP_TIME);
+      ctx.emit('swap', { playerId: player.id, weapon: other });
+    }
+  }
+
+  if (pressedFlag(input, 'reload')) {
+    startReload(state, player, ctx);
+  }
+
+  // Bounce pad ability: throw an arcing pad that lands as a jump pad.
+  if (pressedFlag(input, 'ability') && (player.abilityCd || 0) <= 0) {
+    player.abilityCd = ABILITY_COOLDOWN;
+    const dir = fromYawPitch(player.yaw || 0, player.pitch || 0);
+    const eye = {
+      x: player.pos.x + dir.x * 0.6,
+      y: player.pos.y + 1.4 + dir.y * 0.6,
+      z: player.pos.z + dir.z * 0.6,
+    };
+    state.projectiles.push({
+      id: state.nextProjectileId,
+      ownerId: player.id,
+      x: eye.x,
+      y: eye.y,
+      z: eye.z,
+      vx: dir.x * 11,
+      vy: dir.y * 11 + 5.5,
+      vz: dir.z * 11,
+      yaw: player.yaw || 0,
+    });
+    state.nextProjectileId += 1;
+    ctx.emit('throwPad', {
+      playerId: player.id, x: eye.x, y: eye.y, z: eye.z,
+    });
+  }
+
+  const def = WEAPONS[player.currentWeapon];
+  if (!def) return shots;
+  const busy = (player.reloadTimer || 0) > 0 || (player.swapTimer || 0) > 0
+    || player.sprinting || (player.readyTimer || 0) > 0;
+  const primaryDown = downFlag(input, 'primary');
+  const primaryPressed = pressedFlag(input, 'primary');
+
+  // Longshot: charge while held, fire on release.
+  if (def.chargeShot) {
+    if (busy) {
+      player.charging = false;
+      player.chargeTime = 0;
+      return shots;
+    }
+    if (primaryDown && (player.ammo.longshot || 0) > 0) {
+      player.charging = true;
+      player.chargeTime = Math.min(LONGSHOT_CHARGE_TIME, (player.chargeTime || 0) + dt);
+      return shots;
+    }
+    if (player.charging) {
+      const chargeFrac = clamp((player.chargeTime || 0) / LONGSHOT_CHARGE_TIME, 0, 1);
+      player.charging = false;
+      player.chargeTime = 0;
+      if ((player.ammo.longshot || 0) > 0) {
+        player.ammo.longshot -= 1;
+        player.fireTimer = def.interval;
+        player.protection = 0;
+        shots.push({ weapon: 'longshot', chargeFrac });
+      }
+    }
+    return shots;
+  }
+
+  // Other blasters: automatic fire while held, Pop pistol on each click.
+  if (busy) return shots;
+  const wantsFire = def.auto ? primaryDown : primaryPressed;
+  if (!wantsFire) return shots;
+  if ((player.fireTimer || 0) > 0) return shots;
+  if ((player.ammo[player.currentWeapon] || 0) <= 0) {
+    startReload(state, player, ctx);
+    return shots;
+  }
+  player.ammo[player.currentWeapon] -= 1;
+  player.fireTimer = def.interval;
+  player.protection = 0;
+  if (player.currentWeapon === 'zapper') {
+    player.heat = clamp((player.heat || 0) + 0.07, 0, 1);
+  }
+  shots.push({ weapon: player.currentWeapon, chargeFrac: 1 });
+  return shots;
+}
+
+/**
+ * Move thrown bounce pads through the air and land them as pads.
+ * @param {object} state - The game state.
+ * @param {object} ctx - The simulation context.
+ * @param {object} world - The collision world.
+ * @returns {void}
+ */
+export function updateProjectiles(state, ctx, world) {
+  const dt = ctx.dt;
+  const remaining = [];
+  for (const shot of state.projectiles) {
+    const prevX = shot.x;
+    const prevY = shot.y;
+    const prevZ = shot.z;
+    shot.vy -= GRAVITY * dt;
+    shot.x += shot.vx * dt;
+    shot.y += shot.vy * dt;
+    shot.z += shot.vz * dt;
+    // A pad that flies into a wall lands where it was thrown from instead
+    // of tunnelling through (or on top of) the block it hit.
+    const insideBlock = world.blocks.some((block) => blockContainsPoint(block, shot));
+    if (insideBlock) {
+      const ground = groundHeightAt(world, prevX, prevZ, prevY + 1);
+      state.pads.push({
+        id: state.nextPadId,
+        ownerId: shot.ownerId,
+        x: prevX,
+        y: ground === null ? prevY : ground,
+        z: prevZ,
+        yaw: shot.yaw,
+        life: PAD_LIFETIME,
+      });
+      state.nextPadId += 1;
+      continue;
+    }
+    const ground = groundHeightAt(world, shot.x, shot.z, shot.y + 1);
+    if (ground !== null && shot.y <= ground + 0.15) {
+      state.pads.push({
+        id: state.nextPadId,
+        ownerId: shot.ownerId,
+        x: shot.x,
+        y: ground,
+        z: shot.z,
+        yaw: shot.yaw,
+        life: PAD_LIFETIME,
+      });
+      state.nextPadId += 1;
+      continue;
+    }
+    if (shot.y < -20 || shot.y > 80 || Math.abs(shot.x) > 80 || Math.abs(shot.z) > 80) {
+      continue;
+    }
+    remaining.push(shot);
+  }
+  state.projectiles = remaining;
+}
