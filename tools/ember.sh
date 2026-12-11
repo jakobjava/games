@@ -14,6 +14,14 @@ MODEL_PROVIDER=meta
 MODEL_ID=muse-ember-1.1
 KEY_FILE="$HOME/.config/opencode-secrets/meta-api-key"
 
+# Ember 1.1 is free on Meta's API only through 2026-12-15 23:59 Pacific
+# (2026-12-16 07:59 UTC). Stop an hour early: after that it is billed.
+FREE_UNTIL_UTC='2026-12-16T07:00:00Z'
+if (( $(date -u +%s) >= $(date -u -d "$FREE_UNTIL_UTC" +%s) )); then
+  echo "Ember 1.1's free period on Meta's API is over (ends $FREE_UNTIL_UTC). Not running: it would be billed." >&2
+  exit 3
+fi
+
 [[ -r $KEY_FILE ]] || { echo "missing $KEY_FILE" >&2; exit 1; }
 
 session_args=()
