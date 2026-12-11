@@ -305,7 +305,6 @@ export const games = [
     roundSeconds: 150,
     kind: 'skill',
     dimension: '3d',
-    hidden: true,
     settings: [
       {
         key: 'course',
