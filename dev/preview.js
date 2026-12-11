@@ -18,6 +18,9 @@ import { games } from '../games/registry.js';
 import { createRenderer } from '../src/gfx/renderer.js';
 import { loadFonts } from '../src/gfx/text.js';
 import { create3dLayer, clear2dFor3d } from '../src/scenes/match-3d.js';
+import {
+  interpolatedView, noteViewAfterStep, noteViewBeforeStep,
+} from '../src/scenes/match-helpers.js';
 
 const DIFFICULTIES = ['easy', 'normal', 'hard'];
 const STEP_SECONDS = 1 / 60;
@@ -153,6 +156,10 @@ async function main() {
     simulation.step({});
   }
   simulation.drainEvents();
+  // Seed the interpolation views (like the match scene) so rendering
+  // blends the previous and current step views with the loop alpha.
+  const viewSession = { simulation, game, prevView: null, currView: null };
+  noteViewAfterStep(viewSession);
   if (is3d && renderer.r3d && typeof game.setup3d === 'function') {
     game.setup3d(renderer.r3d, renderCtx);
   }
@@ -160,21 +167,25 @@ async function main() {
   const loop = createLoop({
     stepRate: 60,
     step: () => {
-      if (!simulation.isOver()) simulation.step({});
+      if (!simulation.isOver()) {
+        noteViewBeforeStep(viewSession);
+        simulation.step({});
+        noteViewAfterStep(viewSession);
+      }
       renderCtx.time = simulation.time;
       const events = simulation.drainEvents();
       if (typeof game.onEvent === 'function') {
         for (const event of events) game.onEvent(renderer, event, renderCtx);
       }
     },
-    render: (_alpha, frameSeconds) => {
+    render: (alpha, frameSeconds) => {
       renderCtx.time = simulation.time;
       renderCtx.dt = STEP_SECONDS;
       renderer.begin();
       if (is3d) {
         clear2dFor3d(renderer);
       }
-      game.render(renderer, simulation.view(), renderCtx);
+      game.render(renderer, interpolatedView(viewSession, alpha), renderCtx);
       if (layer3d && layer3d.r3d) {
         layer3d.r3d.render();
       }

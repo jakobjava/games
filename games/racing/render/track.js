@@ -293,11 +293,15 @@ export function getTrackExtras(track) {
  */
 export function cameraViewRect(r, track, margin) {
   if (r && r.camera && typeof r.camera.x === 'number' && typeof r.camera.y === 'number') {
+    // The camera shows the renderer's whole view, so wider or taller
+    // windows cull (and paint) more of the world.
+    const viewW = r.view && Number.isFinite(r.view.w) ? r.view.w : 1920;
+    const viewH = r.view && Number.isFinite(r.view.h) ? r.view.h : 1080;
     return {
       x: r.camera.x - margin,
       y: r.camera.y - margin,
-      w: 1920 + margin * 2,
-      h: 1080 + margin * 2,
+      w: viewW + margin * 2,
+      h: viewH + margin * 2,
     };
   }
   return { x: -margin, y: -margin, w: track.bounds.width + margin * 2, h: track.bounds.height + margin * 2 };

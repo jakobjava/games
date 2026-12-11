@@ -2,6 +2,20 @@ import { clamp } from '../../../src/engine/math.js';
 import { MAIN_WEAPONS, WEAPONS } from '../weapons.js';
 import { RESPAWN_TIME } from '../rules.js';
 
+/**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: (r && r.width) || 1920, h: (r && r.height) || 1080 };
+}
+
 const DESCRIPTIONS = {
   zapper: 'Rapid fire, steady pressure.',
   boomer: 'Eight pellets up close.',
@@ -95,15 +109,17 @@ function drawKeycap(r, letter, x, y) {
  * @returns {void}
  */
 export function drawRespawn(r, me, colorHex) {
-  r.shape.rect(0, 0, r.width, r.height, {
+  const rect = visibleRect(r);
+  const topY = rect.y;
+  r.shape.rect(rect.x, rect.y, rect.w, rect.h, {
     fill: r.palette.ink,
     outline: null,
     width: 0,
     alpha: 0.62,
   });
 
-  const cx = r.width / 2;
-  r.text('Popped!', cx, 168, {
+  const cx = rect.x + rect.w / 2;
+  r.text('Popped!', cx, topY + 168, {
     font: 'display',
     size: 80,
     weight: 700,
@@ -112,7 +128,7 @@ export function drawRespawn(r, me, colorHex) {
     color: r.palette.text,
     outline: { color: r.palette.ink, width: 10 },
   });
-  r.text('Choose a blaster for your next life.', cx, 232, {
+  r.text('Choose a blaster for your next life.', cx, topY + 232, {
     size: 30,
     align: 'center',
     baseline: 'middle',
@@ -125,7 +141,7 @@ export function drawRespawn(r, me, colorHex) {
   const gap = 28;
   const totalWidth = cardWidth * 3 + gap * 2;
   const startX = cx - totalWidth / 2;
-  const cardY = 290;
+  const cardY = topY + 290;
 
   MAIN_WEAPONS.forEach((weaponId, index) => {
     const x = startX + index * (cardWidth + gap);
@@ -187,7 +203,7 @@ export function drawRespawn(r, me, colorHex) {
   });
 
   const remaining = Math.max(0, me.respawn || 0);
-  r.text(`Back in ${Math.ceil(remaining)}`, cx, 700, {
+  r.text(`Back in ${Math.ceil(remaining)}`, cx, topY + 700, {
     font: 'display',
     size: 52,
     weight: 700,
@@ -197,20 +213,20 @@ export function drawRespawn(r, me, colorHex) {
   });
   const barWidth = 560;
   const frac = clamp(1 - remaining / RESPAWN_TIME, 0, 1);
-  r.shape.roundRect(cx - barWidth / 2, 742, barWidth, 16, 8, {
+  r.shape.roundRect(cx - barWidth / 2, topY + 742, barWidth, 16, 8, {
     fill: r.palette.surface2,
     outline: null,
     width: 0,
   });
-  r.shape.roundRect(cx - barWidth / 2, 742, Math.max(16, barWidth * frac), 16, 8, {
+  r.shape.roundRect(cx - barWidth / 2, topY + 742, Math.max(16, barWidth * frac), 16, 8, {
     fill: r.palette.accent,
     outline: null,
     width: 0,
   });
 
-  drawKeycap(r, 'A', cx - 118, 812);
-  drawKeycap(r, 'D', cx - 44, 812);
-  r.text('to change blaster', cx - 2, 838, {
+  drawKeycap(r, 'A', cx - 118, topY + 812);
+  drawKeycap(r, 'D', cx - 44, topY + 812);
+  r.text('to change blaster', cx - 2, topY + 838, {
     size: 28,
     weight: 700,
     align: 'left',

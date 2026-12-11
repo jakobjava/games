@@ -8,7 +8,19 @@ import { SLOT_SYMBOLS, alpha, colorFor, mix, palette, shade } from '../../../src
 import { MAX_PULL } from '../geometry.js';
 import * as paint from './paint.js';
 
-const CENTER_X = 960;
+/**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: 1920, h: 1080 };
+}
 
 /**
  * Find a ball in the view by player id.
@@ -65,9 +77,10 @@ function drawBanner(r, view, hole, now) {
 
   let innerW = nameW + 18 + parW;
   if (timerText) innerW += 34 + hurryW + (hurryW ? 16 : 0) + timerW + 8 + secW;
+  const rect = visibleRect(r);
   const panelW = clamp(innerW + 72, 520, 880);
-  const panelX = CENTER_X - panelW / 2;
-  const panelY = 14;
+  const panelX = rect.x + rect.w / 2 - panelW / 2;
+  const panelY = rect.y + 14;
   const panelH = 80;
   const fill = hurry ? mix(paletteRef.surface, paletteRef.danger, 0.3) : paletteRef.surface;
 
@@ -131,8 +144,9 @@ function drawStrokes(r, view, ctx) {
   // Compact panel: with 8 players it ends at y=172, and every hole outline
   // cuts away its top-left corner (see holes/index.js), so the panel sits
   // over the backdrop instead of covering the course.
-  const panelX = 16;
-  const panelY = 14;
+  const rect = visibleRect(r);
+  const panelX = rect.x + 16;
+  const panelY = rect.y + 14;
   const panelW = 336;
   const headerH = 28;
   const rowH = 30;
@@ -198,10 +212,12 @@ function drawPowerBar(r, view, ctx) {
   if (pull < 15) return;
   const power = clamp(pull, 0, MAX_PULL) / MAX_PULL;
 
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
   const barW = 360;
   const barH = 32;
-  const x = CENTER_X - barW / 2;
-  const y = 1080 - 58;
+  const x = centreX - barW / 2;
+  const y = rect.y + rect.h - 58;
   const paletteRef = r.palette;
   const fillColor = power < 0.5 ? paletteRef.success
     : power < 0.82 ? paletteRef.accent : paletteRef.danger;
@@ -218,7 +234,7 @@ function drawPowerBar(r, view, ctx) {
       fill: fillColor, outline: null, width: 0,
     });
   }
-  r.text(`${Math.round(power * 100)}%`, CENTER_X, y + barH / 2 + 1, {
+  r.text(`${Math.round(power * 100)}%`, centreX, y + barH / 2 + 1, {
     size: 24, font: 'display', weight: 700, align: 'center', baseline: 'middle',
     color: paletteRef.text, outline: { color: paletteRef.ink, width: 4 },
   });
@@ -260,11 +276,13 @@ function drawScorecard(r, view, ctx) {
   const rowH = 54;
   const headerY = 150;
   const panelH = headerY + 48 + sorted.length * rowH + 34;
-  const panelX = CENTER_X - panelW / 2;
-  const panelY = Math.max(120, (1080 - panelH) / 2);
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
+  const panelX = centreX - panelW / 2;
+  const panelY = Math.max(rect.y + 120, rect.y + rect.h / 2 - panelH / 2);
 
   // Dim the course a little so the panel reads as a moment of its own.
-  paint.roundRect(r.ctx, 0, 0, 1920, 1080, 0, paletteRef.ink, null, 0, 0.32);
+  paint.roundRect(r.ctx, rect.x, rect.y, rect.w, rect.h, 0, paletteRef.ink, null, 0, 0.32);
   r.shape.roundRect(panelX + 6, panelY + 10, panelW, panelH, 16, {
     fill: paletteRef.ink, outline: null, width: 0, alpha: 0.35,
   });
@@ -272,10 +290,10 @@ function drawScorecard(r, view, ctx) {
     fill: paletteRef.surface, outline: null, width: 0, alpha: 0.98,
   });
 
-  r.text('Scorecard', CENTER_X, panelY + 66, {
+  r.text('Scorecard', centreX, panelY + 66, {
     size: 56, font: 'display', weight: 700, align: 'center', baseline: 'middle', color: paletteRef.text,
   });
-  r.text(`Hole ${view.holeIndex + 1} complete`, CENTER_X, panelY + 110, {
+  r.text(`Hole ${view.holeIndex + 1} complete`, centreX, panelY + 110, {
     size: 24, weight: 800, align: 'center', baseline: 'middle', color: paletteRef.textMuted,
   });
 
@@ -348,7 +366,7 @@ function drawScorecard(r, view, ctx) {
     [{ x: tableX, y: footY - 12 }, { x: tableX + playerColW + holeCount * holeColW + totalColW, y: footY - 12 }],
     { outline: shade(paletteRef.surface2, 0.1), width: 3 },
   );
-  r.text('Lowest total wins', CENTER_X, footY + 8, {
+  r.text('Lowest total wins', centreX, footY + 8, {
     size: 20, weight: 700, align: 'center', baseline: 'middle',
     color: alpha(paletteRef.textMuted, 0.85),
   });

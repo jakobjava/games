@@ -8,7 +8,7 @@ import { drawHud, resetHudMemory } from './hud.js';
 import { drawMinimap } from './minimap.js';
 import { advanceEffectClock, clearBanner } from './effects.js';
 import { drawTrackTiles } from './track-cache.js';
-import { cameraViewRect, getTrackExtras } from './track.js';
+import { cameraViewRect, getTrackExtras, themeForTrack } from './track.js';
 import { drawTrackDynamics } from './pads.js';
 
 export { onRaceEvent } from './effects.js';
@@ -58,6 +58,14 @@ export function renderRace(r, view, ctx) {
   }
 
   const viewRect = cameraViewRect(r, track, 280);
+  // Tiles cover only the track bounds; paint the theme ground over the
+  // whole visible world first so a wider or taller window (which shows
+  // past the bounds at the edges) still looks like the scene.
+  if (r.shape && typeof r.shape.rect === 'function') {
+    r.shape.rect(viewRect.x, viewRect.y, viewRect.w, viewRect.h, {
+      fill: themeForTrack(track).outside, outline: null, width: 0,
+    });
+  }
   drawTrackTiles(r, track, extras, viewRect);
   drawTrackDynamics(r, extras, viewRect, now);
   updateSkids(view, now);
