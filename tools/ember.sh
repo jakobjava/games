@@ -4,6 +4,7 @@
 #
 #   tools/ember.sh docs/tasks/001-single-page-app.md ["extra instructions"]
 #   tools/ember.sh --continue <session-id> "follow-up instructions"
+#   tools/ember.sh --verify .ember/<log>.jsonl   (report + model check only)
 #
 # The Meta API key is read from ~/.config/opencode-secrets/meta-api-key (never
 # stored in this repo). Logs go to .ember/ (git-ignored).
@@ -25,7 +26,12 @@ fi
 [[ -r $KEY_FILE ]] || { echo "missing $KEY_FILE" >&2; exit 1; }
 
 session_args=()
-if [[ ${1:-} == --continue ]]; then
+verify_only=
+if [[ ${1:-} == --verify ]]; then
+  # Re-run only the report and the model check for an existing log.
+  [[ -f ${2:-} ]] || { echo "usage: $0 --verify <log.jsonl>" >&2; exit 1; }
+  verify_only=$2
+elif [[ ${1:-} == --continue ]]; then
   [[ -n ${2:-} && -n ${3:-} ]] || { echo "usage: $0 --continue <session-id> \"message\"" >&2; exit 1; }
   session_args=(--session "$2")
   label="followup-$2"
@@ -46,13 +52,16 @@ export META_MODEL_API_KEY
 META_MODEL_API_KEY=$(<"$KEY_FILE")
 
 mkdir -p .ember
-log=".ember/$(date +%Y%m%d-%H%M%S)-$label.jsonl"
+if [[ -n $verify_only ]]; then
+  log=$verify_only
+else
+  log=".ember/$(date +%Y%m%d-%H%M%S)-$label.jsonl"
+  opencode --standalone run --auto --archived \
+    --model "$MODEL_PROVIDER/$MODEL_ID" --agent build --format json \
+    "${session_args[@]}" "$prompt" > "$log" || echo "opencode exited with $?" >&2
+fi
 
-opencode --standalone run --auto --archived \
-  --model "$MODEL_PROVIDER/$MODEL_ID" --agent build --format json \
-  "${session_args[@]}" "$prompt" > "$log" || echo "opencode exited with $?" >&2
-
-session=$(grep -o '"sessionID":"[^"]*"' "$log" | head -1 | cut -d'"' -f4)
+session=$(awk -F'"sessionID":"' 'NF > 1 { split($2, part, "\""); print part[1]; exit }' "$log")
 [[ -n $session ]] || { echo "no session found in $log" >&2; exit 1; }
 
 opencode --standalone session export "$session" > "$log.session.json" 2>/dev/null

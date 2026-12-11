@@ -1,0 +1,90 @@
+:root {
+  --ink: #1E1A2E;
+  --night: #221F36;
+  --surface: #2E2A47;
+  --surface2: #3D3860;
+  --text: #FFF7EA;
+  --text-muted: #B4AED3;
+  --accent: #FFC93C;
+  --danger: #FF4D5E;
+  --success: #3DDC97;
+  --grass: #5BC46A;
+  --sand: #F2CF8A;
+  --stone: #8C88A8;
+  --water: #3FA7E0;
+  --wood: #B9784A;
+  --lava: #FF6B2D;
+  --ice: #BFE9FF;
+  --void: #14111F;
+  --p0: #FF5A5F;
+  --p1: #4F7CFF;
+  --p2: #FFD23F;
+  --p3: #3DDC84;
+  --p4: #FF9F1C;
+  --p5: #A66CFF;
+  --p6: #2EC4D6;
+  --p7: #FF7EB6;
+  --team0: #FF5A5F;
+  --team1: #4F7CFF;
+  --team2: #FFD23F;
+  --team3: #3DDC84;
+  --font-display: 'Fredoka', system-ui, sans-serif;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--night);
+  color: var(--text);
+  overflow: hidden;
+  font-family: 'Nunito', system-ui, sans-serif;
+}
+
+#game {
+  position: fixed;
+  inset: 0;
+  display: block;
+}
+
+#ui {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+#ui > * {
+  pointer-events: auto;
+}
+
+.panel {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 24px;
+}
+
+.btn {
+  background: var(--surface2);
+  color: var(--text);
+  border: none;
+  border-radius: 10px;
+  padding: 10px 20px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 120ms ease, transform 120ms ease;
+}
+
+.btn:hover {
+  filter: brightness(1.12);
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--ink);
+}

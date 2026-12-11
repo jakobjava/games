@@ -3,8 +3,8 @@
 // Built on Trystero (https://github.com/dmotz/trystero): browsers find each other
 // through public Nostr relays, then talk directly over WebRTC. No server of our own.
 //
-// Most games should not import this directly. Use joinGame() from ./lobby.js,
-// which shows the join screen and then hands you a connected room.
+// Most code should not import this file directly. It will use the app's
+// lobby scene (added in a later task) instead.
 
 import { joinRoom } from 'https://cdn.jsdelivr.net/npm/trystero@0.27.0/+esm';
 
