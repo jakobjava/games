@@ -3,6 +3,7 @@
 // data; the driver in run.js owns the sequence of scenes.
 
 import { createRng } from '../engine/rng.js';
+import { visibleGames } from '../../games/registry.js';
 import {
   activeParticipants,
   isRegularDone,
@@ -268,7 +269,7 @@ export function showdownGameId(state, catalog, participants = [], teams = []) {
   if (!info.a) return null;
   const count = info.players.length;
   const neededMode = state?.type === 'teams' ? 'teams' : 'ffa';
-  const candidates = (Array.isArray(catalog) ? catalog : []).filter((entry) => entry
+  const candidates = visibleGames(catalog).filter((entry) => entry
     && Array.isArray(entry.modes) && entry.modes.includes(neededMode)
     && (state?.type === 'teams' || entry.showdown === true)
     && (typeof entry.players?.min !== 'number' || count >= entry.players.min)

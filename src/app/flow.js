@@ -288,14 +288,15 @@ async function loadEntry(entry) {
 
 /**
  * Load every catalog game once, merging loaded metadata (showdown,
- * kind, dimension) that lazy registry entries do not carry.
+ * kind, dimension) that lazy registry entries do not carry. Hidden
+ * games never reach the Olympiad catalog.
  * @param {Array<object>} games - Registry entries. @returns {Promise<object>} Enriched entries.
  */
 async function enrichCatalog(games) {
   const catalog = [];
   const loadedById = new Map();
   for (const entry of games || []) {
-    if (!entry || !entry.id) continue;
+    if (!entry || !entry.id || entry.hidden) continue;
     let game = null;
     if (typeof entry.load === 'function') {
       try {

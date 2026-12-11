@@ -1,4 +1,4 @@
-import { games } from '../../games/registry.js';
+import { games, hasDevFlag, visibleGames } from '../../games/registry.js';
 import { startOlympiad, startQuickPlay } from '../app/flow.js';
 import { createRng } from '../engine/rng.js';
 import {
@@ -92,9 +92,17 @@ export default {
     const solo = !room;
     const myId = room ? room.myId : SOLO_PLAYER_ID;
     const shared = room ? room.sharedState('app') : null;
+    // Hidden games are listed only with ?dev=1 (or #...&dev=1); the
+    // full registry below is kept only for loading a started match.
+    const dev = typeof window !== 'undefined'
+      ? hasDevFlag(window.location.search, window.location.hash)
+      : false;
+    const listedGames = visibleGames(games, { dev });
     // Solo restores the setup saved before the match; rooms keep using
     // shared state below, which stays authoritative while a match runs.
-    let lobby = solo ? restoreLobbyState(params.lobby, games) : createLobbyState(games);
+    let lobby = solo
+      ? restoreLobbyState(params.lobby, listedGames)
+      : createLobbyState(listedGames);
     let notice = '';
     let isHost = solo ? true : room.isHost;
 
@@ -149,18 +157,19 @@ export default {
      */
     function render() {
       const effective = effectiveLobby();
-      const reason = isHost ? validateStart(effective, humans(), games) : null;
+      const reason = isHost ? validateStart(effective, humans(), listedGames) : null;
       const versionMismatch = room ? hasVersionMismatch(humans(), VERSION) : false;
       renderLobby(app.ui, {
         lobby: effective,
         humans: humans(),
-        participants: buildParticipants(effective, humans(), games),
+        participants: buildParticipants(effective, humans(), listedGames),
         myId,
         isHost,
         solo,
+        dev,
         roomCode: room ? room.code : null,
         hostId: room ? room.hostId : myId,
-        games,
+        games: listedGames,
         startReason: versionMismatch ? null : reason,
         versionMismatch,
         notice,
@@ -390,7 +399,7 @@ export default {
        * @returns {void}
        */
       onSelectGame(gameId) {
-        hostSetup((state) => setQuickGame(state, games, gameId));
+        hostSetup((state) => setQuickGame(state, listedGames, gameId));
       },
       /**
        * Set the quick play mode (host only).
@@ -398,7 +407,7 @@ export default {
        * @returns {void}
        */
       onQuickMode(mode) {
-        hostSetup((state) => setQuickMode(state, games, mode));
+        hostSetup((state) => setQuickMode(state, listedGames, mode));
       },
       /**
        * Set the quick play team count (host only).
@@ -406,7 +415,7 @@ export default {
        * @returns {void}
        */
       onQuickTeamCount(count) {
-        hostSetup((state) => setQuickTeamCount(state, games, count));
+        hostSetup((state) => setQuickTeamCount(state, listedGames, count));
       },
       /**
        * Set one quick play setting (host only).
@@ -415,7 +424,7 @@ export default {
        * @returns {void}
        */
       onQuickSetting(key, value) {
-        hostSetup((state) => setQuickSetting(state, games, key, value));
+        hostSetup((state) => setQuickSetting(state, listedGames, key, value));
       },
       /**
        * Patch Olympiad setup fields (host only).
@@ -431,7 +440,7 @@ export default {
        * @returns {void}
        */
       onAddPicked(gameId) {
-        hostSetup((state) => addPickedGame(state, games, gameId));
+        hostSetup((state) => addPickedGame(state, listedGames, gameId));
       },
       /**
        * Remove a picked Olympiad game (host only).
@@ -538,7 +547,7 @@ export default {
           void startOlympiad({
             lobby: effective,
             humans: humans(),
-            games,
+            games: listedGames,
             seed: randomSeed(),
             goto: app.goto,
             myId,
@@ -555,7 +564,7 @@ export default {
         void startQuickPlay({
           lobby: effective,
           humans: humans(),
-          games,
+          games: listedGames,
           seed: randomSeed(),
           goto: app.goto,
           myId,

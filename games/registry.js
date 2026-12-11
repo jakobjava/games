@@ -1,7 +1,7 @@
 // Games are loaded lazily. Lobby metadata lives here so the lobby never has
 // to load every game just to show its cards. tests/lobby.test.mjs checks that
 // it matches each game module.
-// Entry format: { id, title, tagline, modes, players, teams, roundSeconds, kind, dimension, settings, load }
+// Entry format: { id, title, tagline, modes, players, teams, roundSeconds, kind, dimension, settings, hidden?, load }
 export const games = [
   {
     id: 'golf',
@@ -111,6 +111,7 @@ export const games = [
     roundSeconds: 360,
     kind: 'skill',
     dimension: '3d',
+    hidden: true,
     ownTimer: true,
     settings: [
       {
@@ -140,3 +141,29 @@ export const games = [
     load: () => import('./blaster/game.js'),
   },
 ];
+
+/**
+ * The games to list or draw from: entries with `hidden: true` only
+ * appear when dev mode is on. Dev pages and checks use the full
+ * registry instead, so hidden games stay loadable there.
+ * @param {Array<object>} registry - Registry entries.
+ * @param {object|boolean} [options] - `{ dev: true }` (or true) to include hidden games.
+ * @returns {Array<object>} The visible entries, in registry order.
+ */
+export function visibleGames(registry, options = {}) {
+  const dev = options === true || Boolean(options && options.dev);
+  return (Array.isArray(registry) ? registry : [])
+    .filter((entry) => entry && (dev || !entry.hidden));
+}
+
+/**
+ * Whether a URL search and/or hash carries `dev=1` (for example
+ * `?dev=1` or `#room-code&dev=1`).
+ * @param {string} [search] - The URL search string, with or without '?'.
+ * @param {string} [hash] - The URL hash, with or without '#'.
+ * @returns {boolean} True when dev mode is requested.
+ */
+export function hasDevFlag(search = '', hash = '') {
+  const text = `${search || ''}&${hash || ''}`.replace(/[?#]/g, '&');
+  return new URLSearchParams(text).get('dev') === '1';
+}
