@@ -123,11 +123,25 @@ between, so the delay is real.
 - `flow.js`: the scrolling leader camera, elimination helpers and the
   finale settle (victory loop).
 - `view.js`: the windowed snapshot builder.
-- `render.js`: placeholder scene for part A (space backdrop, windowed
-  course, simple rockets, minimal HUD); part B brings the full look,
-  effects and finale art. The simulation camera (`view.camX`) owns
-  the left edge exactly, so the render translates by it rather than
-  adding a second smoothing follow.
+- `render.js` and `render/`: the full look. `backdrop.js` paints the
+  parallax starfield, soft stepped nebulae and dim banded planets;
+  `course.js` draws chunky seamed walls with highlighted gap edges,
+  faceted cratered asteroids, the shared props library drawers for
+  boost strips, wormholes and drifting blocks, swirling gravity wells
+  and shield bubbles; `ships.js` draws rounded rockets in player or
+  team colour with the pilot's shared avatar face in the cockpit
+  glass, a hull slot symbol, tap flames with exhaust trails, impact
+  squash, shield bubbles and the you-marker; `hud.js` shows ships
+  flying and distance top-left (with a dot per ship), the timer
+  top-center, the shield status bottom-center, and the pulsing
+  left-edge danger glow; `finale.js` layers the finale kit (banner,
+  spotlight on the looping ship, seeded fireworks in the winner's
+  colour, a distance count-up on timeout, winner banner and
+  confetti); `effects.js` maps events to particles, shake and sounds
+  under the Sound rules (your own bursts clear, other ships' routine
+  sounds quiet, nearby only and throttled). The simulation camera
+  (`view.camX`) owns the left edge exactly, so the render translates
+  by it rather than adding a second smoothing follow.
 - The view stays windowed around the camera: ships in full, course
   pieces as compact rounded arrays (rocks, walls, props, pickups,
   wells), distances as scores. Props from the shared library appear

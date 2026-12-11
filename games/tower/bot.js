@@ -24,11 +24,15 @@ const DIFFICULTIES = {
     useAcceleration: false,
   },
   normal: {
-    noise: 0.5,
-    delayMin: 0.2,
-    delayMax: 0.36,
+    noise: 0.4,
+    delayMin: 0.18,
+    delayMax: 0.32,
+    // The delay the bot assumes when aiming; its real delay varies
+    // around it, the way a person's reaction time does.
+    assumedDelay: 0.25,
     tolerance: 0.2,
     rotate: 'easy',
+    rotateErrorChance: 0.15,
     smartTarget: true,
     minSurfaceWidth: 0.8,
     gateSpeed: 1.8,
@@ -39,19 +43,24 @@ const DIFFICULTIES = {
     useAcceleration: false,
   },
   hard: {
-    stopAfterSeconds: 84,
-    noise: 0.08,
-    delayMin: 0.03,
-    delayMax: 0.08,
-    tolerance: 0.05,
+    // Sharp, but never superhuman: aim noise, a human-scale delay
+    // the bot cannot perfectly allow for, and occasional rotation
+    // slips, so a good player can beat it and towers still lean,
+    // wobble and sometimes come down.
+    noise: 0.22,
+    delayMin: 0.06,
+    delayMax: 0.14,
+    assumedDelay: 0.1,
+    tolerance: 0.08,
     rotate: 'best',
+    rotateErrorChance: 0.12,
     smartTarget: true,
     minSurfaceWidth: 1.3,
-    gateSpeed: 1,
+    gateSpeed: 1.2,
     gateMaxTicks: 540,
     maxHoldTicks: 540,
     rotateEveryTicks: 2,
-    predict: 1,
+    predict: 0.95,
     useAcceleration: true,
   },
 };
@@ -165,7 +174,11 @@ function trackCrane(memory, lane, tick) {
  * @returns {number} The predicted crane x in metres.
  */
 function predictedCraneX(memory, settings, craneX) {
-  const delaySeconds = (memory.delayTicks || 1) / 60;
+  // Aim with the assumed delay, not the exact planned one: the gap
+  // between the two is the bot's timing imperfection.
+  const delaySeconds = Number.isFinite(settings.assumedDelay)
+    ? settings.assumedDelay
+    : (memory.delayTicks || 1) / 60;
   const share = settings.predict || 0;
   let predicted = craneX + (memory.craneVelocity || 0) * delaySeconds * share;
   if (settings.useAcceleration) {
@@ -204,6 +217,12 @@ function makePlan(memory, lane, settings, rng, tick) {
     // on a corner instead of a flat side.
     desiredSteps = rng.int(0, 7);
   }
+  // Even sharp bots sometimes settle for one step off the flattest
+  // side, especially on awkward junk.
+  if (settings.rotateErrorChance && settings.rotate !== 'none'
+    && def.shape !== 'circle' && rng.next() < settings.rotateErrorChance) {
+    desiredSteps = (desiredSteps + (rng.next() < 0.5 ? -1 : 1) + 8) % 8;
+  }
   memory.planKey = `${lane.nextIndex}:${lane.heldType}`;
   memory.aimOffset = rng.range(-settings.noise, settings.noise);
   memory.delayTicks = Math.max(
@@ -236,7 +255,6 @@ export function botTurn(state, playerId, ctx) {
   if (state.phase !== 'build' || !lane.heldType) return {};
   const player = (ctx.players || []).find((entry) => entry.id === playerId);
   const settings = DIFFICULTIES[player && player.difficulty] || DIFFICULTIES.normal;
-  if (settings.stopAfterSeconds && ctx.time > settings.stopAfterSeconds) return {};
   if (memory.planKey !== `${lane.nextIndex}:${lane.heldType}`) {
     makePlan(memory, lane, settings, ctx.rng, tick);
   }

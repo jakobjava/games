@@ -156,30 +156,6 @@ export const glacierPassTrack = {
       "shape": "rect"
     },
     {
-      "type": "ice",
-      "x": 7169,
-      "y": 5293,
-      "angle": -1.89,
-      "w": 480,
-      "h": 340
-    },
-    {
-      "type": "ice",
-      "x": 1825,
-      "y": 4405,
-      "angle": -1.042,
-      "w": 460,
-      "h": 320
-    },
-    {
-      "type": "ice",
-      "x": 5009,
-      "y": 2730,
-      "angle": -0.023,
-      "w": 440,
-      "h": 300
-    },
-    {
       "type": "boost",
       "x": 2548,
       "y": 862,
@@ -212,6 +188,26 @@ export const glacierPassTrack = {
           "y": 3554
         }
       ]
+    }
+  ],
+  "zones": [
+    {
+      "x": 7169,
+      "y": 5293,
+      "r": 215,
+      "surface": "ice"
+    },
+    {
+      "x": 1825,
+      "y": 4405,
+      "r": 205,
+      "surface": "ice"
+    },
+    {
+      "x": 5009,
+      "y": 2730,
+      "r": 195,
+      "surface": "ice"
     }
   ]
 };

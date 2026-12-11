@@ -4,19 +4,38 @@
 // The state is plain JSON data. Planck bodies live in physics.js and
 // are mirrored into each lane's objects array every tick.
 
-import { round1, round2, wrapAngle } from '../../src/engine/math.js';
+import { clamp, round1, round2, wrapAngle } from '../../src/engine/math.js';
 import {
   CRANE_CLEARANCE_METRES, CRANE_MIN_CLEARANCE_METRES, objectBottomOffset, objectById,
   objectTopOffset, pickObjectId,
 } from './objects.js';
 import {
+  SETTLE_MAX_SECONDS, SETTLE_MIN_SECONDS, SETTLE_REST_SECONDS, finaleSchedule,
+} from './finale-timeline.js';
+import {
   CRANE_DESCEND_SPEED, CRANE_RISE_SPEED, KILL_Y, REST_ANGULAR_SPEED, REST_LINEAR_SPEED,
-  cleanupPhysics, craneXAt, createPhysics, destroyObject, placeObject, stepPhysics,
+  cleanupPhysics, craneXAt, createPhysics, destroyObject, freezeAllBodies, placeObject,
+  stepPhysics,
 } from './physics.js';
 
-export const BUILD_SECONDS = 90;
-export const SETTLE_SECONDS = 3;
-export const SPAWN_DELAY_TICKS = 36;
+/** Default round length; also kept as the old name for readers. */
+export const BUILD_SECONDS = 60;
+export const DEFAULT_BUILD_SECONDS = 60;
+export const ROUND_LENGTHS = [45, 60, 90];
+export const SETTLE_SECONDS = SETTLE_MAX_SECONDS;
+export const SPAWN_DELAY_TICKS = 21;
+// The accelerating count-up tick runs through the last stretch.
+const COUNT_TICK_SECONDS = 15;
+
+/**
+ * The round length from the lobby setting, falling back to 60 s.
+ * @param {object} settings - The lobby settings from the context.
+ * @returns {number} One of 45, 60 or 90.
+ */
+export function buildSecondsFromSettings(settings) {
+  const value = Number(settings && settings.roundLength);
+  return ROUND_LENGTHS.includes(value) ? value : DEFAULT_BUILD_SECONDS;
+}
 
 const SEQUENCE_LENGTH = 240;
 // Bottom reach assumed for the empty claw while the next object is on
@@ -166,6 +185,7 @@ function dropHeld(state, lane, ctx) {
  * @returns {object} The initial game state.
  */
 export function setupRound(ctx) {
+  const buildSeconds = buildSecondsFromSettings(ctx && ctx.settings);
   const physicsId = `tower-${ctx.rng.int(0, 999999999)}`;
   const order = [];
   for (let index = 0; index < SEQUENCE_LENGTH; index += 1) {
@@ -178,11 +198,14 @@ export function setupRound(ctx) {
       playerId: player.id,
       slot,
       cranePhase: phase,
-      craneX: round4(craneXAt(phase, 0)),
+      craneX: round4(craneXAt(phase, 0, buildSeconds)),
       craneY: round4(
         CRANE_CLEARANCE_METRES + objectBottomOffset(objectById(order[0] || 'crate'), 0),
       ),
       height: 0,
+      finalHeight: null,
+      place: 0,
+      teamPlace: 0,
       topY: 0,
       clearTopY: 0,
       lastDropId: 0,
@@ -205,8 +228,17 @@ export function setupRound(ctx) {
     lanes,
     elapsed: 0,
     tickCount: 0,
-    timeLeft: BUILD_SECONDS + SETTLE_SECONDS,
-    settleLeft: SETTLE_SECONDS,
+    buildSeconds,
+    timeLeft: buildSeconds,
+    settleLeft: SETTLE_MAX_SECONDS,
+    settleElapsed: 0,
+    settleTotal: 0,
+    revealElapsed: 0,
+    revealTotal: 0,
+    winnerAt: 0,
+    measureOrder: [],
+    winnerAnnounced: false,
+    nextCountTickAt: Math.max(0, buildSeconds - COUNT_TICK_SECONDS),
     bestHeight: 0,
     bestPlayerId: null,
     lastRecordFeedTick: -100000,
@@ -370,6 +402,81 @@ function refreshLane(state, lane, dt, names, ctx) {
 }
 
 /**
+ * The height a lane is measured at after settling: the highest point
+ * of objects calm for at least SETTLE_REST_SECONDS. A collapse in
+ * the last seconds therefore counts, and so does an object that was
+ * still falling at time up but landed and settled.
+ * @param {object} lane - The lane state.
+ * @returns {number} The measured height in metres.
+ */
+export function settledHeight(lane) {
+  return round2(lane.objects.reduce((top, entry) => (
+    entry.restTime >= SETTLE_REST_SECONDS ? Math.max(top, entry.topY) : top
+  ), 0));
+}
+
+/**
+ * Whether every object in every lane has settled calm.
+ * @param {object} state - The game state.
+ * @returns {boolean} True when nothing is still moving.
+ */
+function allSettled(state) {
+  return state.lanes.every((lane) => lane.objects.every(
+    (entry) => entry.restTime >= SETTLE_REST_SECONDS,
+  ));
+}
+
+/**
+ * Finish the settle: freeze the measured heights, work out places
+ * and the measuring order (lowest first), and freeze the world so
+ * nothing topples while the tapes run.
+ * @param {object} state - The game state.
+ * @param {object} ctx - The simulation context.
+ * @returns {void}
+ */
+function finishSettle(state, ctx) {
+  const teamOf = new Map((ctx.players || []).map((player) => [player.id, player.team || null]));
+  const teamTotals = new Map();
+  const teamDrops = new Map();
+  for (const lane of state.lanes) {
+    lane.finalHeight = settledHeight(lane);
+    const team = teamOf.get(lane.playerId);
+    if (team) {
+      teamTotals.set(team, (teamTotals.get(team) || 0) + lane.finalHeight);
+      teamDrops.set(team, (teamDrops.get(team) || 0) + lane.drops);
+    }
+  }
+  for (const lane of state.lanes) {
+    const team = teamOf.get(lane.playerId);
+    lane.place = 1 + state.lanes.filter((other) => (
+      other.finalHeight > lane.finalHeight
+      || (other.finalHeight === lane.finalHeight && other.drops < lane.drops)
+    )).length;
+    lane.teamPlace = team ? 1 + [...teamTotals.entries()].filter(([id, total]) => (
+      total > teamTotals.get(team)
+      || (total === teamTotals.get(team) && (teamDrops.get(id) || 0) < (teamDrops.get(team) || 0))
+    )).length : 0;
+  }
+  const ranked = state.lanes.slice().sort((first, second) => {
+    const firstTeam = teamTotals.get(teamOf.get(first.playerId)) || 0;
+    const secondTeam = teamTotals.get(teamOf.get(second.playerId)) || 0;
+    if (firstTeam !== secondTeam) return firstTeam - secondTeam;
+    if (first.finalHeight !== second.finalHeight) return first.finalHeight - second.finalHeight;
+    if (first.drops !== second.drops) return second.drops - first.drops;
+    return first.playerId < second.playerId ? 1 : -1;
+  });
+  state.measureOrder = ranked.map((lane) => lane.playerId);
+  state.settleTotal = round4(state.settleElapsed);
+  const schedule = finaleSchedule(state.lanes.length);
+  state.revealTotal = schedule.totalSeconds;
+  state.winnerAt = schedule.winnerAt;
+  state.revealElapsed = 0;
+  state.winnerAnnounced = false;
+  state.phase = 'reveal';
+  freezeAllBodies(state);
+}
+
+/**
  * Advance the whole round by one tick.
  * @param {object} state - The game state.
  * @param {object} inputs - Sanitized inputs by player id.
@@ -382,15 +489,36 @@ export function stepRound(state, inputs, ctx) {
   const now = state.elapsed;
   state.tickCount += 1;
 
-  if (state.phase === 'build' && now >= BUILD_SECONDS - 1e-9) {
+  const buildSeconds = Number.isFinite(state.buildSeconds) && state.buildSeconds > 0
+    ? state.buildSeconds
+    : DEFAULT_BUILD_SECONDS;
+
+  if (state.phase === 'build' && now >= buildSeconds - 1e-9) {
+    // Time up: the cranes stop and take their held objects back.
+    // Nothing new is dropped from here on; the world settles and the
+    // heights are measured only once it rests (see finishSettle).
     state.phase = 'settle';
-    state.settleLeft = SETTLE_SECONDS;
+    state.settleElapsed = 0;
+    state.settleLeft = SETTLE_MAX_SECONDS;
     for (const lane of state.lanes) {
       lane.heldType = null;
       lane.heldSteps = 0;
       lane.spawnIn = 0;
     }
-    emitEvent(ctx, 'feed', { text: 'Cranes stopped. Three seconds to settle.' });
+    emitEvent(ctx, 'timeUp', {});
+    emitEvent(ctx, 'feed', { text: 'Time! Cranes stopped, towers settle.' });
+  }
+
+  // An accelerating tick through the last stretch: one calm tick at
+  // 15 seconds left, quickening to four a second at the buzzer.
+  if (state.phase === 'build' && now >= (state.nextCountTickAt || 0) && now < buildSeconds) {
+    const left = Math.max(0, buildSeconds - now);
+    const interval = 0.25 + 0.75 * clamp(left / COUNT_TICK_SECONDS, 0, 1);
+    state.nextCountTickAt = round4(now + interval);
+    emitEvent(ctx, 'countTick', {
+      pitch: round2(1.5 - 0.5 * clamp(left / COUNT_TICK_SECONDS, 0, 1)),
+      timeLeft: round1(left),
+    });
   }
 
   const names = new Map((ctx.players || []).map((player) => [player.id, player.name]));
@@ -401,7 +529,7 @@ export function stepRound(state, inputs, ctx) {
     const input = inputs ? inputs[lane.playerId] : null;
     let dropQueued = false;
     if (state.phase === 'build') {
-      lane.craneX = round4(craneXAt(lane.cranePhase, now));
+      lane.craneX = round4(craneXAt(lane.cranePhase, now, buildSeconds));
       rotateHeld(lane, input);
       // A drop queued on the tick an object spawns stays queued for
       // the next tick, as before: the spawn alone uses this tick.
@@ -441,7 +569,8 @@ export function stepRound(state, inputs, ctx) {
   }
 
   for (const lane of state.lanes) {
-    if (lane.height > state.bestHeight + 1e-9) {
+    if (state.phase !== 'reveal' && state.phase !== 'finished'
+      && lane.height > state.bestHeight + 1e-9) {
       state.bestHeight = lane.height;
       state.bestPlayerId = lane.playerId;
       emitEvent(ctx, 'newRecord', {
@@ -458,17 +587,31 @@ export function stepRound(state, inputs, ctx) {
   }
 
   if (state.phase === 'settle') {
-    state.settleLeft -= dt;
-    if (state.settleLeft <= 0) {
+    state.settleElapsed = round4(state.settleElapsed + dt);
+    state.settleLeft = Math.max(0, SETTLE_MAX_SECONDS - state.settleElapsed);
+    const settled = state.settleElapsed >= SETTLE_MIN_SECONDS && allSettled(state);
+    if (settled || state.settleElapsed >= SETTLE_MAX_SECONDS) {
+      finishSettle(state, ctx);
+    }
+  } else if (state.phase === 'reveal') {
+    state.revealElapsed = round4(state.revealElapsed + dt);
+    if (!state.winnerAnnounced && state.revealElapsed >= state.winnerAt) {
+      state.winnerAnnounced = true;
+      const winnerId = state.measureOrder[state.measureOrder.length - 1] || null;
+      if (winnerId) emitEvent(ctx, 'winner', { playerId: winnerId });
+    }
+    if (state.revealElapsed >= (state.revealTotal || 0)) {
       state.phase = 'finished';
       state.finished = true;
       state.timeLeft = 0;
     }
   }
   if (!state.finished) {
-    const totalLeft = state.phase === 'settle'
-      ? state.settleLeft
-      : BUILD_SECONDS + SETTLE_SECONDS - now;
+    const totalLeft = state.phase === 'build'
+      ? buildSeconds - now
+      : state.phase === 'settle'
+        ? state.settleLeft
+        : 0;
     state.timeLeft = round4(Math.max(0, totalLeft));
   }
   state.elapsed = now + dt;
