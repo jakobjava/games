@@ -36,11 +36,13 @@ const SUB_STEPS = 2;
 const VELOCITY_ITERATIONS = 10;
 const POSITION_ITERATIONS = 4;
 // A body calmer than this for this many ticks is put to sleep, so a
-// settled stack stops jittering instead of wobbling forever. Planck
-// wakes it again the moment something new lands on it.
-const CALM_LINEAR_SPEED = 0.12;
-const CALM_ANGULAR_SPEED = 0.2;
-const CALM_TICKS = 20;
+// settled stack stops jittering instead of wobbling forever. The
+// calm has to last a good while so a precarious stack still gets
+// its chance to tip before it freezes. Planck wakes
+// sleeping bodies again the moment something new lands on them.
+const CALM_LINEAR_SPEED = 0.1;
+const CALM_ANGULAR_SPEED = 0.17;
+const CALM_TICKS = 24;
 
 const worldsByPhysicsId = new Map();
 
@@ -253,10 +255,11 @@ export function placeObject(state, lane, type, x, y, angle) {
     position: new Vec2(x, y),
     angle,
     allowSleep: true,
-    // Almost no linear damping so drops fall briskly; a little more
-    // angular damping so landed junk stops spinning and wobbling.
+    // Almost no linear damping so drops fall briskly. Angular
+    // damping stays modest so landed junk keeps some wobble and
+    // off-centre drops can still tip a stack over.
     linearDamping: 0.02,
-    angularDamping: 0.55,
+    angularDamping: 0.5,
   });
   body.createFixture(shapeFor(def), {
     density: def.density,

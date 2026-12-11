@@ -10,6 +10,9 @@ import {
   destroyObject,
 } from '../games/tower/physics.js';
 import { finaleSchedule } from '../games/tower/finale-timeline.js';
+import {
+  GROUND_Y, RAIL_Y, finaleScaleFor, finaleTallest, laneGeometry,
+} from '../games/tower/render/layout.js';
 import { buildSecondsFromSettings, settledHeight } from '../games/tower/rules.js';
 import { createSimulation } from '../src/engine/sim.js';
 
@@ -501,6 +504,30 @@ test('round length comes from the lobby setting', () => {
   assert.equal(sim.state.buildSeconds, 45);
   assert.equal(game.roundSeconds, 60, 'the lobby default is 60 seconds');
   release(sim);
+});
+
+test('finale lanes share one scale with every platform visible', () => {
+  assert.equal(finaleScaleFor(27, 0), 27, 'short towers keep the normal scale');
+  assert.ok(finaleScaleFor(27, 36) < 27, 'a tall tower zooms every lane out');
+  const lanes = [
+    { id: 'px1', h: 4, top: 4, cy: 2 },
+    { id: 'px2', h: 20, top: 20, cy: 22 },
+  ];
+  const view = { lanes, phase: 'reveal', measure: ['px1', 'px2'], revealElapsed: 0 };
+  const ctx = { time: 500, dt: 1 / 60 };
+  assert.equal(finaleTallest(view), 20);
+  let geometries = [];
+  for (let step = 0; step < 180; step += 1) {
+    geometries = lanes.map((lane, index) => laneGeometry(view, ctx, lane, index));
+    ctx.time += 1 / 60;
+  }
+  assert.equal(geometries[0].scale, geometries[1].scale, 'one common scale');
+  for (const geometry of geometries) {
+    assert.ok(Math.abs(geometry.scroll) < 0.01, `scroll should settle to 0, was ${geometry.scroll}`);
+    assert.ok(Math.abs(geometry.groundY - GROUND_Y) < 1, 'platform sits on the shared ground line');
+  }
+  const tallestTop = GROUND_Y - 20 * geometries[1].scale;
+  assert.ok(tallestTop > RAIL_Y, `tallest top at ${tallestTop} should clear the rail`);
 });
 
 test('bots still order hard over normal over easy', () => {

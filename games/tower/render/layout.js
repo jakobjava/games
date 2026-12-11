@@ -16,6 +16,7 @@ export const GROUND_Y = HEIGHT - 46;
 export const PLATFORM_METRES = 8;
 
 const scrollById = new Map();
+const scaleById = new Map();
 const layoutById = new Map();
 let lastRenderTime = -Infinity;
 
@@ -38,6 +39,44 @@ export function laneScaleFor(count) {
   const laneWidth = WIDTH / safeCount;
   const scale = clamp((laneWidth * 0.9) / PLATFORM_METRES, 20, 64);
   return { laneWidth, scale };
+}
+
+// Headroom above the tallest tower in the finale, in metres and
+// pixels: room for the tape pill and badge, and clearance under
+// the parked crane claw.
+const FINALE_TOP_METRES = 3;
+const FINALE_TOP_PX = 150;
+const FINALE_MIN_SCALE = 8;
+
+/**
+ * The tallest tower the finale must frame: final heights once
+ * measured, live object tops while settling.
+ * @param {object} view - The interpolated snapshot.
+ * @returns {number} The tallest height in metres.
+ */
+export function finaleTallest(view) {
+  if (!view || !Array.isArray(view.lanes)) return 0;
+  const settled = view.phase === 'reveal' || view.phase === 'finished';
+  return view.lanes.reduce((top, lane) => Math.max(
+    top,
+    settled ? (lane.h || 0) : Math.max(lane.top || 0, lane.h || 0),
+  ), 0);
+}
+
+/**
+ * The one common scale for every lane in the finale: the normal
+ * scale zoomed out just enough that the tallest tower (plus tape
+ * headroom) fits between the rail and the ground, so every
+ * platform stays visible and heights compare directly.
+ * @param {number} baseScale - The normal pixels-per-metre scale.
+ * @param {number} tallest - The tallest tower in metres.
+ * @returns {number} The finale scale in pixels per metre.
+ */
+export function finaleScaleFor(baseScale, tallest) {
+  const base = Number.isFinite(baseScale) && baseScale > 0 ? baseScale : 20;
+  const fitMetres = Math.max(0, Number.isFinite(tallest) ? tallest : 0) + FINALE_TOP_METRES;
+  const fitScale = (GROUND_Y - RAIL_Y - FINALE_TOP_PX) / fitMetres;
+  return clamp(Math.min(base, fitScale), FINALE_MIN_SCALE, base);
 }
 
 /**
@@ -108,23 +147,20 @@ export function measureTapeFor(lane, view) {
  * while the tower top and crane fit, then just enough that the highest
  * point sits about 82% of the way up the visible world. The crane (and
  * the top of whatever it holds) anchors the view, so the lane follows
- * the crane rather than only the resting tower. During the reveal the
- * tape anchors its lane instead, with the tape head held mid-lane.
+ * the crane rather than only the resting tower. In the finale every
+ * lane instead shares one framing: no scroll at all, so each
+ * platform sits on the same ground line and towers compare at a
+ * glance while the tapes run.
  * @param {object} lane - The view lane.
  * @param {number} scale - Pixels per metre.
  * @param {object} view - The interpolated snapshot.
  * @returns {number} The target scroll in metres.
  */
 function scrollTargetFor(lane, scale, view) {
+  if (view && (view.phase === 'settle' || view.phase === 'reveal' || view.phase === 'finished')) {
+    return 0;
+  }
   const visible = (GROUND_Y - RAIL_Y - 34) / scale;
-  const tape = measureTapeFor(lane, view);
-  if (tape && !tape.done) {
-    return Math.max(0, tape.height - visible * 0.62);
-  }
-  if (view && (view.phase === 'reveal' || view.phase === 'finished')) {
-    const final = Math.max(0, lane.fm ?? lane.h ?? 0);
-    return final > visible * 0.82 ? final - visible * 0.82 : 0;
-  }
   let topNeeded = Math.max(0, lane.top || 0, lane.h || 0, lane.cy || 0);
   if (lane.held) {
     const def = objectByCode(lane.held.charAt(0));
@@ -151,26 +187,42 @@ export function laneGeometry(view, ctx, lane, index) {
   const centreX = laneX + laneWidth / 2;
 
   const now = ctx && Number.isFinite(ctx.time) ? ctx.time : 0;
-  if (now < lastRenderTime - 0.001) scrollById.clear();
+  if (now < lastRenderTime - 0.001) {
+    scrollById.clear();
+    scaleById.clear();
+  }
   lastRenderTime = now;
 
-  const tape = measureTapeFor(lane, view);
-  const target = scrollTargetFor(lane, scale, view);
+  const rawDt = ctx && Number.isFinite(ctx.dt) ? ctx.dt : 1 / 60;
+  const dt = clamp(rawDt > 0 ? rawDt : 1 / 60, 0.001, 0.05);
+  const inFinale = Boolean(view && (view.phase === 'settle'
+    || view.phase === 'reveal' || view.phase === 'finished'));
+  // One shared scale in the finale: ease every lane toward the
+  // common fit-to-tallest scale (and back to normal after), so the
+  // zoom-out at time up settles over about half a second.
+  const targetScale = inFinale ? finaleScaleFor(scale, finaleTallest(view)) : scale;
+  let currentScale = scaleById.get(lane.id);
+  if (currentScale === undefined) {
+    currentScale = targetScale;
+  } else {
+    currentScale += (targetScale - currentScale) * (1 - Math.exp(-dt * 5));
+    if (Math.abs(targetScale - currentScale) < 0.02) currentScale = targetScale;
+  }
+  scaleById.set(lane.id, currentScale);
+
+  const target = scrollTargetFor(lane, currentScale, view);
   let scroll = scrollById.get(lane.id);
   if (scroll === undefined) {
     scroll = target;
   } else {
-    const rawDt = ctx && Number.isFinite(ctx.dt) ? ctx.dt : 1 / 60;
-    const dt = clamp(rawDt > 0 ? rawDt : 1 / 60, 0.001, 0.05);
     // Ease toward the target, faster up than down and never faster
     // than the speed caps, so a toppling tower or a bouncing object
-    // cannot jerk the lane view around. A running tape is the one
-    // case that outruns the usual caps: the lane camera follows it.
+    // cannot jerk the lane view around. In the finale the lanes
+    // glide back to the shared ground line quickly instead.
     const rising = target > scroll;
-    const followingTape = Boolean(tape && !tape.done);
-    const rate = followingTape ? 16 : rising ? SCROLL_RISE_RATE : SCROLL_DESCEND_RATE;
-    const upSpeed = followingTape ? 45 : SCROLL_RISE_SPEED;
-    const downSpeed = followingTape ? 45 : SCROLL_DESCEND_SPEED;
+    const rate = inFinale ? 6 : rising ? SCROLL_RISE_RATE : SCROLL_DESCEND_RATE;
+    const upSpeed = inFinale ? 45 : SCROLL_RISE_SPEED;
+    const downSpeed = inFinale ? 45 : SCROLL_DESCEND_SPEED;
     const maxStep = (rising ? upSpeed : downSpeed) * dt;
     const step = clamp((target - scroll) * (1 - Math.exp(-dt * rate)), -maxStep, maxStep);
     scroll += step;
@@ -185,9 +237,9 @@ export function laneGeometry(view, ctx, lane, index) {
     laneX,
     laneWidth,
     centreX,
-    scale,
+    scale: currentScale,
     scroll,
-    groundY: GROUND_Y + scroll * scale,
+    groundY: GROUND_Y + scroll * currentScale,
   };
   layoutById.set(lane.id, geometry);
   return geometry;

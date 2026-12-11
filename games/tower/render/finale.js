@@ -69,13 +69,13 @@ function tickTape(lane, tape, geom, now) {
  */
 function drawTape(r, lane, tape, geom, isWinner) {
   const pal = r.palette;
-  const tapeX = geom.laneX + geom.laneWidth - 18;
+  const tapeX = geom.laneX + geom.laneWidth - 20;
   const groundY = Math.min(toScreen(geom, 0, 0).y, HEIGHT);
   const headY = toScreen(geom, 0, tape.height).y;
-  const activeAlpha = tape.done ? 0.55 : 1;
+  const activeAlpha = tape.done ? 0.8 : 1;
   if (groundY - headY > 4) {
-    r.shape.rect(tapeX - 5, headY, 10, groundY - headY, {
-      fill: alpha(pal.accent, 0.9 * activeAlpha), outline: null, width: 0,
+    r.shape.rect(tapeX - 9, headY, 18, groundY - headY, {
+      fill: alpha(pal.accent, 0.92 * activeAlpha), outline: pal.ink, width: 3, alpha: activeAlpha,
     });
   }
   const step = tape.final > 20 ? 2 : 1;
@@ -84,16 +84,18 @@ function drawTape(r, lane, tape, geom, isWinner) {
     if (tickY < HEADER_H + 8 || tickY > HEIGHT - 4) continue;
     const long = metre % 5 === 0;
     r.shape.line([
-      { x: tapeX - 3, y: tickY },
-      { x: tapeX + (long ? 17 : 10), y: tickY },
-    ], { outline: alpha(pal.text, long ? 0.95 : 0.6), width: long ? 3 : 2, alpha: activeAlpha });
+      { x: tapeX - 9, y: tickY },
+      { x: tapeX + (long ? 21 : 13), y: tickY },
+    ], { outline: alpha(pal.text, long ? 1 : 0.75), width: long ? 4 : 3, alpha: activeAlpha });
   }
-  r.shape.circle(tapeX, headY, 9, {
-    fill: pal.accent, outline: pal.ink, width: 4, alpha: activeAlpha,
+  r.shape.circle(tapeX, headY, 13, {
+    fill: pal.accent, outline: pal.ink, width: 5, alpha: activeAlpha,
   });
 
+  // The number rides at the tape head and settles at the top of
+  // the tape once the measure completes.
   const label = `${tape.height.toFixed(1)} m`;
-  const textOpts = { size: clamp(geom.laneWidth * 0.13, 20, 36), weight: 800 };
+  const textOpts = { size: clamp(geom.laneWidth * 0.15, 22, 40), weight: 800 };
   const textW = r.text && typeof r.text.measure === 'function'
     ? r.text.measure(label, textOpts)
     : label.length * textOpts.size * 0.55;
