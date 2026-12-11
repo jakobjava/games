@@ -227,6 +227,30 @@ export const games = [
     settings: [],
     load: () => import('./tower/game.js'),
   },
+  {
+    id: 'tanks',
+    title: 'Ricochet Tanks',
+    tagline: 'Bounce shells around a maze and do not shoot yourself.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 2,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 180,
+    kind: 'skill',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [],
+    hidden: true,
+    load: () => import('./tanks/game.js'),
+  },
 ];
 
 /**
