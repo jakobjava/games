@@ -6,8 +6,14 @@ import {
   rotatedPoints,
 } from '../games/tower/objects.js';
 import {
-  placeObject, hasPhysicsWorld, cleanupPhysics, craneMaxSpeedAt, destroyObject,
+  placeObject, hasPhysicsWorld, cleanupPhysics, craneFrequencyAt, craneMaxSpeedAt,
+  destroyObject,
 } from '../games/tower/physics.js';
+import { finaleSchedule } from '../games/tower/finale-timeline.js';
+import {
+  GROUND_Y, RAIL_Y, finaleScaleFor, finaleTallest, laneGeometry,
+} from '../games/tower/render/layout.js';
+import { buildSecondsFromSettings, settledHeight } from '../games/tower/rules.js';
 import { createSimulation } from '../src/engine/sim.js';
 
 /**
@@ -221,15 +227,58 @@ test('the physics world is cleaned up when the round ends', () => {
   assert.equal(hasPhysicsWorld(physicsId), false, 'worlds should be deleted at the end');
 });
 
-test('the crane swings about 1.6 times as fast as before, start to finish', () => {
-  const amplitude = 3.1;
-  const oldStart = amplitude * Math.PI * 2 * 0.13;
-  const oldEnd = amplitude * Math.PI * 2 * 0.27;
-  const startRatio = craneMaxSpeedAt(0) / oldStart;
-  const endRatio = craneMaxSpeedAt(90) / oldEnd;
-  assert.ok(Math.abs(startRatio - 1.6) < 0.02, `start speed ratio was ${startRatio}`);
-  assert.ok(Math.abs(endRatio - 1.6) < 0.02, `end speed ratio was ${endRatio}`);
-  assert.ok(craneMaxSpeedAt(90) > craneMaxSpeedAt(0), 'the swing should still speed up');
+test('the crane eases up, then rushes through the last 15 seconds', () => {
+  // Default 60 s round: 0.20 swings/s at the start, 0.30 at 45 s,
+  // and 0.48 at the buzzer after the last-15-seconds rush.
+  assert.ok(Math.abs(craneFrequencyAt(0) - 0.2) < 1e-9);
+  assert.ok(Math.abs(craneFrequencyAt(45) - 0.3) < 1e-9);
+  assert.ok(Math.abs(craneFrequencyAt(60) - 0.48) < 1e-9);
+  const earlyGain = craneMaxSpeedAt(45) - craneMaxSpeedAt(0);
+  const rushGain = craneMaxSpeedAt(60) - craneMaxSpeedAt(45);
+  assert.ok(rushGain > earlyGain, `rush gain ${rushGain} should beat early gain ${earlyGain}`);
+  // A longer round rushes over its own last 15 seconds.
+  assert.ok(Math.abs(craneFrequencyAt(75, 90) - 0.3) < 1e-9);
+  assert.ok(Math.abs(craneFrequencyAt(90, 90) - 0.48) < 1e-9);
+});
+
+test('a drop press falls on the same tick and the next object is quick', () => {
+  const sim = makeSim([participant(0, 'human')], 12);
+  const lane = sim.state.lanes[0];
+  sim.step({ p1: { pressed: { jump: true } } });
+  assert.equal(lane.objects.length, 1, 'the object should exist in the press tick');
+  assert.ok(lane.objects[0].vy < -0.1, `it should already be falling, vy=${lane.objects[0].vy}`);
+  let ticks = 0;
+  while (!lane.heldType && ticks < 120) {
+    sim.step({});
+    ticks += 1;
+  }
+  assert.ok(ticks <= 22, `next object took ${ticks} ticks, want about 21 (0.35 s)`);
+  release(sim);
+});
+
+test('junk falls briskly from a tall drop', () => {
+  const sim = makeSim([participant(0, 'human')], 13);
+  const lane = sim.state.lanes[0];
+  const crate = placeObject(sim.state, lane, 'crate', 0, 5, 0);
+  let slowTick = -1;
+  for (let tick = 1; tick <= 120; tick += 1) {
+    sim.step({});
+    if (Math.abs(crate.vy) < 0.2 && crate.y < 2) {
+      slowTick = tick;
+      break;
+    }
+  }
+  assert.ok(slowTick > 0 && slowTick <= 48,
+    `5 m drop should settle within 0.8 s, took ${slowTick} ticks`);
+  release(sim);
+});
+
+test('local prediction rotates and drops on the press frame', () => {
+  const lane = { id: 'p1', held: 'C0' };
+  game.predictSelf(lane, { pressed: { ability: true } }, 1 / 60, { phase: 'build' });
+  assert.equal(lane.held, 'C1', 'rotate should apply at once');
+  game.predictSelf(lane, { pressed: { jump: true } }, 1 / 60, { phase: 'build' });
+  assert.equal(lane.held, null, 'drop should empty the claw at once');
 });
 
 test('the held object never overlaps a body in a bouncing stress scene', () => {
@@ -308,4 +357,198 @@ test('the crane height never decreases abruptly when the top is knocked away', (
     'crane should still be clear of what remains',
   );
   release(sim);
+});
+
+/**
+ * Jump a simulation to just before time up.
+ * @param {object} sim - The simulation.
+ * @returns {void}
+ */
+function jumpToBuzzer(sim) {
+  sim.state.elapsed = sim.state.buildSeconds;
+}
+
+/**
+ * Step until the simulation leaves a phase.
+ * @param {object} sim - The simulation.
+ * @param {string} phase - The phase to wait out.
+ * @param {number} maxTicks - The tick budget.
+ * @returns {number} How many ticks it took.
+ */
+function stepOutOfPhase(sim, phase, maxTicks) {
+  // Enter the phase first when jumped straight to the buzzer.
+  let guard = 0;
+  while (sim.state.phase === 'build' && guard < 120) {
+    sim.step({});
+    guard += 1;
+  }
+  let ticks = 0;
+  while (sim.state.phase === phase && ticks < maxTicks) {
+    sim.step({});
+    ticks += 1;
+  }
+  return ticks;
+}
+
+test('no input is accepted once the finale starts', () => {
+  const sim = makeSim([participant(0, 'human'), participant(1, 'human')], 41);
+  jumpToBuzzer(sim);
+  sim.step({}); // crosses into settle, held objects taken back
+  assert.equal(sim.state.phase, 'settle');
+  const heldAfterSettle = sim.state.lanes.map((lane) => lane.heldType);
+  const dropsAfterSettle = sim.state.lanes.map((lane) => lane.drops);
+  assert.deepEqual(heldAfterSettle, [null, null], 'cranes should take their objects back');
+  // Mash every control through settle and reveal.
+  for (let tick = 0; tick < 60 * 6 && sim.state.phase !== 'finished'; tick += 1) {
+    sim.step({
+      p1: { pressed: { jump: true, ability: true, secondary: true } },
+      p2: { pressed: { primary: true, alt: true } },
+    });
+  }
+  assert.equal(sim.state.phase, 'finished');
+  assert.deepEqual(sim.state.lanes.map((lane) => lane.drops), dropsAfterSettle,
+    'no drop should land in the finale');
+  assert.ok(sim.state.lanes.every((lane) => lane.heldType === null), 'nothing new is picked up');
+  assert.ok(sim.state.lanes.every((lane) => lane.heldSteps === 0), 'nothing rotates in the finale');
+  release(sim);
+});
+
+test('the measured height is taken after the settle, not at the buzzer', () => {
+  const players = [participant(0, 'human'), participant(1, 'human')];
+  const sim = makeSim(players, 42);
+  const [falling, stacked] = sim.state.lanes;
+  // Player 1: a crate still falling at the buzzer. It lands during
+  // the settle and must count in the measured height.
+  placeObject(sim.state, falling, 'crate', 0, 2.2, 0);
+  // Player 2: a resting leaning stack, then a heavy anvil dropped
+  // on its top edge right at the buzzer so the tower comes down
+  // during the settle; the measured height must lose the top.
+  for (let index = 0; index < 4; index += 1) {
+    placeObject(sim.state, stacked, 'crate', index * 0.35, 0.75 + index * 1.52, 0);
+  }
+  stepTicks(sim, 240);
+  assert.ok(stacked.height > 5.5, `stack should rest before the buzzer, was ${stacked.height}`);
+  placeObject(sim.state, stacked, 'anvil', 1.6, 8, 0);
+  jumpToBuzzer(sim);
+  stepOutOfPhase(sim, 'settle', 60 * 4);
+  assert.equal(sim.state.phase, 'reveal');
+  assert.ok(falling.finalHeight > 1.4,
+    `landed crate should count after settling, final=${falling.finalHeight}`);
+  assert.ok(Math.abs(falling.finalHeight - settledHeight(falling)) < 1e-9,
+    'final height should be the settled height at measurement');
+  assert.ok(stacked.finalHeight < 3,
+    `toppled stack should measure lower after settling, final=${stacked.finalHeight}`);
+  const results = sim.results();
+  const byId = new Map(sim.state.lanes.map((lane) => [lane.playerId, lane.finalHeight]));
+  assert.ok(results.ranking.flat().every((id) => byId.has(id)));
+  // The winner of the measured heights ranks first.
+  const expectedWinner = falling.finalHeight >= stacked.finalHeight
+    ? falling.playerId : stacked.playerId;
+  assert.deepEqual(results.ranking[0], [expectedWinner]);
+  release(sim);
+});
+
+test('the settle ends early when everything rests', () => {
+  const sim = makeSim([participant(0, 'human')], 43);
+  const lane = sim.state.lanes[0];
+  placeObject(sim.state, lane, 'crate', 0, 0.75, 0);
+  stepTicks(sim, 180); // fully resting before the buzzer
+  jumpToBuzzer(sim);
+  const settleTicks = stepOutOfPhase(sim, 'settle', 60 * 4);
+  assert.equal(sim.state.phase, 'reveal');
+  assert.ok(settleTicks <= 60 * 2, `calm settle should end early, took ${settleTicks} ticks`);
+  assert.ok(sim.state.settleTotal < 3, `settleTotal was ${sim.state.settleTotal}`);
+  release(sim);
+});
+
+test('the whole finale ends within 8 seconds for 8 players', () => {
+  const players = Array.from({ length: 8 }, (_, index) => participant(index, 'human'));
+  const sim = makeSim(players, 44);
+  // Spread some resting towers around so measuring has work to do.
+  sim.state.lanes.forEach((lane, index) => {
+    const crates = 1 + (index % 3);
+    for (let count = 0; count < crates; count += 1) {
+      placeObject(sim.state, lane, 'crate', 0, 0.75 + count * 1.52, 0);
+    }
+  });
+  stepTicks(sim, 120);
+  jumpToBuzzer(sim);
+  let finaleTicks = 0;
+  while (!sim.isOver() && finaleTicks < 60 * 10) {
+    sim.step({});
+    finaleTicks += 1;
+  }
+  assert.equal(sim.isOver(), true, 'the round should end by itself');
+  assert.ok(finaleTicks <= 8 * 60, `finale took ${finaleTicks} ticks (>${8 * 60})`);
+  const schedule = finaleSchedule(8);
+  assert.ok(schedule.totalSeconds <= 5,
+    `reveal schedule ${schedule.totalSeconds}s leaves no room to settle`);
+  assert.equal(sim.state.measureOrder.length, 8);
+  assert.equal(sim.state.measureOrder[7],
+    sim.state.lanes.reduce((best, lane) => (
+      lane.finalHeight > best.finalHeight ? lane : best
+    ), sim.state.lanes[0]).playerId,
+    'the tallest tower is measured last');
+  release(sim);
+});
+
+test('round length comes from the lobby setting', () => {
+  assert.equal(buildSecondsFromSettings({ roundLength: 45 }), 45);
+  assert.equal(buildSecondsFromSettings({ roundLength: '90' }), 90);
+  assert.equal(buildSecondsFromSettings({}), 60);
+  assert.equal(buildSecondsFromSettings({ roundLength: 30 }), 60);
+  const sim = createSimulation(game, {
+    players: [participant(0, 'human')], mode: 'ffa', seed: 45,
+    settings: { roundLength: 45 },
+  });
+  assert.equal(sim.state.buildSeconds, 45);
+  assert.equal(game.roundSeconds, 60, 'the lobby default is 60 seconds');
+  release(sim);
+});
+
+test('finale lanes share one scale with every platform visible', () => {
+  assert.equal(finaleScaleFor(27, 0), 27, 'short towers keep the normal scale');
+  assert.ok(finaleScaleFor(27, 36) < 27, 'a tall tower zooms every lane out');
+  const lanes = [
+    { id: 'px1', h: 4, top: 4, cy: 2 },
+    { id: 'px2', h: 20, top: 20, cy: 22 },
+  ];
+  const view = { lanes, phase: 'reveal', measure: ['px1', 'px2'], revealElapsed: 0 };
+  const ctx = { time: 500, dt: 1 / 60 };
+  assert.equal(finaleTallest(view), 20);
+  let geometries = [];
+  for (let step = 0; step < 180; step += 1) {
+    geometries = lanes.map((lane, index) => laneGeometry(view, ctx, lane, index));
+    ctx.time += 1 / 60;
+  }
+  assert.equal(geometries[0].scale, geometries[1].scale, 'one common scale');
+  for (const geometry of geometries) {
+    assert.ok(Math.abs(geometry.scroll) < 0.01, `scroll should settle to 0, was ${geometry.scroll}`);
+    assert.ok(Math.abs(geometry.groundY - GROUND_Y) < 1, 'platform sits on the shared ground line');
+  }
+  const tallestTop = GROUND_Y - 20 * geometries[1].scale;
+  assert.ok(tallestTop > RAIL_Y, `tallest top at ${tallestTop} should clear the rail`);
+});
+
+test('bots still order hard over normal over easy', () => {
+  const meanHeight = (difficulty, seed) => {
+    const players = Array.from({ length: 4 }, (_, index) => participant(index, difficulty));
+    const sim = makeSim(players, seed);
+    let guard = 0;
+    while (!sim.isOver() && guard < 90 * 60) {
+      sim.step({});
+      guard += 1;
+    }
+    const heights = sim.state.lanes.map((lane) => lane.finalHeight ?? lane.height);
+    cleanupPhysics(sim.state);
+    return heights.reduce((sum, value) => sum + value, 0) / heights.length;
+  };
+  const average = (difficulty) => [3, 5]
+    .map((seed) => meanHeight(difficulty, seed))
+    .reduce((sum, value) => sum + value, 0) / 2;
+  const easy = average('easy');
+  const normal = average('normal');
+  const hard = average('hard');
+  assert.ok(hard > normal, `hard mean ${hard.toFixed(1)} should beat normal ${normal.toFixed(1)}`);
+  assert.ok(normal > easy, `normal mean ${normal.toFixed(1)} should beat easy ${easy.toFixed(1)}`);
 });

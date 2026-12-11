@@ -151,22 +151,6 @@ export const backyardRallyTrack = {
   ],
   "props": [
     {
-      "type": "water",
-      "x": 8163,
-      "y": 2781,
-      "angle": -2.221,
-      "r": 150,
-      "shape": "circle"
-    },
-    {
-      "type": "ice",
-      "x": 8161,
-      "y": 5290,
-      "angle": -0.816,
-      "w": 460,
-      "h": 340
-    },
-    {
       "type": "boost",
       "x": 4824,
       "y": 6531,
@@ -207,6 +191,20 @@ export const backyardRallyTrack = {
           "y": 4948
         }
       ]
+    }
+  ],
+  "zones": [
+    {
+      "x": 8163,
+      "y": 2781,
+      "r": 170,
+      "surface": "water"
+    },
+    {
+      "x": 8161,
+      "y": 5290,
+      "r": 210,
+      "surface": "ice"
     }
   ]
 };

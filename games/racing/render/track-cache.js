@@ -139,8 +139,15 @@ export function drawTrackTiles(r, track, extras, viewRect) {
 }
 
 /**
- * Blit one cached tile, cropping away its bleed so neighbours meet
- * exactly on the shared edge with no overlap or gap.
+ * Blit one cached tile with a small overlap past every edge.
+ *
+ * Neighbours meet exactly on the shared edge only at integer device
+ * pixels; at fractional logical scales the antialiased border of one
+ * tile blends with whatever is beneath and leaves a one-pixel
+ * hairline. Drawing each tile a few device pixels past its edge
+ * (from its bleed, which paints the same world content) lets the
+ * next tile overdraw the border with identical opaque pixels, so no
+ * seam can show at any scale.
  * @param {object} r - The renderer drawing kit.
  * @param {object} canvas - The cached tile canvas (with bleed).
  * @param {number} scale - The tile cache scale.
@@ -148,10 +155,13 @@ export function drawTrackTiles(r, track, extras, viewRect) {
  * @returns {void}
  */
 function blitTile(r, canvas, scale, tile) {
-  const bleedPx = TILE_BLEED * scale;
+  const hostCanvas = r.ctx ? r.ctx.canvas : null;
+  const deviceScale = hostCanvas && hostCanvas.width ? hostCanvas.width / 1920 : 1;
+  const overlap = Math.min(3 / Math.max(deviceScale, 0.2), TILE_BLEED - 1.5);
+  const srcInset = (TILE_BLEED - overlap) * scale;
   r.ctx.drawImage(
     canvas,
-    bleedPx, bleedPx, tile.w * scale, tile.h * scale,
-    tile.x, tile.y, tile.w, tile.h,
+    srcInset, srcInset, (tile.w + overlap * 2) * scale, (tile.h + overlap * 2) * scale,
+    tile.x - overlap, tile.y - overlap, tile.w + overlap * 2, tile.h + overlap * 2,
   );
 }

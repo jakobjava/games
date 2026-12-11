@@ -280,6 +280,11 @@ export function buildTrack(def) {
     maxY = Math.max(maxY, sample.y + sample.wall + 60);
   }
 
+  // Curb block length: an even number of blocks around the whole loop
+  // (about 58 px each) so the alternating pattern wraps seamlessly at
+  // the start line and never jumps at section joins.
+  const curbBlocks = Math.max(2, 2 * Math.round(length / 116));
+
   return {
     id: def.id,
     name: def.name,
@@ -287,6 +292,7 @@ export function buildTrack(def) {
     roadSurface: def.roadSurface || 'road',
     offSurface: def.offSurface || 'grass',
     runoff,
+    curbBlockLen: length / curbBlocks,
     samples,
     length,
     checkpoints,

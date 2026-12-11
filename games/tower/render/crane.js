@@ -2,7 +2,7 @@
 // gantry rail with its cab (and the little operator avatar), the cable
 // and claw holding the current object, and the next-object preview.
 
-import { clamp } from '../../../src/engine/math.js';
+import { clamp, ease } from '../../../src/engine/math.js';
 import { alpha, colorFor, playerColor, shade, tint } from '../../../src/gfx/palette.js';
 import {
   objectBottomOffset, objectByCode, rotatedPoints,
@@ -14,6 +14,52 @@ import { drawJunkObject } from './objects-draw.js';
 // object. It only has to cover snapshot rounding and interpolation
 // lag; the simulation keeps the full clearance in steady state.
 const VISUAL_CLEARANCE_METRES = 0.18;
+
+// Rotation animation: each 45-degree step turns in 0.08 s with a
+// small overshoot (ease.outBack), tracked per lane from the last
+// step count seen. A new held object snaps back to angle zero.
+const ROTATE_SECONDS = 0.08;
+const rotateAnimById = new Map();
+
+/**
+ * The displayed held-object angle, easing from the previous step
+ * count to the new one over ROTATE_SECONDS with a tiny overshoot.
+ * @param {object} lane - The view lane.
+ * @param {?object} heldDef - The held object definition, or null.
+ * @param {number} heldSteps - The held rotation in 45 degree steps.
+ * @param {number} targetAngle - The target angle in radians.
+ * @param {number} now - The render time in seconds.
+ * @returns {number} The angle to draw, in radians.
+ */
+function heldDisplayAngle(lane, heldDef, heldSteps, targetAngle, now) {
+  if (!heldDef) {
+    rotateAnimById.delete(lane.id);
+    return targetAngle;
+  }
+  const stepAngle = Math.PI / 4;
+  let anim = rotateAnimById.get(lane.id);
+  if (!anim || anim.code !== heldDef.code) {
+    anim = {
+      code: heldDef.code, from: heldSteps * stepAngle, to: heldSteps * stepAngle, at: now,
+    };
+    rotateAnimById.set(lane.id, anim);
+    return targetAngle;
+  }
+  if (anim.to !== heldSteps * stepAngle && anim.at !== now) {
+    // A new step count: turn the shortest way from the last target.
+    let delta = ((heldSteps - Math.round(anim.to / stepAngle)) % 8 + 8) % 8;
+    if (delta > 4) delta -= 8;
+    anim = {
+      code: heldDef.code,
+      from: anim.to,
+      to: anim.to + delta * stepAngle,
+      at: now,
+    };
+    rotateAnimById.set(lane.id, anim);
+  }
+  const progress = clamp((now - anim.at) / ROTATE_SECONDS, 0, 1);
+  return anim.from + (anim.to - anim.from) * ease.outBack(progress);
+}
 
 /**
  * The crane cab size for a lane width.
@@ -84,9 +130,11 @@ function highestObjectScreenY(geom, lane) {
  * @param {object} ctx - The render context.
  * @param {?object} player - The lane owner from ctx.players, or null.
  * @param {boolean} isLocal - Whether this is the local player's lane.
+ * @param {object} [opts] - Finale options: expression, parkT (0 to 1 as the crane drives home and reels the empty claw up) and celebrate.
  * @returns {void}
  */
-export function drawCrane(r, geom, lane, ctx, player, isLocal) {
+export function drawCrane(r, geom, lane, ctx, player, isLocal, opts = {}) {
+  const parkT = clamp((opts && opts.parkT) || 0, 0, 1);
   const pal = r.palette;
   const railX = geom.laneX + 10;
   const railW = geom.laneWidth - 20;
@@ -103,12 +151,21 @@ export function drawCrane(r, geom, lane, ctx, player, isLocal) {
   const heldDef = lane.held ? objectByCode(lane.held.charAt(0)) : null;
   const heldSteps = lane.held ? Math.max(0, Number.parseInt(lane.held.slice(1), 10) || 0) : 0;
   const heldAngle = (heldSteps * Math.PI) / 4;
-  const screenX = clamp(
+  const displayAngle = heldDisplayAngle(
+    lane, heldDef, heldSteps, heldAngle, (ctx && ctx.time) || 0,
+  );
+  const travellingX = clamp(
     geom.centreX + (lane.cx || 0) * geom.scale,
     geom.laneX + 14,
     geom.laneX + geom.laneWidth - 14,
   );
+  // In the finale the crane drives home to the lane centre and reels
+  // the empty claw up, taking its load back off the tower.
+  const screenX = travellingX + (geom.centreX - travellingX) * parkT;
   let heldCentreY = geom.groundY - (lane.cy || 0) * geom.scale;
+  if (parkT > 0 && !heldDef) {
+    heldCentreY += (RAIL_Y + 110 - heldCentreY) * parkT;
+  }
 
   // Visual safety floor: snapshots are interpolated, and a body that
   // bounced up between two of them could otherwise meet the held
@@ -132,7 +189,7 @@ export function drawCrane(r, geom, lane, ctx, player, isLocal) {
     let topY = Infinity;
     let minX = Infinity;
     let maxX = -Infinity;
-    for (const [pointX, pointY] of rotatedPoints(heldDef, heldAngle)) {
+    for (const [pointX, pointY] of rotatedPoints(heldDef, displayAngle)) {
       const projectedX = screenX + pointX * geom.scale;
       const projectedY = heldCentreY - pointY * geom.scale;
       topY = Math.min(topY, projectedY);
@@ -164,7 +221,7 @@ export function drawCrane(r, geom, lane, ctx, player, isLocal) {
 
   // The held object hangs from the claw, over the tower it will land on.
   if (heldDef) {
-    drawJunkObject(r, heldDef, screenX, heldCentreY, heldAngle, geom.scale, {});
+    drawJunkObject(r, heldDef, screenX, heldCentreY, displayAngle, geom.scale, {});
   }
 
   // Claw arms gripping the object's top, then the block they hang from.
@@ -195,13 +252,15 @@ export function drawCrane(r, geom, lane, ctx, player, isLocal) {
     fill: pal.ice, outline: pal.ink, width: 2, alpha: 0.9,
   });
   if (player && r.avatar) {
-    r.avatar(cabCentreX, cabTop + cabH * 0.84, {
+    const now = (ctx && ctx.time) || 0;
+    const hop = opts && opts.celebrate ? Math.abs(Math.sin(now * 3)) * 5 : 0;
+    r.avatar(cabCentreX, cabTop + cabH * 0.84 - hop, {
       player,
       mode: ctx && ctx.mode,
       facing: Math.PI / 2,
-      expression: isLocal ? 'determined' : 'normal',
+      expression: (opts && opts.expression) || (isLocal ? 'determined' : 'normal'),
       scale: (cabH * 0.78) / 84,
-      time: (ctx && ctx.time) || 0,
+      time: now,
       highlight: isLocal ? 'accent' : undefined,
     });
   }

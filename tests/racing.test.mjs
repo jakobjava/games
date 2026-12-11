@@ -488,7 +488,7 @@ test('every creative track is a long lap with gates, pads, jumps and a cut', () 
     assert.ok(track.pads.length >= 3, `${track.id} needs boost pads`);
     assert.ok(track.jumps.length >= 1, `${track.id} needs a jump pad`);
     assert.ok(track.shortcuts.length >= 1, `${track.id} needs a shortcut`);
-    assert.ok(track.propDefs.length >= 3, `${track.id} needs props`);
+    assert.ok(track.propDefs.length >= 2, `${track.id} needs props`);
   }
 });
 
@@ -838,14 +838,38 @@ test('driving into the neon-city subway portal exits at its partner', () => {
     `kart ended at ${Math.round(kart.x)},${Math.round(kart.y)}, exit at ${exit.x},${exit.y}`);
 });
 
-test('props surface zones change the kart surface', async () => {
+test('surface zones change the kart surface', async () => {
   const { propSurfaceAt } = await import('../games/racing/track-query.js');
-  const sim = makeSim(1);
-  const ice = sim.state.props.find((prop) => prop.type === 'ice');
-  assert.ok(ice, 'backyard-rally needs an ice patch');
-  const found = propSurfaceAt(sim.state.props, ice.x, ice.y);
-  assert.equal(found.surface, 'ice');
-  assert.ok(found.props.grip < SURFACES.road.grip, 'ice should be slipperier than road');
+  const track = getTrack('backyard-rally');
+  const iceZone = track.zones.find((zone) => zone.surface === 'ice');
+  assert.ok(iceZone, 'backyard-rally needs an ice patch');
+  assert.equal(surfaceAt(track, iceZone.x, iceZone.y).surface, 'ice');
+  assert.ok(SURFACES.ice.grip < SURFACES.road.grip, 'ice should be slipperier than road');
+  // Props surface zones (mud on construction-site) resolve the same way.
+  const sim = makeSim(1, { settings: { track: 'construction-site', laps: 3 } });
+  const mud = sim.state.props.find((prop) => prop.type === 'mud');
+  assert.ok(mud, 'construction-site needs a mud patch');
+  assert.equal(propSurfaceAt(sim.state.props, mud.x, mud.y).surface, 'mud');
+});
+
+test('curb pattern follows arc length continuously around every track', async () => {
+  const { curbBlockIndex } = await import('../games/racing/render/track-paint.js');
+  for (const track of tracks) {
+    assert.ok(track.curbBlockLen >= 50 && track.curbBlockLen <= 66,
+      `${track.id} curb block ${track.curbBlockLen}`);
+    const indices = track.samples.map((sample) => curbBlockIndex(track, sample));
+    assert.equal(indices[0], 0, `${track.id} first curb block`);
+    let transitions = 0;
+    for (let i = 0; i < indices.length; i += 1) {
+      const next = indices[(i + 1) % indices.length];
+      if (next !== indices[i]) transitions += 1;
+    }
+    // One colour change per block boundary, an even number of blocks:
+    // the pattern alternates all the way round and wraps seamlessly
+    // at the start line instead of jumping at a section join.
+    assert.equal(transitions % 2, 0, `${track.id} curb pattern does not wrap evenly (${transitions})`);
+    assert.ok(transitions >= track.length / 70, `${track.id} curb blocks missing (${transitions})`);
+  }
 });
 
 test('shortcut entry emits the feed line', () => {
