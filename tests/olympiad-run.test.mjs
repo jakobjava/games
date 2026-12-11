@@ -238,6 +238,58 @@ test('startOlympiad drives scenes through goto and returns to the lobby', async 
   assert.equal(doneState.played.length, 2);
 });
 
+test('startOlympiad forwards lobby filters to the run', async () => {
+  const specs = [
+    ['alpha', 'simple', '2d'],
+    ['beta', 'skill', '3d'],
+    ['gamma', 'skill', '2d'],
+    ['delta', 'simple', '3d'],
+  ];
+  const games = specs.map(([id, kind, dimension]) => ({
+    id, title: id, tagline: 'Fake.', modes: ['ffa'], players: { min: 2, max: 8 },
+    kind, dimension, roundSeconds: 60, showdown: false, settings: [],
+    load: async () => ({
+      default: {
+        id, title: id, tagline: 'Fake.', modes: ['ffa'], players: { min: 2, max: 8 },
+        kind, dimension, roundSeconds: 60, showdown: false, settings: [],
+      },
+    }),
+  }));
+  let lobby = createLobbyState(games);
+  lobby = updateOlympiad({ ...lobby, view: 'olympiad' }, {
+    type: 'solo',
+    gameChoice: 'random',
+    rounds: 5,
+    showdown: false,
+    filters: { dimension: '3d', kind: 'skill' },
+  });
+  lobby.olympiad.rounds = 2;
+  lobby = syncAssignments(setBotFillTo(lobby, 4), ['local-player']);
+  const playedGames = [];
+  let doneState = null;
+  const started = await startOlympiad({
+    lobby,
+    humans: [{ id: 'local-player', name: 'You' }],
+    games,
+    seed: 11,
+    myId: 'local-player',
+    onDone: (state) => { doneState = state; },
+    goto: (name, params) => {
+      if (name === 'match') {
+        playedGames.push(params.gameId);
+        const ids = params.participants.map((p) => p.id);
+        params.onDone({ ranking: ids.map((id) => [id]) });
+      } else if (name === 'standings') {
+        params.onDone();
+      }
+    },
+  });
+  assert.equal(started, true);
+  assert.deepEqual(playedGames, ['beta', 'beta']);
+  assert.deepEqual(doneState.played, ['beta', 'beta']);
+  assert.deepEqual(doneState.settings.filters, { dimension: '3d', kind: 'skill' });
+});
+
 test('solo olympiad shortcut parses autoplay and stage flags', () => {
   assert.deepEqual(soloOlympiadShortcut('#solo-olympiad'), { autoplay: false, stage: null });
   assert.deepEqual(

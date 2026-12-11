@@ -8,7 +8,7 @@ import {
   setupRow,
 } from './dom.js';
 import { playersPanel } from './players.js';
-import { effectiveFillTo, findGame, minimumPlayers } from './state.js';
+import { effectiveFillTo, findGame, minimumPlayers, olympiadFilters } from './state.js';
 import { VERSION_MISMATCH_MESSAGE } from './version-check.js';
 
 /**
@@ -31,6 +31,24 @@ function playersText(game) {
 function minutesText(game) {
   const minutes = Math.max(1, Math.round((game.roundSeconds || 60) / 60));
   return `About ${minutes} min`;
+}
+
+/**
+ * Append the dimension and kind badges for a game to a parent element.
+ * @param {HTMLElement} parent - The element to extend.
+ * @param {object} game - The registry entry.
+ * @returns {void}
+ */
+function appendGameBadges(parent, game) {
+  if (!game) return;
+  if (game.dimension === '2d' || game.dimension === '3d') {
+    parent.appendChild(element('span', 'badge', game.dimension.toUpperCase()));
+  }
+  if (game.kind === 'simple' || game.kind === 'skill') {
+    parent.appendChild(element(
+      'span', 'badge', game.kind === 'skill' ? 'Skill' : 'Simple',
+    ));
+  }
 }
 
 /**
@@ -58,6 +76,7 @@ function quickSetup(parent, model, callbacks) {
     for (const mode of game.modes || []) {
       meta.appendChild(element('span', 'badge', MODE_LABELS[mode] || mode));
     }
+    appendGameBadges(meta, game);
     meta.appendChild(element('span', '', playersText(game)));
     meta.appendChild(element('span', '', minutesText(game)));
     card.appendChild(meta);
@@ -157,6 +176,31 @@ function olympiadSetup(parent, model, callbacks) {
       (rounds) => callbacks.onOlympiadChange({ rounds }),
       !editable,
     ));
+    const filters = olympiadFilters(olympiad);
+    setupRow(parent, 'Dimension', segmented(
+      [
+        { value: '2d', label: '2D' },
+        { value: '3d', label: '3D' },
+        { value: 'both', label: 'Both' },
+      ],
+      filters.dimension,
+      (dimension) => callbacks.onOlympiadChange({
+        filters: { dimension, kind: filters.kind },
+      }),
+      !editable,
+    ));
+    setupRow(parent, 'Kind', segmented(
+      [
+        { value: 'simple', label: 'Simple' },
+        { value: 'skill', label: 'Skill' },
+        { value: 'both', label: 'Both' },
+      ],
+      filters.kind,
+      (kind) => callbacks.onOlympiadChange({
+        filters: { dimension: filters.dimension, kind },
+      }),
+      !editable,
+    ));
   }
   setupRow(parent, 'Final showdown', segmented(
     [
@@ -177,6 +221,7 @@ function olympiadSetup(parent, model, callbacks) {
     const item = element('li', 'picked-item');
     item.appendChild(element('span', '', `${index + 1}.`));
     item.appendChild(element('span', 'picked-name', game ? game.title : gameId));
+    appendGameBadges(item, game);
     item.appendChild(button('Up', 'btn picked-btn',
       () => callbacks.onMovePicked(index, -1), !editable || index === 0));
     item.appendChild(button('Down', 'btn picked-btn',
@@ -195,6 +240,7 @@ function olympiadSetup(parent, model, callbacks) {
     const usable = Array.isArray(game.modes) && game.modes.includes(neededMode);
     const chip = button(game.title, 'btn segmented-btn',
       () => callbacks.onAddPicked(game.id), !editable || !usable);
+    appendGameBadges(chip, game);
     if (!usable) chip.title = `Not for ${olympiad.type === 'teams' ? 'Teams' : 'Solo'} Olympiads`;
     addRow.appendChild(chip);
   }

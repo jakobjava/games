@@ -39,6 +39,8 @@ const BRAWL = {
   players: { min: 2, max: 8 },
   teams: { min: 2, max: 4 },
   roundSeconds: 90,
+  kind: 'skill',
+  dimension: '2d',
   settings: [{
     key: 'arena',
     label: 'Arena',
@@ -56,6 +58,8 @@ const GOLF = {
   modes: ['ffa'],
   players: { min: 1, max: 8 },
   roundSeconds: 120,
+  kind: 'simple',
+  dimension: '2d',
   settings: [],
 };
 const TINY = {
@@ -65,6 +69,8 @@ const TINY = {
   modes: ['ffa'],
   players: { min: 1, max: 2 },
   roundSeconds: 30,
+  kind: 'simple',
+  dimension: '3d',
   settings: [],
 };
 const DUEL = {
@@ -75,6 +81,8 @@ const DUEL = {
   players: { min: 1, max: 8 },
   teams: { min: 2, max: 4 },
   roundSeconds: 60,
+  kind: 'skill',
+  dimension: '3d',
   settings: [],
 };
 const GAMES = [BRAWL, GOLF, TINY, DUEL];
@@ -110,6 +118,7 @@ test('default lobby state picks the first game with its default settings', () =>
     gameChoice: 'random',
     rounds: 8,
     pickedGames: [],
+    filters: { dimension: 'both', kind: 'both' },
     showdown: true,
     teamCount: 2,
   });
@@ -360,6 +369,56 @@ test('olympiad pick list edits move, remove and shuffle deterministically', () =
   );
 });
 
+test('olympiad filters default to both and patch one side at a time', () => {
+  let lobby = setView(lobbyWith(['p1']), 'olympiad');
+  assert.deepEqual(lobby.olympiad.filters, { dimension: 'both', kind: 'both' });
+
+  lobby = updateOlympiad(lobby, { filters: { dimension: '3d' } });
+  assert.deepEqual(lobby.olympiad.filters, { dimension: '3d', kind: 'both' });
+
+  lobby = updateOlympiad(lobby, { filters: { kind: 'skill' } });
+  assert.deepEqual(lobby.olympiad.filters, { dimension: '3d', kind: 'skill' });
+
+  lobby = updateOlympiad(lobby, { filters: { dimension: '9d', kind: 'both' } });
+  assert.deepEqual(lobby.olympiad.filters, { dimension: '3d', kind: 'both' });
+
+  lobby = updateOlympiad(lobby, { dimension: '2d' });
+  assert.deepEqual(lobby.olympiad.filters, { dimension: '2d', kind: 'both' });
+
+  const restored = restoreLobbyState(
+    { olympiad: { filters: { dimension: '3d', kind: 'arcade' } } }, GAMES,
+  );
+  assert.deepEqual(restored.olympiad.filters, { dimension: '3d', kind: 'both' });
+});
+
+test('start validation explains when the filters leave no eligible game', () => {
+  let lobby = setView(lobbyWith(['p1']), 'olympiad');
+  lobby = updateOlympiad(lobby, { filters: { dimension: '3d', kind: 'skill' } });
+  assert.equal(
+    validateStart(lobby, humans(['p1']), GAMES),
+    'No 3D skill games match these filters. Loosen the filters to start.',
+  );
+
+  lobby = updateOlympiad(lobby, { gameChoice: 'vote' });
+  assert.equal(
+    validateStart(lobby, humans(['p1']), GAMES),
+    'No 3D skill games match these filters. Loosen the filters to start.',
+  );
+
+  lobby = updateOlympiad(lobby, { filters: { dimension: '3d', kind: 'both' } });
+  assert.equal(
+    validateStart(lobby, humans(['p1']), [BRAWL, GOLF]),
+    'No 3D games match these filters. Loosen the filters to start.',
+  );
+  lobby = updateOlympiad(lobby, { filters: { dimension: '2d', kind: 'skill' } });
+  assert.equal(validateStart(lobby, humans(['p1']), GAMES), null);
+
+  lobby = updateOlympiad(lobby, {
+    gameChoice: 'pick', pickedGames: ['brawl'], filters: { dimension: '3d', kind: 'skill' },
+  });
+  assert.equal(validateStart(lobby, humans(['p1']), GAMES), null);
+});
+
 test('match params builder assembles participants, teams, seed and settings', () => {
   let lobby = setQuickMode(lobbyWith(['p1', 'p2']), GAMES, 'teams');
   lobby = setBotFillTo(setQuickSetting(lobby, GAMES, 'arena', 'pit'), 4);
@@ -453,7 +512,12 @@ test('startOlympiad without a lobby still says so', () => {
 });
 
 test('registry metadata matches the loaded game modules', async () => {
+  const expectedKinds = {
+    golf: ['simple', '2d'],
+    brawl: ['skill', '2d'],
+  };
   for (const entry of registryGames) {
+    assert.deepEqual([entry.kind, entry.dimension], expectedKinds[entry.id]);
     const loaded = await entry.load();
     const game = loaded.default || loaded;
     assert.equal(entry.id, game.id);
@@ -461,6 +525,8 @@ test('registry metadata matches the loaded game modules', async () => {
     assert.deepEqual(entry.modes, game.modes);
     assert.deepEqual(entry.players, game.players);
     assert.equal(entry.roundSeconds, game.roundSeconds);
+    assert.equal(entry.kind, game.kind);
+    assert.equal(entry.dimension, game.dimension);
     assert.equal(Boolean(entry.ownTimer), Boolean(game.ownTimer));
     assert.deepEqual(entry.settings, game.settings || []);
     if (entry.id === 'dummy') {
@@ -471,4 +537,6 @@ test('registry metadata matches the loaded game modules', async () => {
       assert.equal(entry.title, game.title);
     }
   }
+  const dummy = (await import('../games/dummy/game.js')).default;
+  assert.deepEqual([dummy.kind, dummy.dimension], ['simple', '2d']);
 });
