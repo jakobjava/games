@@ -40,7 +40,7 @@ else
   task=${1:-}
   [[ -f $task ]] || { echo "usage: $0 <task-file> [\"extra instructions\"]" >&2; exit 1; }
   label=$(basename "$task" .md)
-  prompt="Implement the task described in $task. First read AGENTS.md and every document the task lists, and follow AGENTS.md strictly. Finish with the report in the format AGENTS.md section 7 requires.${2:+ $2}"
+  prompt="Implement the task described in $task. First read AGENTS.md and every document the task lists, and follow AGENTS.md strictly. Finish with the report in the format AGENTS.md section 8 requires.${2:+ $2}"
 fi
 
 # An empty global config dir: only this repo's opencode.json applies (which pins
@@ -56,7 +56,8 @@ if [[ -n $verify_only ]]; then
   log=$verify_only
 else
   log=".ember/$(date +%Y%m%d-%H%M%S)-$label.jsonl"
-  opencode --standalone run --auto --archived \
+  # Hard time limit for the agent itself (default 40 min), so nothing is left running.
+  timeout --kill-after=30 "${EMBER_TIMEOUT:-2400}" opencode --standalone run --auto --archived \
     --model "$MODEL_PROVIDER/$MODEL_ID" --agent build --format json \
     "${session_args[@]}" "$prompt" > "$log" || echo "opencode exited with $?" >&2
 fi

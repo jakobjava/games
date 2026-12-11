@@ -1,18 +1,89 @@
 // Games are loaded lazily. Lobby metadata lives here so the lobby never has
-// to load every game just to show its cards.
-// Entry format: { id, title, tagline, modes, players, roundSeconds, settings, load }
+// to load every game just to show its cards. tests/lobby.test.mjs checks that
+// it matches each game module.
+// Entry format: { id, title, tagline, modes, players, teams, roundSeconds, settings, load }
 export const games = [
-  // Dev entry (temporary, not a real game): the dummy game from the test
-  // pipeline, shown so the lobby has something to display.
   {
-    id: 'dummy',
-    title: 'Dummy',
-    tagline: 'Walk into coins to score points.',
-    modes: ['ffa', 'teams'],
-    players: { min: 1, max: 8 },
-    teams: { min: 2, max: 4 },
-    roundSeconds: 20,
+    id: 'golf',
+    title: 'Chaos Golf',
+    tagline: 'Everyone putts at once, so every ball is in the way.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 150,
+    settings: [
+      {
+        key: 'course',
+        label: 'Course',
+        default: 'random',
+        options: [
+          {
+            value: 'meadow',
+            label: 'Meadow'
+          },
+          {
+            value: 'desert',
+            label: 'Desert'
+          },
+          {
+            value: 'glacier',
+            label: 'Glacier'
+          },
+          {
+            value: 'random',
+            label: 'Random'
+          }
+        ]
+      },
+      {
+        key: 'holes',
+        label: 'Holes',
+        default: 3,
+        options: [
+          {
+            value: 3,
+            label: '3 holes'
+          },
+          {
+            value: 6,
+            label: '6 holes'
+          },
+          {
+            value: 9,
+            label: '9 holes'
+          }
+        ]
+      }
+    ],
+    load: () => import('./golf/game.js'),
+  },
+  {
+    id: 'brawl',
+    title: 'Brawl Ring',
+    tagline: 'Punch your friends off a shrinking platform.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 2,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 90,
     settings: [],
-    load: () => import('./dummy/game.js'),
+    load: () => import('./brawl/game.js'),
   },
 ];

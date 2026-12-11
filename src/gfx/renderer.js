@@ -2,6 +2,10 @@ import { palette, shade, tint, mix, alpha } from './palette.js';
 import { createShapes } from './shapes.js';
 import { createText } from './text.js';
 import { avatar as drawAvatar } from './avatar.js';
+import { createParticles } from './particles.js';
+import { createCamera } from './camera.js';
+import { shadow as drawShadow, nameTag as drawNameTag } from './decor.js';
+import { ease } from '../engine/math.js';
 
 const LOGICAL_WIDTH = 1920;
 const LOGICAL_HEIGHT = 1080;
@@ -14,7 +18,12 @@ const LOGICAL_HEIGHT = 1080;
 export function createRenderer(canvas) {
   const ctx = canvas.getContext('2d');
   const view = typeof window !== 'undefined' ? window : globalThis;
+  const particles = createParticles();
+  const camera = createCamera();
   let currentMedia = null;
+  let logicalScale = 1;
+  let logicalOffsetX = 0;
+  let logicalOffsetY = 0;
 
   /**
    * Size the canvas backing store to the canvas CSS size times the pixel ratio.
@@ -140,15 +149,16 @@ export function createRenderer(canvas) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = palette.void;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    const scale = Math.min(canvas.width / LOGICAL_WIDTH, canvas.height / LOGICAL_HEIGHT);
-    const offsetX = (canvas.width - LOGICAL_WIDTH * scale) / 2;
-    const offsetY = (canvas.height - LOGICAL_HEIGHT * scale) / 2;
-    ctx.setTransform(scale, 0, 0, scale, offsetX, offsetY);
+    logicalScale = Math.min(canvas.width / LOGICAL_WIDTH, canvas.height / LOGICAL_HEIGHT);
+    logicalOffsetX = (canvas.width - LOGICAL_WIDTH * logicalScale) / 2;
+    logicalOffsetY = (canvas.height - LOGICAL_HEIGHT * logicalScale) / 2;
+    ctx.setTransform(logicalScale, 0, 0, logicalScale, logicalOffsetX, logicalOffsetY);
     ctx.beginPath();
     ctx.rect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     ctx.clip();
     ctx.fillStyle = palette.night;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    camera.apply(ctx);
   }
 
   /**
@@ -157,6 +167,25 @@ export function createRenderer(canvas) {
    */
   function end() {
     ctx.restore();
+  }
+
+  /**
+   * Run a callback in screen space: the logical transform from begin, without
+   * the camera transform. The camera transform is restored afterwards.
+   * @param {Function} fn - The callback to run.
+   * @returns {void}
+   */
+  function screenSpace(fn) {
+    if (typeof fn !== 'function') {
+      return;
+    }
+    ctx.save();
+    ctx.setTransform(logicalScale, 0, 0, logicalScale, logicalOffsetX, logicalOffsetY);
+    try {
+      fn();
+    } finally {
+      ctx.restore();
+    }
   }
 
   /**
@@ -186,5 +215,18 @@ export function createRenderer(canvas) {
     avatar: (x, y, opts) => drawAvatar(ctx, x, y, opts),
     shape: createShapes(ctx),
     text: createText(ctx),
+    particles,
+    camera,
+    ease,
+    shadow: (x, y, radius, opts) => drawShadow(ctx, x, y, radius, opts),
+    nameTag: (x, y, opts) => drawNameTag(ctx, x, y, opts),
+    update: (dt) => {
+      particles.update(dt);
+      camera.update(dt);
+    },
+    drawEffects: () => {
+      particles.draw(ctx);
+    },
+    screenSpace,
   };
 }
