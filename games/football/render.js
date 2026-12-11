@@ -1,39 +1,24 @@
-// Placeholder presentation for Bean Football (part A): striped pitch,
-// props, avatars, ball, charge arc, local aim line and the score HUD.
-// Part B replaces this with the full celebration, sounds and finale.
+// Presentation for Bean Football: striped pitch with bulging nets,
+// props, avatars, trailing ball, charge arc, local aim line, the
+// score HUD, the goal celebration and the finale reveal (the last
+// two live in celebration.js).
 
 import {
-  alpha, palette, shade, teamColor, tint,
+  alpha, colorFor, palette, teamColor,
 } from '../../src/gfx/palette.js';
 import { clamp } from '../../src/engine/math.js';
-import { createProps, propsView, applyPropsView } from '../../src/props/index.js';
-import { drawProps } from '../../src/gfx/props/index.js';
-import {
-  CENTER_X, CENTER_Y, GOAL_BOTTOM, GOAL_DEPTH, GOAL_TOP, PITCH_BOTTOM,
-  PITCH_LEFT, PITCH_RIGHT, PITCH_TOP, POSTS, POST_RADIUS, CORNER_RADIUS,
-  buildPitch,
-} from './pitch.js';
+import { CENTER_X } from './pitch.js';
+import { drawPitch } from './pitch-render.js';
 import { PLAYER_R } from './movement.js';
 import { BALL_R } from './ball.js';
+import { noteLocalPosition } from './effects.js';
+import {
+  FINALE_REVEAL_SECONDS, drawFinaleOverlay, drawGoalCelebration, manOfMatch,
+  resetFinaleSounds,
+} from './celebration.js';
 
-let cachedPitchId = null;
-let cachedFullProps = null;
-
-/**
- * Full static props for a pitch id, rebuilt when the pitch changes.
- * @param {string} pitchId - The pitch id from the view.
- * @returns {Array<object>} Full prop view objects.
- */
-function fullPropsFor(pitchId) {
-  if (cachedPitchId !== pitchId || !cachedFullProps) {
-    cachedPitchId = pitchId;
-    cachedFullProps = propsView(
-      createProps(buildPitch(pitchId).propDefs, { dimension: '2d' }),
-      { full: true },
-    );
-  }
-  return cachedFullProps;
-}
+let ballTrail = [];
+let lastBallTrailPoint = null;
 
 /**
  * Find a player's info object from the render context.
@@ -57,9 +42,9 @@ function expressionFor(player, info, view) {
     if (view.winnerTeam && info && info.team === view.winnerTeam) {
       return 'happy';
     }
-    return view.winnerTeam ? 'sad' : 'determined';
+    return view.winnerTeam ? 'hurt' : 'determined';
   }
-  if (view.phase === 'goal' && view.scorerId === player.id) {
+  if (view.phase === 'goal' && info && view.goalTeam && info.team === view.goalTeam) {
     return 'happy';
   }
   if (player.stun > 0) {
@@ -84,94 +69,25 @@ function formatClock(seconds) {
 }
 
 /**
- * Draw the pitch: stripes, lines, props, nets and posts.
- * @param {object} r - The renderer drawing kit.
- * @param {object} view - The interpolated snapshot.
- * @param {number} time - The render time in seconds.
- * @returns {void}
- */
-function drawPitch(r, view, time) {
-  const base = view.pitch === 'ice' ? shade(palette.ice, 0.12) : palette.grass;
-  const ctx2d = r.ctx;
-  let clipped = false;
-  if (ctx2d && typeof ctx2d.save === 'function'
-    && typeof ctx2d.beginPath === 'function'
-    && typeof ctx2d.roundRect === 'function'
-    && typeof ctx2d.clip === 'function') {
-    ctx2d.save();
-    ctx2d.beginPath();
-    ctx2d.roundRect(PITCH_LEFT, PITCH_TOP, PITCH_RIGHT - PITCH_LEFT,
-      PITCH_BOTTOM - PITCH_TOP, CORNER_RADIUS);
-    ctx2d.clip();
-    clipped = true;
-  }
-  const bands = 10;
-  const bandW = (PITCH_RIGHT - PITCH_LEFT) / bands;
-  for (let index = 0; index < bands; index += 1) {
-    r.shape.rect(PITCH_LEFT + index * bandW, PITCH_TOP, bandW + 1,
-      PITCH_BOTTOM - PITCH_TOP, {
-        fill: index % 2 === 0 ? tint(base, 0.05) : shade(base, 0.05),
-        outline: null,
-        width: 0,
-      });
-  }
-  if (clipped) {
-    ctx2d.restore();
-  }
-
-  const props = applyPropsView(fullPropsFor(view.pitch), view.props || []);
-  drawProps(r, props, { time });
-
-  const line = { fill: null, outline: palette.text, width: 5 };
-  r.shape.roundRect(PITCH_LEFT, PITCH_TOP, PITCH_RIGHT - PITCH_LEFT,
-    PITCH_BOTTOM - PITCH_TOP, CORNER_RADIUS, line);
-  r.shape.line([
-    { x: CENTER_X, y: PITCH_TOP },
-    { x: CENTER_X, y: PITCH_BOTTOM },
-  ], line);
-  r.shape.circle(CENTER_X, CENTER_Y, 110, line);
-  r.shape.circle(CENTER_X, CENTER_Y, 7, {
-    fill: palette.text, outline: null, width: 0,
-  });
-  r.shape.rect(PITCH_LEFT, CENTER_Y - 210, 220, 420, line);
-  r.shape.rect(PITCH_RIGHT - 220, CENTER_Y - 210, 220, 420, line);
-
-  for (const side of ['left', 'right']) {
-    const isLeft = side === 'left';
-    const goalX = isLeft ? PITCH_LEFT : PITCH_RIGHT;
-    const netX = isLeft ? goalX - GOAL_DEPTH : goalX;
-    const frameColor = teamColor(isLeft ? 0 : 1);
-    r.shape.rect(netX, GOAL_TOP, GOAL_DEPTH, GOAL_BOTTOM - GOAL_TOP, {
-      fill: alpha(palette.text, 0.16),
-      outline: frameColor,
-      width: 5,
-    });
-  }
-  for (const post of POSTS) {
-    r.shape.circle(post.x, post.y, POST_RADIUS, {
-      fill: palette.text, outline: palette.ink, width: 3,
-    });
-  }
-}
-
-/**
  * Draw the charging arc in front of a charging player.
  * @param {object} r - The renderer drawing kit.
  * @param {object} player - The view player.
  * @returns {void}
  */
-function drawChargeArc(r, player) {
+function drawChargeArc(r, player, time) {
   const ctx2d = r.ctx;
   if (!ctx2d || typeof ctx2d.save !== 'function' || typeof ctx2d.arc !== 'function') {
     return;
   }
   const charge = clamp(player.charge || 0, 0, 1);
+  const full = charge >= 1;
+  const pulse = full ? Math.sin((time || 0) * 12) * 3 : 0;
   ctx2d.save();
   ctx2d.beginPath();
-  ctx2d.arc(player.x, player.y, 52 + charge * 34,
+  ctx2d.arc(player.x, player.y, 52 + charge * 34 + pulse,
     (player.facing || 0) - 0.85, (player.facing || 0) + 0.85);
-  ctx2d.strokeStyle = palette.accent;
-  ctx2d.lineWidth = 6;
+  ctx2d.strokeStyle = full ? palette.danger : palette.accent;
+  ctx2d.lineWidth = full ? 8 : 6;
   ctx2d.lineCap = 'round';
   ctx2d.stroke();
   ctx2d.restore();
@@ -200,9 +116,10 @@ function drawAimLine(r, player, ctx) {
   if (typeof ctx2d.setLineDash === 'function') {
     ctx2d.setLineDash([2, 14]);
   }
+  const reach = 110 + clamp(player.charge || 0, 0, 1) * 70;
   ctx2d.beginPath();
   ctx2d.moveTo(player.x, player.y);
-  ctx2d.lineTo(player.x + (dx / length) * 120, player.y + (dy / length) * 120);
+  ctx2d.lineTo(player.x + (dx / length) * reach, player.y + (dy / length) * reach);
   ctx2d.strokeStyle = palette.accent;
   ctx2d.lineWidth = 5;
   ctx2d.lineCap = 'round';
@@ -211,7 +128,44 @@ function drawAimLine(r, player, ctx) {
 }
 
 /**
- * Draw the ball: shadow, white body and ink patches that roll.
+ * Update and draw the ball's short speed trail at high speed.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} ball - The view ball entity.
+ * @param {number} time - The render time in seconds.
+ * @returns {void}
+ */
+function drawBallTrail(r, ball, time) {
+  if (!ball) {
+    return;
+  }
+  if (lastBallTrailPoint
+    && Math.hypot(ball.x - lastBallTrailPoint.x, ball.y - lastBallTrailPoint.y) > 180) {
+    ballTrail = [];
+  }
+  const speed = Math.hypot(ball.vx || 0, ball.vy || 0);
+  const last = ballTrail[ballTrail.length - 1];
+  if (speed > 420 && (!last
+    || Math.hypot(ball.x - last.x, ball.y - last.y) > 16
+    || time - last.at > 0.05)) {
+    ballTrail.push({ x: ball.x, y: ball.y, at: time });
+    if (ballTrail.length > 12) {
+      ballTrail.shift();
+    }
+  }
+  ballTrail = ballTrail.filter((point) => time - point.at < 0.28 && time >= point.at);
+  lastBallTrailPoint = { x: ball.x, y: ball.y };
+  for (const point of ballTrail) {
+    const age = clamp((time - point.at) / 0.28, 0, 1);
+    r.shape.circle(point.x, point.y, BALL_R * (0.85 - age * 0.45), {
+      fill: alpha(palette.text, 0.22 * (1 - age)),
+      outline: null,
+      width: 0,
+    });
+  }
+}
+
+/**
+ * Draw the ball: shadow, white body and ink pentagons that roll.
  * @param {object} r - The renderer drawing kit.
  * @param {object} ball - The view ball entity.
  * @returns {void}
@@ -228,13 +182,21 @@ function drawBall(r, ball) {
   });
   const angle = ball.angle || 0;
   for (const offset of [0, 2.1, 4.2]) {
-    const patchX = ball.x + Math.cos(angle + offset) * 13;
-    const patchY = ball.y + Math.sin(angle + offset) * 13;
-    r.shape.circle(patchX, patchY, 5, {
+    const patchX = ball.x + Math.cos(angle + offset) * 14;
+    const patchY = ball.y + Math.sin(angle + offset) * 14;
+    r.shape.circle(patchX, patchY, 6, {
       fill: palette.ink, outline: null, width: 0,
     });
   }
-  r.shape.circle(ball.x, ball.y, 6, {
+  const pentagon = [];
+  for (let index = 0; index < 5; index += 1) {
+    const pointAngle = angle - Math.PI / 2 + (index * Math.PI * 2) / 5;
+    pentagon.push({
+      x: ball.x + Math.cos(pointAngle) * 8,
+      y: ball.y + Math.sin(pointAngle) * 8,
+    });
+  }
+  r.shape.polygon(pentagon, {
     fill: palette.ink, outline: null, width: 0,
   });
 }
@@ -247,6 +209,9 @@ function drawBall(r, ball) {
  * @returns {void}
  */
 function drawHud(r, view, ctx) {
+  if (view.phase === 'finale') {
+    return;
+  }
   const teams = (ctx && ctx.teams) || [];
   const teamIds = teams.map((team) => team.id);
   while (teamIds.length < 2) {
@@ -283,19 +248,6 @@ function drawHud(r, view, ctx) {
     color: view.golden ? palette.accent : palette.textMuted,
   });
 
-  if (view.phase === 'goal') {
-    r.text('Goal!', CENTER_X, 300, {
-      font: 'display', size: 110, weight: 700, align: 'center',
-      baseline: 'middle', color: palette.accent,
-      outline: { color: palette.ink, width: 16 },
-    });
-  } else if (view.phase === 'finale' || view.phase === 'over') {
-    r.text('Full time', CENTER_X, 300, {
-      font: 'display', size: 96, weight: 700, align: 'center',
-      baseline: 'middle', color: palette.text,
-      outline: { color: palette.ink, width: 14 },
-    });
-  }
 }
 
 /**
@@ -320,7 +272,24 @@ export function renderFootball(r, view, ctx) {
   const localEntry = players.find((entry) => entry.id === context.myId) || null;
 
   const ball = Array.isArray(view.ball) ? view.ball[0] : view.ball;
+  drawBallTrail(r, ball, time);
   drawBall(r, ball);
+  if (localEntry) {
+    noteLocalPosition(localEntry.x, localEntry.y);
+  }
+
+  let carrier = null;
+  if (ball && view.phase === 'play') {
+    let carrierDist = 100;
+    for (const player of players) {
+      const dist = Math.hypot(player.x - ball.x, player.y - ball.y);
+      if (dist < carrierDist) {
+        carrierDist = dist;
+        carrier = player;
+      }
+    }
+  }
+  const motm = view.phase === 'finale' ? manOfMatch(view) : null;
 
   for (const player of players) {
     const info = infoOf(context, player.id)
@@ -328,6 +297,13 @@ export function renderFootball(r, view, ctx) {
     const feetY = player.y + PLAYER_R + 2;
     if (typeof r.shadow === 'function') {
       r.shadow(player.x, feetY + 6, 38);
+    }
+    if (carrier && player.id === carrier.id) {
+      r.shape.circle(player.x, feetY + 2, 42, {
+        fill: null,
+        outline: alpha(colorFor(info, context.mode || 'teams'), 0.85),
+        width: 4,
+      });
     }
     if (player.id === context.myId && typeof r.youMarker === 'function') {
       if (typeof r.youMarker.ground === 'function') {
@@ -342,16 +318,38 @@ export function renderFootball(r, view, ctx) {
     const info = infoOf(context, player.id)
       || { id: player.id, slot: 0, team: null };
     const feetY = player.y + PLAYER_R + 2;
-    if (player.charging) {
-      drawChargeArc(r, player);
+    const slotPhase = (info.slot || 0) * 1.37;
+    const speed = Math.hypot(player.vx || 0, player.vy || 0);
+    let hop = 0;
+    if (view.phase === 'goal' && info.team && info.team === view.goalTeam) {
+      const amount = player.id === view.scorerId ? 15 : 8;
+      hop = Math.abs(Math.sin(time * 7 + slotPhase)) * amount;
+    } else if (view.phase === 'finale' && (view.phaseTime || 0) >= FINALE_REVEAL_SECONDS
+      && view.winnerTeam && info.team === view.winnerTeam) {
+      hop = Math.abs(Math.sin(time * 6 + slotPhase)) * 11;
     }
-    r.avatar(player.x, feetY, {
+    const bob = view.phase === 'play' && speed > 50
+      ? Math.abs(Math.sin(time * 11 + slotPhase)) * 2.5
+      : 0;
+    let squash = speed > 40 ? Math.sin(time * 11 + slotPhase) * 0.06 : 0;
+    if (player.dash > 0) {
+      squash = -0.32;
+    } else if (player.charging) {
+      squash = 0.12;
+    }
+    const isMotm = motm && player.id === motm.id
+      && (view.phaseTime || 0) >= FINALE_REVEAL_SECONDS;
+    if (player.charging) {
+      drawChargeArc(r, player, time);
+    }
+    r.avatar(player.x, feetY - hop - bob, {
       player: { slot: info.slot, team: info.team },
       mode: context.mode || 'teams',
       facing: player.facing,
       expression: expressionFor(player, info, view),
-      scale: 1.06,
-      time: time + (info.slot || 0) * 0.7,
+      scale: isMotm ? 1.28 : 1.06,
+      squash,
+      time: time + slotPhase,
       highlight: player.id === context.myId ? 'accent' : undefined,
     });
   }
@@ -373,9 +371,20 @@ export function renderFootball(r, view, ctx) {
     }
   }
 
-  if (typeof r.screenSpace === 'function') {
-    r.screenSpace(() => drawHud(r, view, context));
-  } else {
+  const drawOverlays = () => {
     drawHud(r, view, context);
+    if (view.phase === 'goal') {
+      drawGoalCelebration(r, view, context);
+    } else if (view.phase === 'finale') {
+      drawFinaleOverlay(r, view, context);
+    }
+  };
+  if (typeof r.screenSpace === 'function') {
+    r.screenSpace(drawOverlays);
+  } else {
+    drawOverlays();
+  }
+  if (view.phase !== 'finale') {
+    resetFinaleSounds();
   }
 }

@@ -121,8 +121,23 @@ fixed-camera pitch.
   (pressing, support, keeper play, pass and shot choices, tackles)
   and aim/target helpers.
 - `results.js`: ranking, bonuses and highlights.
-- `render.js` and `effects.js`: placeholder presentation (part A);
-  part B brings the goal celebration, sounds and finale dressing.
+- `render.js` and `pitch-render.js`: striped pitch with hatched,
+  bulging nets; avatars
+  with stud-shadows, movement squash and the you-marker; a big
+  pentagon ball with a short trail at speed; a carrier ring under
+  the player on the ball; the growing charge arc (red at full
+  charge); the local dotted aim line; and the score HUD.
+- `celebration.js`: the goal celebration ("Goal!" with scorer and
+  assist, celebrating avatars) and the finale reveal built on the
+  shared kit — full-time banner, score count-up, man-of-the-match
+  spotlight, winner banner or draw pill, confetti, and jumping
+  winning-team avatars.
+- `effects.js`: event particles, camera shake and sounds. Your own
+  kicks, dashes and tackles are clear; other players' routine
+  sounds are distance-attenuated, panned and rate limited; goals,
+  posts, the whistle and golden goal play for everyone.
+- `thumb.js`: the lobby thumbnail (striker, diving keeper, ball
+  trail, confetti and score bug).
 - The view carries the phase and clock state, the score, the pitch
   id, compact prop rows, per-player movement and charge/dash/stun
   timers plus goals/assists/tackles when nonzero, and the ball as a
