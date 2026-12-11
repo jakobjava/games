@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sound check</title>
+    <link rel="stylesheet" href="../src/styles/base.css" />
+    <style>
+      body {
+        overflow: auto;
+      }
+
+      .sound-page {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 48px 24px;
+      }
+
+      .sound-page h1 {
+        font-family: var(--font-display);
+        margin: 0 0 8px;
+      }
+
+      .sound-page p {
+        color: var(--text-muted);
+        margin: 0 0 24px;
+      }
+
+      .volume-row {
+        align-items: center;
+        background: var(--surface);
+        border-radius: 16px;
+        display: flex;
+        gap: 16px;
+        padding: 16px 24px;
+        margin-bottom: 24px;
+      }
+
+      .volume-row input[type='range'] {
+        accent-color: var(--accent);
+        flex: 1;
+      }
+
+      .volume-value {
+        min-width: 48px;
+        text-align: right;
+        font-weight: 700;
+      }
+
+      .sound-grid {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      }
+    </style>
+  </head>
+  <body>
+    <main class="sound-page">
+      <h1>Sound check</h1>
+      <p>Click a button to hear that sound. Hover plays the hover sound.</p>
+      <div class="volume-row">
+        <label for="volume">Volume</label>
+        <input id="volume" type="range" min="0" max="1" step="0.01" />
+        <span id="volume-value" class="volume-value"></span>
+        <button id="mute" class="btn" type="button">Mute</button>
+      </div>
+      <div id="grid" class="sound-grid"></div>
+    </main>
+    <script type="module" src="sound.js"></script>
+  </body>
+</html>
