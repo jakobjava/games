@@ -12,13 +12,37 @@
         height: 100vh;
       }
 
+      #game3doverlay {
+        position: fixed;
+        top: 0;
+        right: 0;
+        width: 0;
+        height: 100vh;
+        display: none;
+        z-index: 1;
+      }
+
+      body.split #game {
+        width: 50vw;
+      }
+
+      body.split #game3d {
+        left: 50vw;
+        width: 50vw;
+      }
+
+      body.split #game3doverlay {
+        display: block;
+        width: 50vw;
+      }
+
       #hud {
         position: fixed;
-        top: 16px;
-        left: 16px;
+        top: 12px;
+        left: 12px;
         z-index: 2;
-        max-width: 430px;
-        padding: 14px 18px;
+        max-width: 330px;
+        padding: 10px 14px;
         background: var(--surface);
         border-radius: 16px;
         color: var(--text);
@@ -26,42 +50,43 @@
       }
 
       #hud h1 {
-        margin: 0 0 4px;
+        margin: 0 0 2px;
         font-family: var(--font-display);
-        font-size: 26px;
+        font-size: 21px;
         font-weight: 700;
       }
 
       #hud p {
-        margin: 4px 0;
-        font-size: 14px;
+        margin: 3px 0;
+        font-size: 12.5px;
         color: var(--text-muted);
       }
 
       #hud .row {
         display: flex;
         gap: 8px;
-        margin: 8px 0 4px;
+        margin: 6px 0 2px;
       }
 
       #feed {
         color: var(--accent);
         font-weight: 700;
-        min-height: 20px;
+        min-height: 17px;
       }
     </style>
   </head>
   <body>
     <canvas id="game3d"></canvas>
     <canvas id="game"></canvas>
+    <canvas id="game3doverlay"></canvas>
     <div id="hud">
       <h1>Props showcase</h1>
-      <p>Every library prop, animated. Drive the tester onto them.</p>
       <div class="row">
         <button id="btn2d" class="btn btn-primary" type="button">2D view</button>
+        <button id="btnSplit" class="btn" type="button">Side by side</button>
         <button id="btn3d" class="btn" type="button">3D view</button>
       </div>
-      <p><strong>WASD</strong> drive &middot; <strong>Space</strong> fire a test shell &middot; <strong>V</strong> switch view</p>
+      <p><strong>WASD</strong> drive &middot; <strong>Space</strong> fire &middot; <strong>V</strong> cycle view</p>
       <p id="feed">Drive onto a prop to try it.</p>
     </div>
     <script type="module" src="props.js"></script>

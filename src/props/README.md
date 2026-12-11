@@ -105,6 +105,7 @@ dangerAt(props, x, y, opts)     // {level 0..1, propId, type} with falloff
 travelLinks(props)              // teleporter exits as path-graph edges
 teleporterExit(props, propId)   // partner teleporter prop | null
 mirrorReflect(prop, vx, vy)     // perfect 2D reflection for swept shells
+mirrorReflect3d(prop, vx, vz)   // same in the XZ plane for 3D shells/balls
 pedestalReady(prop) / takePedestal(props, ctx, ref, { bodyId })
 movingBlockPosition(prop, time) // pure function of time
 spinnerAngleAt(prop, time)      // pure function of time
@@ -135,7 +136,7 @@ Types and their main params (defaults in `create.js`):
 | `plate` | rect | `link`; active while occupied |
 | `gate` | segment | `link` driver, or timer `period`/`duty`/`phase`; starts `open: true` |
 | `bumper` | circle | `minExit` speed after the bounce |
-| `mirror` | segment | 2D only; reflects `projectile` bodies perfectly |
+| `mirror` | segment | reflects `projectile` bodies perfectly in 2D and 3D |
 | `spinner` | rotating segment | `speed` rad/s (pure function of time) |
 | `movingBlock` | rect | path `x2/y2/z2` or `dx/dy/dz` or `to`; `period`, `phase`, `pingpong` |
 | `ice`/`mud`/`water` | rect or circle (`r`) | `grip`, `speedMul`, `drag`, `canFire` overrides |
@@ -172,8 +173,9 @@ particles/shake and returns the sound name.
 
 3D (`src/gfx3d/props/index.js`): `createProps3d(props)` returns
 `{object, update(props, time, dt), dispose()}`; `createProp3d(prop)`
-does one prop. Mirror walls build to an empty group in 3D (2D only in
-the catalog), so shared maps never crash a 3D game.
+does one prop. Every prop has both versions with the same look given
+depth; the registries are exported as `PROP_DRAWERS_2D` and
+`PROP_BUILDERS_3D` and parity between them is tested.
 
 Colours come from the `props` group in `src/gfx/palette.js` plus the
 existing `wood`/`ice`/`water`/`stone` tokens; every prop also carries a
@@ -182,4 +184,5 @@ pattern (chevrons, swirl, stripes, planks) so it reads without colour.
 ## Showcase
 
 `dev/props.html` shows every prop animated in 2D and 3D with a drivable
-test body (WASD, Space fires a test shell, V toggles the view).
+test body (WASD, Space fires a test shell, V cycles 2D / side-by-side /
+3D views for comparing the two versions of each prop).

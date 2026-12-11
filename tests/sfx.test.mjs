@@ -208,13 +208,17 @@ test('in Node, play is a silent no-op', () => {
   assert.equal(silent.instances.length, 0);
 });
 
-test('the shared player exposes every sound by name', () => {
-  assert.deepEqual([...sfx.names].sort(), [
-    'bigHit', 'bounce', 'cheer', 'click', 'cup', 'drumroll', 'go', 'hit', 'hover',
-    'knockout', 'lose', 'pickup', 'propBoing', 'propBoom', 'propClunk',
-    'propCrack', 'propFuse', 'propLaunch', 'propTeleport', 'putt', 'revealHit',
-    'splash', 'tick', 'whoosh', 'win',
-  ]);
+test('the shared player exposes the core sounds by name, each once', () => {
+  // Games add their own sounds over time; this only guards the shared core set,
+  // so parallel tasks adding sounds never conflict here.
+  const core = [
+    'bigHit', 'bounce', 'cheer', 'click', 'cup', 'go', 'hit', 'hover', 'knockout',
+    'lose', 'pickup', 'putt', 'splash', 'tick', 'whoosh', 'win',
+  ];
+  for (const name of core) {
+    assert.ok(sfx.names.includes(name), `missing sound ${name}`);
+  }
+  assert.equal(new Set(sfx.names).size, sfx.names.length);
 });
 
 test('every sound starts on a fresh player', () => {

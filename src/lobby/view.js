@@ -1,7 +1,6 @@
 import {
   DIFFICULTY_LABELS,
   MODE_LABELS,
-  addLabel,
   button,
   element,
   segmented,
@@ -36,35 +35,90 @@ function appendGameBadges(parent, game) {
 }
 
 /**
+ * Mark a game list wrapper when more games sit below its fold, so the
+ * CSS fade hint at the bottom edge shows only while scrolling helps.
+ * @param {object} list - The scrollable element (scroll metrics).
+ * @param {HTMLElement} wrap - The wrapper to toggle the hint class on.
+ * @returns {boolean} True when content remains below the fold.
+ */
+export function updateGameListHint(list, wrap) {
+  const moreBelow = list.scrollHeight - list.scrollTop - list.clientHeight > 4;
+  wrap.classList.toggle('has-more-below', moreBelow);
+  return moreBelow;
+}
+
+/**
+ * Watch a game list for scrolling and keep its fade hint in sync. The
+ * first check runs on the next frame, when the list is in the document
+ * and has real dimensions; later checks ride on scroll events only.
+ * @param {HTMLElement} wrap - The game list wrapper.
+ * @param {HTMLElement} list - The scrollable game list.
+ * @returns {void}
+ */
+function attachGameListHint(wrap, list) {
+  const update = () => updateGameListHint(list, wrap);
+  list.addEventListener('scroll', update, { passive: true });
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(update);
+  } else {
+    update();
+  }
+}
+
+/**
+ * Build the scrollable game list for a setup panel: section headings
+ * and cards inside a region that scrolls on its own, so the settings
+ * and the footer never move when the list is taller than its panel.
+ * @param {Array<object>} listedGames - The games to list.
+ * @param {Function} makeCard - Maps a game to its card element.
+ * @param {string} [label] - An optional fixed label above the list.
+ * @returns {HTMLElement} The game list wrapper.
+ */
+function buildGameList(listedGames, makeCard, label) {
+  const wrap = element('div', 'game-list-wrap');
+  if (label) {
+    wrap.appendChild(element('span', 'setup-label game-list-label', label));
+  }
+  const list = element('div', 'game-list');
+  list.setAttribute('aria-label', label || 'Games');
+  list.tabIndex = 0;
+  if (listedGames.length === 0) {
+    list.appendChild(element('p', 'setup-hint', 'No games are available yet.'));
+  } else {
+    appendGameSections(list, listedGames, makeCard);
+  }
+  wrap.appendChild(list);
+  attachGameListHint(wrap, list);
+  return wrap;
+}
+
+/**
  * Build the quick play setup for the right column.
  * @param {HTMLElement} parent - The panel to extend.
  * @param {object} model - The lobby view model.
  * @param {object} callbacks - The lobby callbacks.
- * @returns {void}
+ * @returns {HTMLElement} The settings container (for the bot rows).
  */
 function quickSetup(parent, model, callbacks) {
   const { lobby, games, isHost } = model;
   const listedGames = visibleGames(games, { dev: model.dev });
   const editable = isHost;
-  if (listedGames.length === 0) {
-    addLabel(parent, 'Game');
-    parent.appendChild(element('p', 'setup-hint', 'No games are available yet.'));
-  } else {
-    appendGameSections(parent, listedGames, (game) => buildGameCard(game, {
-      selected: game.id === lobby.quick.gameId,
-      disabled: !editable,
-      onSelect: (gameId) => callbacks.onSelectGame(gameId),
-    }));
-  }
+  parent.appendChild(buildGameList(listedGames, (game) => buildGameCard(game, {
+    selected: game.id === lobby.quick.gameId,
+    disabled: !editable,
+    onSelect: (gameId) => callbacks.onSelectGame(gameId),
+  })));
 
+  const settings = element('div', 'setup-settings');
+  parent.appendChild(settings);
   const game = findGame(listedGames, lobby.quick.gameId);
-  if (!game) return;
+  if (!game) return settings;
   const modeOptions = (game.modes || []).map((mode) => ({
     value: mode,
     label: MODE_LABELS[mode] || mode,
   }));
   if (modeOptions.length > 0) {
-    setupRow(parent, 'Mode', segmented(
+    setupRow(settings, 'Mode', segmented(
       modeOptions, lobby.quick.mode, (mode) => callbacks.onQuickMode(mode), !editable,
     ));
   }
@@ -75,7 +129,7 @@ function quickSetup(parent, model, callbacks) {
     for (let count = min; count <= max; count += 1) {
       options.push({ value: count, label: String(count) });
     }
-    setupRow(parent, 'Teams', segmented(
+    setupRow(settings, 'Teams', segmented(
       options,
       lobby.quick.teamCount,
       (count) => callbacks.onQuickTeamCount(count),
@@ -88,13 +142,14 @@ function quickSetup(parent, model, callbacks) {
       label: option.label,
     }));
     if (options.length === 0) continue;
-    setupRow(parent, setting.label, segmented(
+    setupRow(settings, setting.label, segmented(
       options,
       lobby.quick.settings[setting.key],
       (value) => callbacks.onQuickSetting(setting.key, value),
       !editable,
     ));
   }
+  return settings;
 }
 
 /**
@@ -102,13 +157,14 @@ function quickSetup(parent, model, callbacks) {
  * @param {HTMLElement} parent - The panel to extend.
  * @param {object} model - The lobby view model.
  * @param {object} callbacks - The lobby callbacks.
- * @returns {void}
+ * @returns {HTMLElement} The settings container (for the bot rows).
  */
 function olympiadSetup(parent, model, callbacks) {
   const { lobby, games, isHost } = model;
   const editable = isHost;
   const olympiad = lobby.olympiad;
-  setupRow(parent, 'Type', segmented(
+  const settings = element('div', 'setup-settings');
+  setupRow(settings, 'Type', segmented(
     [
       { value: 'solo', label: 'Solo' },
       { value: 'teams', label: 'Teams' },
@@ -118,14 +174,14 @@ function olympiadSetup(parent, model, callbacks) {
     !editable,
   ));
   if (olympiad.type === 'teams') {
-    setupRow(parent, 'Teams', segmented(
+    setupRow(settings, 'Teams', segmented(
       [2, 3, 4].map((count) => ({ value: count, label: String(count) })),
       olympiad.teamCount,
       (count) => callbacks.onOlympiadChange({ teamCount: count }),
       !editable,
     ));
   }
-  setupRow(parent, 'Game choice', segmented(
+  setupRow(settings, 'Game choice', segmented(
     [
       { value: 'pick', label: 'Pick' },
       { value: 'random', label: 'Random' },
@@ -136,7 +192,10 @@ function olympiadSetup(parent, model, callbacks) {
     !editable,
   ));
   if (olympiad.gameChoice !== 'pick') {
-    setupRow(parent, 'Length', segmented(
+    // With no game list to show, the settings themselves take the
+    // panel's flexible space and scroll inside it when they are long.
+    settings.classList.add('setup-settings-scroll');
+    setupRow(settings, 'Length', segmented(
       [
         { value: 5, label: 'Short' },
         { value: 8, label: 'Standard' },
@@ -147,7 +206,7 @@ function olympiadSetup(parent, model, callbacks) {
       !editable,
     ));
     const filters = olympiadFilters(olympiad);
-    setupRow(parent, 'Dimension', segmented(
+    setupRow(settings, 'Dimension', segmented(
       [
         { value: '2d', label: '2D' },
         { value: '3d', label: '3D' },
@@ -159,7 +218,7 @@ function olympiadSetup(parent, model, callbacks) {
       }),
       !editable,
     ));
-    setupRow(parent, 'Kind', segmented(
+    setupRow(settings, 'Kind', segmented(
       [
         { value: 'simple', label: 'Simple' },
         { value: 'skill', label: 'Skill' },
@@ -172,7 +231,7 @@ function olympiadSetup(parent, model, callbacks) {
       !editable,
     ));
   }
-  setupRow(parent, 'Final showdown', segmented(
+  setupRow(settings, 'Final showdown', segmented(
     [
       { value: true, label: 'On' },
       { value: false, label: 'Off' },
@@ -182,9 +241,26 @@ function olympiadSetup(parent, model, callbacks) {
     !editable,
   ));
 
-  if (olympiad.gameChoice !== 'pick') return;
+  if (olympiad.gameChoice !== 'pick') {
+    parent.appendChild(settings);
+    return settings;
+  }
+  // Pick mode: settings and pick list share a top strip (side by side
+  // on taller windows, stacked on short ones) above the add list.
+  const top = element('div', 'olympiad-top');
+  top.appendChild(settings);
+  parent.appendChild(top);
   const neededMode = olympiad.type === 'teams' ? 'teams' : 'ffa';
-  addLabel(parent, 'Games in order');
+  const pickedWrap = element('div', 'picked-wrap');
+  const pickedHead = element('div', 'picked-head');
+  pickedHead.appendChild(element('span', 'setup-label', 'Games in order'));
+  pickedHead.appendChild(button(
+    'Shuffle order',
+    'btn segmented-btn',
+    () => callbacks.onShufflePicked(),
+    !editable || olympiad.pickedGames.length < 2,
+  ));
+  pickedWrap.appendChild(pickedHead);
   const list = element('ol', 'picked-list');
   olympiad.pickedGames.forEach((gameId, index) => {
     const game = findGame(games, gameId);
@@ -201,15 +277,16 @@ function olympiadSetup(parent, model, callbacks) {
       () => callbacks.onRemovePicked(index), !editable));
     list.appendChild(item);
   });
-  parent.appendChild(list);
+  pickedWrap.appendChild(list);
   if (olympiad.pickedGames.length === 0) {
-    parent.appendChild(element('p', 'setup-hint', 'Pick at least one game.'));
+    pickedWrap.appendChild(element('p', 'setup-hint', 'Pick at least one game.'));
   }
+  top.appendChild(pickedWrap);
   // Hidden games never enter an Olympiad, not even in dev mode. The
-  // add list uses the same sectioned thumbnail cards as quick play.
-  addLabel(parent, 'Add a game');
+  // add list uses the same sectioned thumbnail cards as quick play and
+  // scrolls inside its own region, below the settings and pick list.
   const addable = visibleGames(games, { dev: model.dev }).filter((game) => !game.hidden);
-  appendGameSections(parent, addable, (game) => {
+  parent.appendChild(buildGameList(addable, (game) => {
     const usable = Array.isArray(game.modes) && game.modes.includes(neededMode);
     const card = buildGameCard(game, {
       disabled: !editable || !usable,
@@ -219,13 +296,8 @@ function olympiadSetup(parent, model, callbacks) {
     card.classList.add('game-card-add');
     if (!usable) card.title = `Not for ${olympiad.type === 'teams' ? 'Teams' : 'Solo'} Olympiads`;
     return card;
-  });
-  parent.appendChild(button(
-    'Shuffle order',
-    'btn segmented-btn',
-    () => callbacks.onShufflePicked(),
-    !editable || olympiad.pickedGames.length < 2,
-  ));
+  }, 'Add a game'));
+  return settings;
 }
 
 /**
@@ -236,7 +308,7 @@ function olympiadSetup(parent, model, callbacks) {
  */
 function setupPanel(model, callbacks) {
   const { lobby, isHost } = model;
-  const panel = element('section', 'panel lobby-panel');
+  const panel = element('section', 'panel lobby-panel setup-panel');
   const tabs = segmented(
     [
       { value: 'quick', label: 'Quick play' },
@@ -249,24 +321,21 @@ function setupPanel(model, callbacks) {
   tabs.classList.add('setup-tabs');
   panel.appendChild(tabs);
 
-  if (lobby.view === 'olympiad') {
-    olympiadSetup(panel, model, callbacks);
-  } else {
-    quickSetup(panel, model, callbacks);
-  }
+  const settings = lobby.view === 'olympiad'
+    ? olympiadSetup(panel, model, callbacks)
+    : quickSetup(panel, model, callbacks);
 
-  addLabel(panel, 'Bots');
   const fillOptions = [];
   for (let count = 0; count <= 8; count += 1) {
     fillOptions.push({ value: count, label: String(count) });
   }
-  setupRow(panel, 'Fill with bots up to', segmented(
+  setupRow(settings, 'Fill with bots up to', segmented(
     fillOptions,
     lobby.bots.fillTo,
     (count) => callbacks.onBotFillTo(count),
     !isHost,
   ));
-  setupRow(panel, 'Bot difficulty', segmented(
+  setupRow(settings, 'Bot difficulty', segmented(
     ['easy', 'normal', 'hard'].map((level) => ({
       value: level,
       label: DIFFICULTY_LABELS[level],
@@ -277,26 +346,52 @@ function setupPanel(model, callbacks) {
   ));
   const minimum = minimumPlayers(lobby, model.games);
   if (effectiveFillTo(lobby, model.games) > lobby.bots.fillTo && minimum > lobby.bots.fillTo) {
-    panel.appendChild(element(
+    settings.appendChild(element(
       'p',
       'setup-hint',
       `Bots fill to at least ${minimum} for this setup.`,
     ));
   }
 
-  const startArea = element('div', 'start-area');
-  if (isHost) {
-    const startButton = button('Start', 'btn btn-primary start-btn',
-      () => callbacks.onStart(), Boolean(model.startReason || model.versionMismatch));
-    startArea.appendChild(startButton);
-    if (model.startReason) {
-      startArea.appendChild(element('p', 'start-reason', model.startReason));
-    }
-  } else {
-    startArea.appendChild(element('p', 'waiting-host', 'Waiting for the host to start.'));
-  }
-  panel.appendChild(startArea);
   return panel;
+}
+
+/**
+ * Build the always-visible footer bar: the local ready toggle and any
+ * reason starting is blocked on the left, the Start button (or the
+ * waiting note for guests) at the bottom right. It sits outside both
+ * scrolling panels, so nothing in the lobby can push it off screen.
+ * @param {object} model - The lobby view model.
+ * @param {object} callbacks - The lobby callbacks supplied by the lobby scene.
+ * @returns {HTMLElement} The footer bar.
+ */
+function lobbyFooter(model, callbacks) {
+  const footer = element('div', 'lobby-footer');
+  const left = element('div', 'lobby-footer-left');
+  const ready = Boolean(model.lobby && model.lobby.ready && model.lobby.ready[model.myId]);
+  const readyButton = button(
+    ready ? 'Ready' : 'Not ready',
+    ready ? 'btn ready-btn ready-on' : 'btn ready-btn',
+    () => { if (callbacks.onToggleReady) callbacks.onToggleReady(); },
+  );
+  readyButton.setAttribute('aria-pressed', ready ? 'true' : 'false');
+  left.appendChild(readyButton);
+  if (model.versionMismatch) {
+    left.appendChild(element('p', 'start-reason', 'Versions do not match.'));
+  } else if (model.isHost && model.startReason) {
+    left.appendChild(element('p', 'start-reason', model.startReason));
+  } else if (!model.isHost) {
+    left.appendChild(element('p', 'waiting-host', 'Waiting for the host to start.'));
+  }
+  footer.appendChild(left);
+
+  const right = element('div', 'start-area');
+  if (model.isHost) {
+    right.appendChild(button('Start', 'btn btn-primary start-btn',
+      () => callbacks.onStart(), Boolean(model.startReason || model.versionMismatch)));
+  }
+  footer.appendChild(right);
+  return footer;
 }
 
 /**
@@ -338,6 +433,7 @@ export function renderLobby(container, model, callbacks) {
   columns.appendChild(playersPanel(model, callbacks));
   columns.appendChild(setupPanel(model, callbacks));
   wrap.appendChild(columns);
+  wrap.appendChild(lobbyFooter(model, callbacks));
 
   container.replaceChildren(wrap);
 }

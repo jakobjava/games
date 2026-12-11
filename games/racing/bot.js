@@ -1,68 +1,23 @@
-// Drift Derby bots: follow the optimized racing line from bot-line.js
-// with a speed profile that brakes before corners, plan drifts per
-// corner so releases pay level 2 or 3 boosts, aim for boost pads, take
-// shortcuts that actually save time, overtake blocked karts on the
-// side with room, and recover after bumps and wall hits. Difficulty
-// sets speed use, corner scale, braking, line wander, reaction delay
-// and drift ambition. 'perfect' is hard with zero noise, used by the
-// lap-time bench as the scripted perfect-line driver.
+// Drift Derby bots: hard and perfect follow the offline-optimized
+// driving per track (bot-optimum.js, produced by
+// tools/optimize-racing.mjs from simulated laps) over the racing
+// line from bot-line.js, normal follows it scaled back and easy
+// keeps cautious base settings. They brake before corners, plan
+// drifts per corner so releases pay level 2 or 3 boosts, aim for
+// boost pads, take shortcuts that actually save time, overtake on
+// the side with room, cover the inside against followers, and
+// recover after bumps and wall hits. 'perfect' is the optimum with
+// zero noise, used by the lap-time bench.
 
 import { clamp, wrapAngle } from '../../src/engine/math.js';
 import { TOP_SPEED } from './kart.js';
 import { getTrack } from './tracks/index.js';
+import { settingsFor, settingsWithOverride } from './bot-settings.js';
 import {
   getLinePack, lineAtDistance, packForwardDistance, pointOnShortcut,
   shortcutArcAt, toPackDistance,
 } from './bot-line.js';
 import { findNextCorner, getSpeedProfile, speedAtDistance } from './bot-plan.js';
-
-const SETTINGS = {
-  easy: {
-    delayTicks: 26, speedUse: 0.9, cornerScale: 1.18, brakeDecel: 600, accel: 470,
-    lineBias: 64, lookaheadScale: 0.84,
-    driftChance: 0.45, driftLevelCap: 1, driftMinBend: 0.55, kappaThresh: 0.0016,
-    driftMinSpeed: 300, driftStartScale: 0.6, driftCooldownTicks: 72,
-    reverseTicks: 38, recoverTicks: 54,
-    overtakeRange: 320, overtakeOffset: 110,
-    shortcutMaxRatio: 0, shortcutSpeedScale: 0.9,
-  },
-  normal: {
-    delayTicks: 14, speedUse: 0.94, cornerScale: 1.45, brakeDecel: 860, accel: 560,
-    lineBias: 38, lookaheadScale: 0.96,
-    driftChance: 0.8, driftLevelCap: 2, driftMinBend: 0.4, kappaThresh: 0.0012,
-    driftMinSpeed: 270, driftStartScale: 0.82, driftCooldownTicks: 56,
-    reverseTicks: 48, recoverTicks: 36,
-    overtakeRange: 380, overtakeOffset: 125,
-    shortcutMaxRatio: 0.86, shortcutSpeedScale: 0.94,
-  },
-  hard: {
-    delayTicks: 7, speedUse: 1, cornerScale: 1.75, brakeDecel: 1100, accel: 640,
-    lineBias: 13, lookaheadScale: 1.08,
-    driftChance: 0.97, driftLevelCap: 3, driftMinBend: 0.28, kappaThresh: 0.0009,
-    driftMinSpeed: 240, driftStartScale: 1, driftCooldownTicks: 42,
-    reverseTicks: 58, recoverTicks: 24,
-    overtakeRange: 430, overtakeOffset: 140,
-    shortcutMaxRatio: 0.97, shortcutSpeedScale: 1,
-  },
-  perfect: {
-    delayTicks: 3, speedUse: 1, cornerScale: 1.75, brakeDecel: 1100, accel: 640,
-    lineBias: 0, lookaheadScale: 1.08,
-    driftChance: 1, driftLevelCap: 3, driftMinBend: 0.28, kappaThresh: 0.0009,
-    driftMinSpeed: 240, driftStartScale: 1, driftCooldownTicks: 42,
-    reverseTicks: 58, recoverTicks: 24,
-    overtakeRange: 430, overtakeOffset: 140,
-    shortcutMaxRatio: 0.97, shortcutSpeedScale: 1,
-  },
-};
-
-/**
- * Pick the bot settings for a difficulty name.
- * @param {string} difficulty - 'easy', 'normal', 'hard' or 'perfect'.
- * @returns {object} The settings row.
- */
-function settingsFor(difficulty) {
-  return SETTINGS[difficulty] || SETTINGS.normal;
-}
 
 /**
  * Slow wander of the target lateral offset, so easier bots weave a
@@ -148,7 +103,14 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
   memory.lastThinkTick = ctx.tick;
   updateBias(memory, ctx, settings);
 
-  const profile = getSpeedProfile(track, pack, difficulty, {
+  const profileKey = [
+    difficulty,
+    Math.round(settings.cornerScale * 100),
+    Math.round(settings.brakeDecel),
+    Math.round(settings.accel),
+    Math.round(settings.speedUse * 100),
+  ].join(':');
+  const profile = getSpeedProfile(track, pack, profileKey, {
     cornerScale: settings.cornerScale,
     topSpeed: TOP_SPEED * settings.speedUse,
     brakeDecel: settings.brakeDecel,
@@ -195,6 +157,7 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
   let blockerLat = 0;
   for (const other of state.karts) {
     if (other.id === me.id || other.inShortcut) continue;
+    if ((other.level || 0) !== (me.level || 0)) continue;
     const otherDist = toPackDistance(pack, other.distAlong);
     const fwd = packForwardDistance(pack, myDist, otherDist);
     if (fwd < 35 || fwd > settings.overtakeRange || fwd >= blockerDist) continue;
@@ -227,6 +190,25 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
     memory.overtakeExtra = (memory.overtakeExtra || 0) * 0.5;
     extra += memory.overtakeExtra || 0;
     memory.overtakeFor = null;
+    // Defence: a rival closing from behind gets the inside of the next
+    // bend covered for a moment, so passes have to go the long way.
+    if (difficulty === 'hard' || difficulty === 'perfect' || difficulty === 'normal') {
+      let followerClose = false;
+      for (const other of state.karts) {
+        if (other.id === me.id || other.inShortcut) continue;
+        if ((other.level || 0) !== (me.level || 0)) continue;
+        const otherDist = toPackDistance(pack, other.distAlong);
+        const behind = packForwardDistance(pack, otherDist, myDist);
+        if (behind < 40 || behind > 260) continue;
+        const otherAt = lineAtDistance(track, pack, otherDist);
+        const otherLat = (other.x - otherAt.x) * otherAt.nx + (other.y - otherAt.y) * otherAt.ny;
+        if (Math.abs(otherLat - at.offset) < 190) followerClose = true;
+      }
+      if (followerClose) {
+        const insideSign = Math.sign(at.kappa) || Math.sign(at.offset) || 1;
+        extra += insideSign * (difficulty === 'normal' ? 55 : 85);
+      }
+    }
   }
   const totalLat = clamp(at.offset + extra, -limit, limit);
   const lateralExtra = totalLat - at.offset;
@@ -238,9 +220,10 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
   let padTarget = null;
   let padFwd = Infinity;
   for (const pad of pack.pads) {
-    if (pad.lineDist > 340) continue;
+    if ((pad.trackLevel || 0) !== (me.level || 0)) continue;
+    if (pad.lineDist > (settings.padAimDist || 340)) continue;
     const fwd = packForwardDistance(pack, myDist, pad.distAlong);
-    if (fwd < 330 && fwd > 0 && fwd < padFwd) {
+    if (fwd < (settings.padAimRange || 330) && fwd > 0 && fwd < padFwd) {
       padTarget = pad;
       padFwd = fwd;
     }
@@ -255,7 +238,7 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
   const lead = speed * (settings.delayTicks / 60) * 0.55;
   let targetSpeed = speedAtDistance(track, pack, profile, myDist + lead);
   if (me.finished) targetSpeed *= 0.88;
-  if (ctx.tick < (memory.recoverUntilTick || 0)) targetSpeed *= 0.74;
+  if (ctx.tick < (memory.recoverUntilTick || 0)) targetSpeed *= (settings.recoverSlow || 0.74);
   if (followSpeed !== null) targetSpeed = Math.min(targetSpeed, followSpeed);
   const headingDiff = Math.abs(wrapAngle(
     Math.atan2(memory.targetY - me.y, memory.targetX - me.x) - me.angle,
@@ -283,15 +266,17 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
         const levelCap = settings.driftLevelCap;
         let level = 0;
         let duration = 0;
+        const scale = typeof settings.driftDurationScale === 'number'
+          ? settings.driftDurationScale : 1;
         if (levelCap >= 3 && estimate >= 1.68) {
           level = 3;
-          duration = 1.84;
+          duration = Math.max(1.84, 1.84 * scale);
         } else if (levelCap >= 2 && estimate >= 1.1) {
           level = 2;
-          duration = 1.24;
+          duration = Math.max(1.24, 1.24 * scale);
         } else if (estimate >= 0.52) {
           level = 1;
-          duration = 0.64;
+          duration = Math.max(0.64, 0.64 * scale);
         }
         if (level > 0) {
           memory.driftPlan = {
@@ -316,13 +301,30 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
  * @returns {object} A partial input.
  */
 export function botInput(state, playerId, ctx) {
+  return botInputWith(state, playerId, ctx, null);
+}
+
+/**
+ * Produce one bot input with explicit settings overrides merged over
+ * the perfect-line base. The offline optimizer uses this to evaluate
+ * candidate driving from real simulated laps; the game itself passes
+ * null and lets the difficulty (plus the generated optimum) decide.
+ * @param {object} state - The game state.
+ * @param {string} playerId - The bot kart id.
+ * @param {object} ctx - The simulation context, with per-bot memory and rng.
+ * @param {?object} override - Settings fields to override, or null.
+ * @returns {object} A partial input.
+ */
+export function botInputWith(state, playerId, ctx, override) {
   const me = (state.karts || []).find((kart) => kart.id === playerId);
   if (!me) return { move: { x: 0, y: 0 } };
   const info = (ctx.players || []).find((player) => player.id === playerId);
   const difficulty = info && info.difficulty ? info.difficulty : 'normal';
-  const settings = settingsFor(difficulty);
+  const settings = override
+    ? settingsWithOverride(override)
+    : settingsFor(difficulty, state.trackId);
   const track = getTrack(state.trackId);
-  const pack = getLinePack(track);
+  const pack = getLinePack(track, settings.lineParams);
   const memory = ctx.memory || (ctx.memory = {});
   memory.difficulty = difficulty;
   if (typeof memory.bias !== 'number') memory.bias = 0;

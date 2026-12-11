@@ -81,6 +81,14 @@ export function drawMinimap(r, view, ctx, track, extras, now) {
     for (const shortcut of extras.shortcuts) {
       strokePoints(ctx2d, shortcut.points, shortcut.w * 1.7, surfaceColor(shortcut.surface), { alpha: 0.95 });
     }
+    // Raised sections read as a distinct band over the ground road:
+    // pale parapet with a dashed accent centre, so both levels of a
+    // crossing stay tellable apart at minimap size.
+    for (const segment of extras.elevatedSegments || []) {
+      strokePoints(ctx2d, segment.points, 500, palette.ink, { alpha: 0.9 });
+      strokePoints(ctx2d, segment.points, 420, theme.wallLight, { alpha: 0.95 });
+      strokePoints(ctx2d, segment.points, 90, palette.accent, { dash: [110, 70], alpha: 0.9 });
+    }
     const start = extras.start;
     strokePoints(ctx2d, [
       { x: start.x - start.nx * start.half * 0.62, y: start.y - start.ny * start.half * 0.62 },
@@ -97,6 +105,12 @@ export function drawMinimap(r, view, ctx, track, extras, now) {
       const isMine = Boolean(ctx && kart.id === ctx.myId);
       const dotX = toMapX(kart.x);
       const dotY = toMapY(kart.y);
+      const raised = Math.round(typeof kart.lvl === 'number' ? kart.lvl : 0) > 0;
+      if (raised) {
+        r.shape.circle(dotX, dotY, 11, {
+          fill: null, outline: palette.text, width: 3.5, alpha: 0.95,
+        });
+      }
       if (isMine) {
         const pulse = 0.75 + 0.25 * Math.sin(now * 4);
         r.shape.circle(dotX, dotY, 13, {

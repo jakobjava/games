@@ -6,7 +6,7 @@ import { palette, shade } from '../../gfx/palette.js';
 import { toonMaterial } from '../toon.js';
 import { toonMesh } from '../helpers.js';
 import { addShadow, boxMesh, cylMesh, propGroup, syncGroup } from './helpers3d.js';
-import { crateTexture } from './textures.js';
+import { crateTexture, streakTexture } from './textures.js';
 import { outline } from '../outlines.js';
 
 let sharedCrateTexture = null;
@@ -79,6 +79,21 @@ export function buildGlass3d(prop) {
   shine.rotation.z = 0.5;
   shine.raycast = () => undefined;
   group.add(shine);
+  // Diagonal streaks on both faces, as in the 2D glass.
+  const streaks = streakTexture();
+  if (streaks) {
+    for (const side of [-1, 1]) {
+      const faceMat = new THREE.MeshBasicMaterial({
+        map: streaks, transparent: true, opacity: 0.75,
+      });
+      faceMat.userData.propOwned = true;
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(prop.w * 0.96, panelH * 0.92), faceMat);
+      face.position.set(0, panelH / 2, side * ((prop.d || 0.16) / 2 + 0.015));
+      if (side < 0) face.rotation.y = Math.PI;
+      face.raycast = () => undefined;
+      group.add(face);
+    }
+  }
   for (const fy of [0.06, panelH - 0.04]) {
     const rail = boxMesh(prop.w + 0.08, 0.12, (prop.d || 0.16) + 0.1, shade(palette.ice, 0.25), { y: fy });
     group.add(rail);

@@ -115,14 +115,17 @@ function drawJumpPad(r, jump) {
  * @param {object} extras - The track extras.
  * @param {object} viewRect - The world rectangle being viewed.
  * @param {number} now - The render time in seconds.
+ * @param {number} [level] - Driving level to draw; omitted draws all.
  * @returns {void}
  */
-export function drawTrackDynamics(r, extras, viewRect, now) {
+export function drawTrackDynamics(r, extras, viewRect, now, level) {
   if (!r || !extras) return;
+  const onLevel = (item) => level === undefined || level === null
+    || (item.trackLevel || 0) === level;
   for (const pad of extras.pads) {
-    if (inView(viewRect, pad.x, pad.y, pad.r + 40)) drawBoostPad(r, pad, now);
+    if (onLevel(pad) && inView(viewRect, pad.x, pad.y, pad.r + 40)) drawBoostPad(r, pad, now);
   }
   for (const jump of extras.jumps) {
-    if (inView(viewRect, jump.x, jump.y, jump.r + 60)) drawJumpPad(r, jump);
+    if (onLevel(jump) && inView(viewRect, jump.x, jump.y, jump.r + 60)) drawJumpPad(r, jump);
   }
 }

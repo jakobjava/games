@@ -3,11 +3,21 @@ import { colorFor } from '../../../src/gfx/palette.js';
 import { sfx } from '../../../src/audio/sfx.js';
 import { kickAvatarBlaster } from './avatars.js';
 
+// One soft, low-to-mid sound per blaster, played well below the old levels
+// so minutes of eight-bot combat stay listenable; distant shots are scaled
+// quieter and duller again in playAt.
 const SHOT_SOUNDS = {
-  zapper: { name: 'putt', pitch: 1.5, volume: 0.75 },
-  boomer: { name: 'bigHit', pitch: 1.1, volume: 0.5 },
-  longshot: { name: 'whoosh', pitch: 0.8, volume: 0.85 },
-  pop: { name: 'putt', pitch: 1.15, volume: 0.85 },
+  zapper: { name: 'shootZapper', volume: 0.5 },
+  boomer: { name: 'shootBoomer', volume: 0.55 },
+  longshot: { name: 'shootLongshot', volume: 0.5 },
+  pop: { name: 'shootPop', volume: 0.5 },
+};
+
+const WEAPON_LABELS = {
+  zapper: 'Zapper',
+  boomer: 'Boomer',
+  longshot: 'Longshot',
+  pop: 'Pop pistol',
 };
 
 /**
@@ -34,26 +44,64 @@ export function colorOfPlayer(ctx, id, r) {
 
 /**
  * Play a sound scaled by distance from the camera and panned by the local
- * player's heading when known.
+ * player's heading when known. With opts.dull, distance also lowers the
+ * pitch (and with it every filter cutoff), so far shots sound muffled.
  * @param {string} name - The sfx sound name.
  * @param {number} x - Sound world x.
  * @param {number} z - Sound world z.
- * @param {object} [opts] - Base volume and pitch.
+ * @param {object} [opts] - Base volume, pitch and dull flag.
  * @returns {void}
  */
 function playAt(rig, name, x, z, opts = {}) {
   let volume = opts.volume === undefined ? 0.9 : opts.volume;
+  let pitch = opts.pitch || 1;
   let pan = 0;
   if (rig) {
     const dist = Math.hypot(x - rig.camX, z - rig.camZ);
-    volume *= clamp(1.15 - dist / 60, 0.1, 1);
+    volume *= clamp(1.15 - dist / 60, 0.08, 1);
+    if (opts.dull) {
+      pitch *= clamp(1.05 - dist / 75, 0.5, 1);
+    }
     if (rig.hasLocalPose && dist > 0.5) {
       const rightX = Math.cos(rig.localYaw);
       const rightZ = -Math.sin(rig.localYaw);
       pan = clamp(((x - rig.localX) * rightX + (z - rig.localZ) * rightZ) / dist * 0.8, -0.85, 0.85);
     }
   }
-  sfx.play(name, { volume: clamp(volume, 0, 1), pitch: opts.pitch || 1, pan });
+  sfx.play(name, { volume: clamp(volume, 0, 1), pitch, pan });
+}
+
+/**
+ * Play a quiet footstep for a nearby enemy, throttled across all enemies so
+ * a cluster of runners stays a soft patter instead of a drum solo.
+ * @param {?object} rig - The render rig, or null without a 3D layer.
+ * @param {number} x - Enemy world x.
+ * @param {number} z - Enemy world z.
+ * @returns {void}
+ */
+export function playFootstepAt(rig, x, z) {
+  if (!rig) {
+    return;
+  }
+  const dist = Math.hypot(x - rig.camX, z - rig.camZ);
+  if (dist > 16) {
+    return;
+  }
+  if (rig.time - (typeof rig.lastFootstepAt === 'number' ? rig.lastFootstepAt : -1) < 0.07) {
+    return;
+  }
+  let pan = 0;
+  if (rig.hasLocalPose && dist > 0.5) {
+    const rightX = Math.cos(rig.localYaw);
+    const rightZ = -Math.sin(rig.localYaw);
+    pan = clamp(((x - rig.localX) * rightX + (z - rig.localZ) * rightZ) / dist * 0.8, -0.85, 0.85);
+  }
+  const volume = clamp(1 - dist / 16, 0, 1) * 0.45;
+  if (volume < 0.03) {
+    return;
+  }
+  rig.lastFootstepAt = rig.time;
+  sfx.play('footstep', { volume, pitch: 1, pan });
 }
 
 /**
@@ -161,7 +209,17 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
     }
     const sound = SHOT_SOUNDS[data.weapon] || SHOT_SOUNDS.zapper;
     const from = data.from || {};
-    playAt(rig, sound.name, from.x || 0, from.z || 0, sound);
+    let pitch = sound.pitch || 1;
+    let volume = sound.volume;
+    if (data.weapon === 'longshot') {
+      const charge = clamp(typeof data.charge === 'number' ? data.charge : 1, 0, 1);
+      pitch *= 0.82 + charge * 0.23;
+      volume *= 0.65 + charge * 0.45;
+    }
+    // Slight per-shot pitch variation (the sfx layer detunes a little too),
+    // hashed from the shot so the client stays deterministic.
+    pitch *= 1 + Math.sin((from.x || 0) * 12.9 + (from.z || 0) * 78.2 + (rig ? rig.time * 43.7 : 0)) * 0.035;
+    playAt(rig, sound.name, from.x || 0, from.z || 0, { volume, pitch, dull: true });
     return;
   }
 
@@ -184,16 +242,24 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
       });
     }
     if (data.byId && data.byId === mine) {
-      hudState.hitmarkT = headshot ? 0.28 : 0.16;
+      hudState.hitmarkT = headshot ? 0.26 : 0.16;
       hudState.hitmarkHead = headshot;
-      sfx.play(headshot ? 'tick' : 'putt', {
-        volume: 0.9,
-        pitch: headshot ? 2.1 : 1.25,
-      });
+      hudState.hitmarkKo = false;
+      if (!Array.isArray(hudState.dmgNumbers)) {
+        hudState.dmgNumbers = [];
+      }
+      const shown = Math.round(data.damage || 0);
+      if (shown > 0) {
+        hudState.dmgNumbers.push({ value: shown, head: headshot, t: 0.7 });
+        if (hudState.dmgNumbers.length > 6) {
+          hudState.dmgNumbers.shift();
+        }
+      }
+      sfx.play(headshot ? 'headshotConfirm' : 'hitConfirm', { volume: 0.75 });
     }
     if (data.playerId === mine) {
       recordDamage(rig, hudState, data, ctx);
-      sfx.play('hit', { volume: 0.9, pitch: 0.8 });
+      sfx.play('hit', { volume: 0.5, pitch: 0.85 });
     }
     return;
   }
@@ -228,7 +294,27 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
         rig.shake = Math.min(0.7, rig.shake + 0.45);
       }
     }
-    playAt(rig, 'knockout', data.x || 0, data.z || 0, { volume: 0.9 });
+    if (data.playerId === mine) {
+      if (data.byId) {
+        const killer = infoFor(ctx, data.byId);
+        hudState.eliminated = {
+          name: data.byName || (killer ? killer.name : 'Someone'),
+          weapon: data.weapon || 'zapper',
+          label: WEAPON_LABELS[data.weapon] || 'a blaster',
+          hp: typeof data.remainingHp === 'number' ? data.remainingHp : null,
+          headshot: Boolean(data.headshot),
+        };
+      } else {
+        hudState.eliminated = { fall: true };
+      }
+    }
+    if (data.byId && data.byId === mine) {
+      hudState.hitmarkT = 0.45;
+      hudState.hitmarkHead = false;
+      hudState.hitmarkKo = true;
+      sfx.play('koConfirm', { volume: 0.8 });
+    }
+    playAt(rig, 'knockout', data.x || 0, data.z || 0, { volume: 0.75 });
     return;
   }
 
@@ -246,7 +332,7 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
       rig.effects.spawnRing(data.x || 0, data.y || 0, data.z || 0, 'success', 1.6);
     }
     if (data.playerId === mine) {
-      sfx.play('pickup', { volume: 0.9 });
+      sfx.play('pickup', { volume: 0.75 });
     }
     return;
   }
@@ -256,14 +342,22 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
       rig.effects.spawnRing(data.x || 0, data.y || 0, data.z || 0, colorOfPlayer(ctx, data.playerId, r), 2);
     }
     if (data.playerId === mine) {
-      sfx.play('go', { volume: 0.7, pitch: 1.2 });
+      hudState.eliminated = null;
+      sfx.play('go', { volume: 0.55, pitch: 1.1 });
     }
     return;
   }
 
   if (type === 'reload') {
     if (data.playerId === mine) {
-      sfx.play('click', { volume: 0.6, pitch: data.done ? 1.35 : 0.8 });
+      sfx.play(data.done ? 'reloadDone' : 'reloadStart', { volume: 0.55 });
+    }
+    return;
+  }
+
+  if (type === 'emptyClick') {
+    if (data.playerId === mine) {
+      sfx.play('emptyClick', { volume: 0.5 });
     }
     return;
   }
@@ -273,7 +367,7 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
       if (rig) {
         rig.viewmodel.triggerSwap();
       }
-      sfx.play('click', { volume: 0.6, pitch: 1.1 });
+      sfx.play('click', { volume: 0.45, pitch: 0.95 });
     }
     return;
   }
@@ -290,7 +384,7 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
       });
     }
     if (data.playerId === mine) {
-      sfx.play('whoosh', { volume: 0.7 });
+      sfx.play('whoosh', { volume: 0.45 });
     }
     return;
   }
@@ -312,7 +406,7 @@ export function handleBlasterEvent(rig, hudState, r, event, ctx) {
       }
     }
     if (data.playerId === mine) {
-      sfx.play('bounce', { volume: 0.8, pitch: 1.2 });
+      sfx.play('bounce', { volume: 0.6, pitch: 1.1 });
     }
   }
 }

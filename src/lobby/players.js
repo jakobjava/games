@@ -33,7 +33,7 @@ function avatarCanvas(participant, ready) {
  */
 export function playersPanel(model, callbacks) {
   const { lobby, participants, myId, isHost } = model;
-  const panel = element('section', 'panel lobby-panel');
+  const panel = element('section', 'panel lobby-panel players-panel');
   panel.appendChild(element('h2', 'panel-title', 'Players'));
   const mode = getActiveMode(lobby);
   const teamCount = getActiveTeamCount(lobby);
@@ -90,13 +90,8 @@ export function playersPanel(model, callbacks) {
         swatches.appendChild(swatch);
       }
       controls.appendChild(swatches);
-      const readyButton = button(
-        ready ? 'Ready' : 'Not ready',
-        ready ? 'btn ready-btn ready-on' : 'btn ready-btn',
-        () => callbacks.onToggleReady(),
-      );
-      readyButton.setAttribute('aria-pressed', ready ? 'true' : 'false');
-      controls.appendChild(readyButton);
+      // The Ready toggle itself lives in the always-visible lobby footer
+      // (see renderLobby), so it never scrolls away with this panel.
       row.appendChild(controls);
     }
     panel.appendChild(row);

@@ -1,7 +1,7 @@
 import { clamp, wrapAngle } from '../../src/engine/math.js';
 import { groundHeightAt } from '../../src/engine/world3d.js';
 import { mapById, getMapWorld } from './maps/index.js';
-import { MAIN_WEAPONS, WEAPONS } from './weapons.js';
+import { MAIN_WEAPONS, WEAPONS, moveFracForPlayer, recoilOffset } from './weapons.js';
 import {
   settingsFor, decideBot, pickRecoveryDirection, yawTo, worldToMove,
 } from './bot-nav.js';
@@ -109,9 +109,19 @@ export function botInput(state, playerId, ctx) {
     };
     perfectYaw = yawTo(me.pos, aimPoint);
     const horiz = Math.hypot(aimPoint.x - me.pos.x, aimPoint.z - me.pos.z) || 0.001;
-    desiredYaw = perfectYaw + (memory.aimErrYaw || 0);
+    // Pull against the fixed recoil climb by a difficulty-shaped amount,
+    // the way a player learns to compensate a burst.
+    const recoil = recoilOffset(
+      me.currentWeapon,
+      me.recoilIndex || 0,
+      moveFracForPlayer(me),
+      me.currentWeapon === 'longshot' ? (memory.chargeFracBot || 0.7) : 1,
+    );
+    const compensation = settings.recoilCompensation || 0;
+    desiredYaw = perfectYaw + (memory.aimErrYaw || 0) - recoil.x * compensation;
     desiredPitch = clamp(
-      Math.atan2(aimPoint.y - (me.pos.y + 1.55), horiz) + (memory.aimErrPitch || 0),
+      Math.atan2(aimPoint.y - (me.pos.y + 1.55), horiz) + (memory.aimErrPitch || 0)
+        - recoil.y * compensation,
       -1.5, 1.5,
     );
   } else {
@@ -150,6 +160,7 @@ export function botInput(state, playerId, ctx) {
         ? ctx.rng.range(0.35, 0.65)
         : (difficulty === 'hard' ? ctx.rng.range(0.85, 1) : ctx.rng.range(0.6, 0.95));
       memory.chargingBot = true;
+      memory.chargeFracBot = frac;
       memory.releaseTick = ctx.tick + Math.max(4, Math.round(frac * 48));
       down.primary = true;
       down.secondary = true;
@@ -255,12 +266,22 @@ export function botInput(state, playerId, ctx) {
 
   // Stuck against a wall while trying to move: sidestep along it (with a
   // hopeful jump) and repath via a detour point, instead of pushing forever.
-  const speedNow = Math.hypot(me.vel.x, me.vel.z);
-  if (memory.wantedMove && me.grounded && speedNow < 0.8) {
-    memory.stuckTicks = (memory.stuckTicks || 0) + 1;
-  } else if (speedNow >= 0.8 || !me.grounded) {
+  // Measure actual displacement since the last call: velocity stays high
+  // while pushing into a wall (the mover keeps the wish velocity), so a
+  // velocity check alone never notices being stuck.
+  if (typeof memory.stuckX !== 'number') {
+    memory.stuckX = me.pos.x;
+    memory.stuckZ = me.pos.z;
     memory.stuckTicks = 0;
   }
+  const travelled = Math.hypot(me.pos.x - memory.stuckX, me.pos.z - memory.stuckZ);
+  if (memory.wantedMove && me.grounded && travelled < 0.015) {
+    memory.stuckTicks = (memory.stuckTicks || 0) + 1;
+  } else {
+    memory.stuckTicks = 0;
+  }
+  memory.stuckX = me.pos.x;
+  memory.stuckZ = me.pos.z;
   if ((memory.stuckTicks || 0) > 25 && ctx.tick - (memory.lastRecoverTick || -1000) > 60) {
     const dir = pickRecoveryDirection(me, world, memory, ctx);
     memory.recoverDir = dir;

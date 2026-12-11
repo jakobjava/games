@@ -131,6 +131,25 @@ export function mirrorReflect(prop, vx, vy) {
 }
 
 /**
+ * Reflect a 3D horizontal velocity off a mirror wall (perfect reflection
+ * in the XZ plane, speed kept), for swept shells and balls.
+ * @param {object} prop - A mirror prop.
+ * @param {number} vx - Velocity x component.
+ * @param {number} vz - Velocity z component.
+ * @returns {?{x: number, z: number}} The reflected velocity, or null when
+ *   the prop is not a mirror wall.
+ */
+export function mirrorReflect3d(prop, vx, vz) {
+  if (!prop || prop.type !== 'mirror') {
+    return null;
+  }
+  const nx = -Math.sin(prop.angle || 0);
+  const nz = Math.cos(prop.angle || 0);
+  const vn = vx * nx + vz * nz;
+  return { x: vx - 2 * vn * nx, z: vz - 2 * vn * nz };
+}
+
+/**
  * Whether a pedestal currently holds an item ready to take.
  * @param {object} prop - The pedestal prop.
  * @returns {boolean} True when ready.
