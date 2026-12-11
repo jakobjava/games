@@ -14,9 +14,13 @@ import {
 import { drawJunkObject } from './objects-draw.js';
 
 /**
- * Draw a soft filler column below the lowest packed object, so a tall
+ * Draw the filler column below the lowest packed object, so a tall
  * tower whose lower objects are not in the snapshot still stands on
- * its platform instead of floating.
+ * its platform instead of floating. The column lines up with the
+ * lowest packed object (same centre and width), has a solid ink
+ * outline and stacked-slab seams, and runs down behind the
+ * platform slab, so it reads as the tower's own base rather than
+ * a hovering block.
  * @param {object} r - The renderer drawing kit.
  * @param {object} geom - The lane geometry.
  * @param {Array<object>} entries - The parsed lane objects.
@@ -25,6 +29,8 @@ import { drawJunkObject } from './objects-draw.js';
 function drawFillerColumn(r, geom, entries) {
   if (entries.length === 0) return;
   let lowestBottomY = Infinity;
+  let lowestCentreX = 0;
+  let lowestWidthPx = 0;
   const widths = [];
   for (const entry of entries) {
     let minY = Infinity;
@@ -35,21 +41,39 @@ function drawFillerColumn(r, geom, entries) {
       minX = Math.min(minX, pointX);
       maxX = Math.max(maxX, pointX);
     }
-    if (minY !== Infinity) lowestBottomY = Math.min(lowestBottomY, entry.y + minY);
+    if (minY !== Infinity && entry.y + minY < lowestBottomY) {
+      lowestBottomY = entry.y + minY;
+      lowestCentreX = entry.x + (minX + maxX) / 2;
+      lowestWidthPx = (maxX - minX) * geom.scale;
+    }
     if (maxX > minX) widths.push((maxX - minX) * geom.scale);
   }
   if (lowestBottomY === Infinity || widths.length === 0) return;
   const topY = geom.groundY - lowestBottomY * geom.scale;
-  const bottomY = Math.min(geom.groundY, HEIGHT);
+  const bottomY = Math.min(geom.groundY + 12, HEIGHT);
   if (bottomY - topY <= 26) return;
   widths.sort((first, second) => first - second);
   const typicalWidth = widths[Math.floor(widths.length * 0.6)] || widths[widths.length - 1];
-  const columnW = clamp(typicalWidth, 30, PLATFORM_METRES * geom.scale * 0.55);
-  r.shape.rect(geom.centreX - columnW / 2, topY - 4, columnW, bottomY - topY + 4, {
-    fill: alpha(r.palette.surface2, 0.45),
-    outline: alpha(r.palette.ink, 0.3),
-    width: 2,
+  const columnW = clamp(
+    lowestWidthPx > 0 ? lowestWidthPx : typicalWidth,
+    30,
+    PLATFORM_METRES * geom.scale * 0.55,
+  );
+  const columnX = geom.centreX + lowestCentreX * geom.scale - columnW / 2;
+  // Overlap the lowest object a little (objects draw over this) and
+  // run down behind the platform slab, so there is no seam or gap.
+  r.shape.rect(columnX, topY - 6, columnW, bottomY - topY + 6, {
+    fill: alpha(r.palette.surface2, 0.9),
+    outline: alpha(r.palette.ink, 0.85),
+    width: 3,
   });
+  const seamGap = Math.max(14, geom.scale * 0.75);
+  for (let seamY = topY + seamGap; seamY < bottomY - 4; seamY += seamGap) {
+    r.shape.line([
+      { x: columnX + 4, y: seamY },
+      { x: columnX + columnW - 4, y: seamY },
+    ], { outline: alpha(r.palette.ink, 0.35), width: 2 });
+  }
 }
 
 /**
