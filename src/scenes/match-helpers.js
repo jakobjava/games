@@ -151,7 +151,13 @@ export function processGameEvents(session, renderer, events) {
     const eventContext = renderContext(session);
     eventContext.dt = 1 / 60;
     for (const event of events) {
-      game.onEvent(renderer, event, eventContext);
+      // Event handlers are cosmetic (effects and sound): one throwing must
+      // never escape into the loop step and freeze the match.
+      try {
+        game.onEvent(renderer, event, eventContext);
+      } catch (error) {
+        console.warn('Game onEvent failed:', error);
+      }
     }
   }
   for (const event of events) {
