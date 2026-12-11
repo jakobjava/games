@@ -50,7 +50,8 @@ export default {
   controls: [
     { input: 'move', label: 'Drive' },
     { input: 'dash', label: 'Drift' },
-    { input: 'jump', label: 'Hop' },
+    { input: 'jump', label: 'Hop / trick' },
+    { input: 'ability', label: 'Use item' },
   ],
   showdown: true,
   ownTimer: true,

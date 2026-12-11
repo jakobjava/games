@@ -1,6 +1,7 @@
 import { clamp, round1, round2 } from '../../src/engine/math.js';
 import {
   CENTER_X, CENTER_Y, ROUND_LIMIT, advanceTiles, createTiles, isPointOverGround,
+  ringRadiusForCount, scheduleForRing, spawnRadiusForRing,
 } from './island.js';
 import { applyMovement } from './movement.js';
 import { LAST_HIT_WINDOW, resolveDashHits, updatePunchState } from './combat.js';
@@ -17,12 +18,13 @@ const FALL_KO_TIME = 0.5;
  * @param {object} info - The participant info from the simulation context.
  * @param {number} index - The participant index.
  * @param {number} count - The participant count.
+ * @param {number} ringRadius - The island ring radius for this round.
  * @returns {object} The player state.
  */
-function createPlayer(info, index, count) {
+function createPlayer(info, index, count, ringRadius) {
   const slot = typeof info.slot === 'number' ? info.slot : index;
   const angle = -Math.PI / 2 + (index * Math.PI * 2) / Math.max(1, count);
-  const radius = count <= 2 ? 180 : 220;
+  const radius = spawnRadiusForRing(ringRadius);
   const x = CENTER_X + Math.cos(angle) * radius;
   const y = CENTER_Y + Math.sin(angle) * radius;
   return {
@@ -132,12 +134,18 @@ export default {
    * @returns {object} The initial state.
    */
   setup(ctx) {
+    const ringRadius = ringRadiusForCount(ctx.players.length);
+    const schedule = scheduleForRing(ringRadius);
     return {
       time: 0,
-      players: ctx.players.map((info, index) => createPlayer(info, index, ctx.players.length)),
-      tiles: createTiles(),
-      nextCrackAt: 20,
-      nextSuddenAt: 80,
+      ringRadius,
+      schedule,
+      players: ctx.players.map(
+        (info, index) => createPlayer(info, index, ctx.players.length, ringRadius),
+      ),
+      tiles: createTiles(ringRadius),
+      nextCrackAt: schedule.firstCrackAt,
+      nextSuddenAt: schedule.suddenDeathAt,
       suddenStarted: false,
     };
   },
@@ -241,6 +249,8 @@ export default {
   view(state) {
     return {
       timeLeft: round1(Math.max(0, ROUND_LIMIT - state.time)),
+      // The ring radius follows from the tile count (see island.js), so
+      // the render can recover it without spending snapshot bytes.
       tiles: state.tiles.map((tile) => tile.state).join(''),
       players: state.players.map((player) => {
         const glovePhase = player.gloveDuration > 0 && player.gloveTimer > 0

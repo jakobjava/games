@@ -9,18 +9,15 @@
 
 import { palette, shade, teamColor } from '../../src/gfx/palette.js';
 import { clamp } from '../../src/engine/math.js';
-import {
-  GOAL_DEPTH, PITCH_BOTTOM, PITCH_LEFT, PITCH_RIGHT, PITCH_TOP,
-} from './pitch.js';
+import { pitchGeomOf } from './pitch.js';
 
-const REGION_X = -340;
-const REGION_Y = -270;
-const REGION_W = 2600;
-const REGION_H = 1620;
+// One fixed logical region covers the stands around every pitch size
+// (the large pitch plus its nets and six stand rows).
+const REGION_X = -420;
+const REGION_Y = -320;
+const REGION_W = 2760;
+const REGION_H = 1760;
 const CACHE_SCALE = 0.6;
-const GOAL_OUT = GOAL_DEPTH + 14;
-const OUTER_LEFT = PITCH_LEFT - GOAL_OUT;
-const OUTER_RIGHT = PITCH_RIGHT + GOAL_OUT;
 
 const TOP_ADS = [
   'Beans. Mostly harmless.',
@@ -34,6 +31,7 @@ const BOTTOM_ADS = [
 ];
 
 let crowdCache = null;
+let crowdCacheKey = null;
 let jumpers = [];
 let cheerStartedAt = -100;
 
@@ -105,13 +103,18 @@ function drawBean(ctx, x, y, color, headColor, size) {
 }
 
 /**
- * Build the cached crowd layer once: stand shapes plus every
- * spectator except the animated subset, in a fixed logical region.
+ * Build the cached crowd layer once per pitch size: stand shapes plus
+ * every spectator except the animated subset, in a fixed logical region.
  * @param {?object} doc - The canvas owner document from the renderer.
+ * @param {object} geom - The pitch geometry for this round.
  * @returns {?object} The cache canvas, or null when unavailable.
  */
-function buildCrowdCache(doc) {
-  if (crowdCache) {
+function buildCrowdCache(doc, geom) {
+  const goalOut = geom.goalDepth + 14;
+  const outerLeft = geom.left - goalOut;
+  const outerRight = geom.right + goalOut;
+  const cacheKey = `${geom.width}x${geom.height}`;
+  if (crowdCache && crowdCacheKey === cacheKey) {
     return crowdCache;
   }
   if (!doc || typeof doc.createElement !== 'function') {
@@ -164,62 +167,63 @@ function buildCrowdCache(doc) {
       ctx.fill();
     };
     band([
-      { x: -80, y: PITCH_TOP - 70 },
-      { x: OUTER_RIGHT + 80, y: PITCH_TOP - 70 },
-      { x: OUTER_RIGHT + 220, y: PITCH_TOP - 210 },
-      { x: -220, y: PITCH_TOP - 210 },
+      { x: outerLeft - 112, y: geom.top - 70 },
+      { x: outerRight + 80, y: geom.top - 70 },
+      { x: outerRight + 220, y: geom.top - 210 },
+      { x: outerLeft - 252, y: geom.top - 210 },
     ]);
     band([
-      { x: -80, y: PITCH_BOTTOM + 70 },
-      { x: OUTER_RIGHT + 80, y: PITCH_BOTTOM + 70 },
-      { x: OUTER_RIGHT + 220, y: PITCH_BOTTOM + 210 },
-      { x: -220, y: PITCH_BOTTOM + 210 },
+      { x: outerLeft - 112, y: geom.bottom + 70 },
+      { x: outerRight + 80, y: geom.bottom + 70 },
+      { x: outerRight + 220, y: geom.bottom + 210 },
+      { x: outerLeft - 252, y: geom.bottom + 210 },
     ]);
     band([
-      { x: OUTER_LEFT - 40, y: 40 },
-      { x: OUTER_LEFT - 40, y: PITCH_BOTTOM - 40 },
-      { x: OUTER_LEFT - 180, y: PITCH_BOTTOM + 100 },
-      { x: OUTER_LEFT - 180, y: -100 },
+      { x: outerLeft - 40, y: geom.top - 50 },
+      { x: outerLeft - 40, y: geom.bottom - 40 },
+      { x: outerLeft - 180, y: geom.bottom + 100 },
+      { x: outerLeft - 180, y: geom.top - 190 },
     ]);
     band([
-      { x: OUTER_RIGHT + 40, y: 40 },
-      { x: OUTER_RIGHT + 40, y: PITCH_BOTTOM - 40 },
-      { x: OUTER_RIGHT + 180, y: PITCH_BOTTOM + 100 },
-      { x: OUTER_RIGHT + 180, y: -100 },
+      { x: outerRight + 40, y: geom.top - 50 },
+      { x: outerRight + 40, y: geom.bottom - 40 },
+      { x: outerRight + 180, y: geom.bottom + 100 },
+      { x: outerRight + 180, y: geom.top - 190 },
     ]);
 
     ctx.strokeStyle = shade(palette.surface, 0.35);
     ctx.lineWidth = 2;
     for (let row = 0; row <= 6; row += 1) {
-      const yTop = PITCH_TOP - 86 - row * 24;
-      const yBottom = PITCH_BOTTOM + 86 + row * 24;
+      const yTop = geom.top - 86 - row * 24;
+      const yBottom = geom.bottom + 86 + row * 24;
       const spread = row * 20;
       ctx.beginPath();
-      ctx.moveTo(-60 - spread, yTop);
-      ctx.lineTo(OUTER_RIGHT + 60 + spread, yTop);
-      ctx.moveTo(-60 - spread, yBottom);
-      ctx.lineTo(OUTER_RIGHT + 60 + spread, yBottom);
+      ctx.moveTo(outerLeft - 92 - spread, yTop);
+      ctx.lineTo(outerRight + 60 + spread, yTop);
+      ctx.moveTo(outerLeft - 92 - spread, yBottom);
+      ctx.lineTo(outerRight + 60 + spread, yBottom);
       ctx.stroke();
     }
 
     for (let row = 0; row < 6; row += 1) {
-      const yTop = PITCH_TOP - 86 - row * 24;
-      const yBottom = PITCH_BOTTOM + 86 + row * 24;
+      const yTop = geom.top - 86 - row * 24;
+      const yBottom = geom.bottom + 86 + row * 24;
       const spread = row * 18;
-      for (let x = -40 - spread; x < OUTER_RIGHT + 40 + spread; x += 17) {
+      for (let x = outerLeft - 72 - spread; x < outerRight + 40 + spread; x += 17) {
         const jx = x + rng() * 6;
         if (rng() > 0.1) placeSeat(jx, yTop + (rng() - 0.5) * 4);
         if (rng() > 0.1) placeSeat(jx + 8, yBottom + (rng() - 0.5) * 4);
       }
-      const xLeft = OUTER_LEFT - 58 - row * 24;
-      const xRight = OUTER_RIGHT + 58 + row * 24;
-      for (let y = 30; y < PITCH_BOTTOM - 30; y += 17) {
+      const xLeft = outerLeft - 58 - row * 24;
+      const xRight = outerRight + 58 + row * 24;
+      for (let y = geom.top - 60; y < geom.bottom - 30; y += 17) {
         const jy = y + rng() * 6;
         if (rng() > 0.1) placeSeat(xLeft + (rng() - 0.5) * 4, jy);
         if (rng() > 0.1) placeSeat(xRight + (rng() - 0.5) * 4, jy + 8);
       }
     }
     crowdCache = canvas;
+    crowdCacheKey = cacheKey;
     return crowdCache;
   } catch {
     return null;
@@ -271,19 +275,23 @@ export function drawStadium(r, view, time) {
   if (!r || !r.shape) {
     return;
   }
+  const geom = pitchGeomOf(view && view.pitchGeom);
+  const goalOut = geom.goalDepth + 14;
+  const outerLeft = geom.left - goalOut;
+  const outerRight = geom.right + goalOut;
   const rect = r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.w)
     ? r.view
     : { x: 0, y: 0, w: 1920, h: 1080 };
   r.shape.rect(rect.x, rect.y, rect.w, rect.h, {
     fill: palette.surface, outline: null, width: 0,
   });
-  r.shape.roundRect(OUTER_LEFT - 52, PITCH_TOP - 46, OUTER_RIGHT - OUTER_LEFT + 104,
-    PITCH_BOTTOM - PITCH_TOP + 92, 28, {
+  r.shape.roundRect(outerLeft - 52, geom.top - 46, outerRight - outerLeft + 104,
+    geom.height + 92, 28, {
       fill: shade(palette.surface2, 0.3), outline: null, width: 0,
     });
 
   const doc = r.ctx && r.ctx.canvas ? r.ctx.canvas.ownerDocument : null;
-  const cache = buildCrowdCache(doc);
+  const cache = buildCrowdCache(doc, geom);
   if (cache && r.ctx && typeof r.ctx.drawImage === 'function') {
     r.ctx.drawImage(cache, REGION_X, REGION_Y, REGION_W, REGION_H);
   }
@@ -304,13 +312,14 @@ export function drawStadium(r, view, time) {
     }
   }
 
-  // Top boards sit either side of the score pill, with a clear
-  // 80 px gap on each side; bottom boards span the full width.
-  drawAdBoard(r, 170, 410, PITCH_TOP - 46, TOP_ADS[0], 0);
-  drawAdBoard(r, 1340, 410, PITCH_TOP - 46, TOP_ADS[1], 3);
-  const bottomW = 387;
+  // Top boards sit either side of the score pill; bottom boards span
+  // the pitch width at this size.
+  const topBoardW = Math.min(410, Math.max(180, geom.width * 0.24));
+  drawAdBoard(r, geom.left + 60, topBoardW, geom.top - 46, TOP_ADS[0], 0);
+  drawAdBoard(r, geom.right - 60 - topBoardW, topBoardW, geom.top - 46, TOP_ADS[1], 3);
+  const bottomW = (geom.width - 120 - 30) / BOTTOM_ADS.length;
   BOTTOM_ADS.forEach((text, index) => {
-    drawAdBoard(r, 170 + index * (bottomW + 10), bottomW, PITCH_BOTTOM + 8, text, index + 1);
+    drawAdBoard(r, geom.left + 60 + index * (bottomW + 10), bottomW, geom.bottom + 8, text, index + 1);
   });
 }
 
@@ -319,21 +328,23 @@ export function drawStadium(r, view, time) {
  * pitch so the poles stand on the lines.
  * @param {object} r - The renderer drawing kit.
  * @param {number} time - The render time in seconds.
+ * @param {object} [geom] - The pitch geometry (default the original).
  * @returns {void}
  */
-export function drawCornerFlags(r, time) {
+export function drawCornerFlags(r, time, geomInput) {
   if (!r || !r.shape) {
     return;
   }
+  const geom = pitchGeomOf(geomInput);
   const corners = [
-    { x: PITCH_LEFT, y: PITCH_TOP, team: 0, flagSide: 1 },
-    { x: PITCH_RIGHT, y: PITCH_TOP, team: 1, flagSide: -1 },
-    { x: PITCH_LEFT, y: PITCH_BOTTOM, team: 0, flagSide: 1 },
-    { x: PITCH_RIGHT, y: PITCH_BOTTOM, team: 1, flagSide: -1 },
+    { x: geom.left, y: geom.top, team: 0, flagSide: 1 },
+    { x: geom.right, y: geom.top, team: 1, flagSide: -1 },
+    { x: geom.left, y: geom.bottom, team: 0, flagSide: 1 },
+    { x: geom.right, y: geom.bottom, team: 1, flagSide: -1 },
   ];
   for (const corner of corners) {
     const sway = Math.sin((time || 0) * 3 + corner.x * 0.01 + corner.y * 0.01) * 2;
-    const topX = corner.x + (corner.x === PITCH_LEFT ? -9 : 9);
+    const topX = corner.x + (corner.x === geom.left ? -9 : 9);
     const topY = corner.y - 36;
     r.shape.line([
       { x: corner.x, y: corner.y + 4 },

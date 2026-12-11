@@ -53,7 +53,7 @@ export function stepPlay(state, inputs, ctx) {
 
   for (const player of state.players) {
     const grip = gripFactorFor(state.props, player.x, player.y);
-    const outcome = applyMovement(player, inputs[player.id], ctx.dt, { gripFactor: grip });
+    const outcome = applyMovement(player, inputs[player.id], ctx.dt, { gripFactor: grip, geom: state.pitchGeom });
     if (outcome.startedDash) {
       ctx.emit('dash', {
         playerId: player.id,
@@ -67,7 +67,7 @@ export function stepPlay(state, inputs, ctx) {
   resolveTackles(state, ctx);
   resolvePlayerPairs(state);
   for (const player of state.players) {
-    clampToPitch(player, PLAYER_R);
+    clampToPitch(player, PLAYER_R, state.pitchGeom);
   }
 
   executeKicks(state, inputs, ctx);
@@ -84,11 +84,11 @@ export function stepPlay(state, inputs, ctx) {
     return;
   }
   for (const player of state.players) {
-    clampToPitch(player, PLAYER_R);
+    clampToPitch(player, PLAYER_R, state.pitchGeom);
   }
   resolvePlayerPairs(state);
   for (const player of state.players) {
-    clampToPitch(player, PLAYER_R);
+    clampToPitch(player, PLAYER_R, state.pitchGeom);
   }
 }
 
@@ -114,19 +114,21 @@ export function stepSettle(state, inputs, ctx) {
   updateSettleEnd(state, ctx);
 }
 
-let cachedPredictPitchId = null;
+let cachedPredictPitchKey = null;
 let cachedPredictProps = null;
 
 /**
- * Props for prediction, rebuilt when the pitch changes.
+ * Props for prediction, rebuilt when the pitch or its size changes.
  * @param {string} pitchId - The pitch id from the view.
+ * @param {object} [geom] - The pitch geometry from the view.
  * @returns {Array<object>} The pitch props.
  */
-export function predictPropsFor(pitchId) {
-  if (cachedPredictPitchId !== pitchId || !cachedPredictProps) {
-    cachedPredictPitchId = pitchId;
+export function predictPropsFor(pitchId, geom) {
+  const key = `${pitchId || 'classic'}:${geom ? `${geom.width}x${geom.height}` : 'classic-size'}`;
+  if (cachedPredictPitchKey !== key || !cachedPredictProps) {
+    cachedPredictPitchKey = key;
     cachedPredictProps = createProps(
-      buildPitch(pitchId || 'classic').propDefs,
+      buildPitch(pitchId || 'classic', geom).propDefs,
       { dimension: '2d' },
     );
   }

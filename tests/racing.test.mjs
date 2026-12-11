@@ -3,17 +3,25 @@ import assert from 'node:assert/strict';
 import { createSimulation } from '../src/engine/sim.js';
 import racing from '../games/racing/game.js';
 import {
-  ACCELERATION, TOP_SPEED, driftBoostLevel, stepKart,
+  ACCELERATION, BOOST_DURATIONS, BOOST_SPEED_FACTORS, TOP_SPEED,
+  TRICK_TIME, driftBoostLevel, stepKart,
 } from '../games/racing/kart.js';
 import {
   SURFACES, forwardDistance, levelAtDistance, sampleAtDistance,
 } from '../games/racing/track.js';
-import { collideWalls, crossedGate, surfaceAt } from '../games/racing/track-query.js';
+import {
+  collideWalls, crossedGate, pointAlongShortcut, shortcutArcAtPoint, surfaceAt,
+} from '../games/racing/track-query.js';
+import { nearestOnTrack } from '../games/racing/track.js';
+import { createRng } from '../src/engine/rng.js';
+import { itemForPlace } from '../games/racing/mechanics.js';
 import { getTrack, tracks } from '../games/racing/tracks/index.js';
 import { getLinePack } from '../games/racing/bot-line.js';
 import { getSpeedProfile } from '../games/racing/bot-plan.js';
 import { BOT_OPTIMUM } from '../games/racing/bot-optimum.js';
-import { otherSoundPlan } from '../games/racing/render/effects.js';
+import {
+  createOtherSoundLimiter, decideOtherSound, otherSoundPlan,
+} from '../games/racing/render/effects.js';
 import { isUnderElevated } from '../games/racing/render/karts.js';
 import { formatLapTime } from '../games/racing/render/hud.js';
 import {
@@ -36,12 +44,12 @@ function makeInput(over = {}) {
     look: { yaw: 0, pitch: 0 },
     down: {
       primary: false, secondary: false, jump: Boolean(over.jump),
-      dash: Boolean(over.dash), ability: false, alt: false,
+      dash: Boolean(over.dash), ability: Boolean(over.ability), alt: false,
       crouch: false, reload: false,
     },
     pressed: {
       primary: false, secondary: false, jump: Boolean(over.jumpPressed),
-      dash: Boolean(over.dashPressed), ability: false, alt: false,
+      dash: Boolean(over.dashPressed), ability: Boolean(over.abilityPressed), alt: false,
       crouch: false, reload: false,
     },
   };
@@ -869,6 +877,392 @@ test('curb pattern follows arc length continuously around every track', async ()
     // at the start line instead of jumping at a section join.
     assert.equal(transitions % 2, 0, `${track.id} curb pattern does not wrap evenly (${transitions})`);
     assert.ok(transitions >= track.length / 70, `${track.id} curb blocks missing (${transitions})`);
+  }
+});
+
+test('walls slide at many angles on every track without sticking', () => {
+  let cases = 0;
+  for (const track of tracks) {
+    for (let s = 0; s < track.samples.length; s += 53) {
+      for (const side of [1, -1]) {
+        for (const angDeg of [0, 35, 70]) {
+          cases += 1;
+          const at = track.samples[s];
+          const ang = (angDeg * Math.PI) / 180;
+          const vn = Math.cos(ang);
+          const vt = Math.sin(ang);
+          const vx = (at.nx * side * vn + at.tx * vt) * 520;
+          const vy = (at.ny * side * vn + at.ty * vt) * 520;
+          const kart = fakeKart({
+            x: at.x + at.nx * side * (at.wall - 60),
+            y: at.y + at.ny * side * (at.wall - 60),
+            vx, vy,
+            angle: Math.atan2(vy, vx),
+            sampleIndex: s,
+          });
+          let path = 0;
+          let prevX = kart.x;
+          let prevY = kart.y;
+          let maxSpeedAfter = 0;
+          for (let tick = 0; tick < 90; tick += 1) {
+            const ahead = sampleAtDistance(track, at.dist + 450);
+            let diff = Math.atan2(ahead.y - kart.y, ahead.x - kart.x) - kart.angle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            const steer = Math.max(-1, Math.min(1, diff * 2.2));
+            stepKart(kart, makeInput({ move: { x: steer, y: -1 } }), DT, SURFACES.road);
+            collideWalls(track, kart, 26);
+            path += Math.hypot(kart.x - prevX, kart.y - prevY);
+            prevX = kart.x;
+            prevY = kart.y;
+            if (tick > 25) {
+              maxSpeedAfter = Math.max(maxSpeedAfter, Math.hypot(kart.vx, kart.vy));
+            }
+            if (typeof kart.sampleIndex === 'number') {
+              const nearest = nearestOnTrack(track, kart.x, kart.y, kart.sampleIndex);
+              kart.sampleIndex = nearest.index;
+            }
+          }
+          assert.ok(path >= 260,
+            `${track.id} sample ${s} side ${side} ${angDeg}deg travelled only ${Math.round(path)}px`);
+          assert.ok(maxSpeedAfter >= 170,
+            `${track.id} sample ${s} side ${side} ${angDeg}deg reached only ${Math.round(maxSpeedAfter)}px/s`);
+        }
+      }
+    }
+  }
+  assert.ok(cases > 400, `wall sweep covered ${cases} cases`);
+});
+
+test('drift boost pays the specified speed and duration per level', () => {
+  assert.deepEqual(BOOST_SPEED_FACTORS, [1, 1.15, 1.25, 1.4]);
+  assert.deepEqual(BOOST_DURATIONS, [0, 0.6, 0.9, 1.3]);
+  const kart = fakeKart({ vx: 560 });
+  const held = makeInput({ move: { x: 0.707, y: -0.707 }, dash: true });
+  for (let tick = 0; tick < 84; tick += 1) stepKart(kart, held, DT, SURFACES.road);
+  stepKart(kart, makeInput({ move: { x: 0, y: -1 } }), DT, SURFACES.road);
+  assert.equal(kart.boostLevel, 2, 'a 1.4 s drift should pay level 2');
+  let peak = 0;
+  for (let tick = 0; tick < 50; tick += 1) {
+    stepKart(kart, makeInput({ move: { x: 0, y: -1 } }), DT, SURFACES.road);
+    peak = Math.max(peak, Math.hypot(kart.vx, kart.vy));
+  }
+  assert.ok(peak >= TOP_SPEED * 1.12, `level 2 boost peak ${Math.round(peak)} should clearly pass top speed`);
+});
+
+test('a drifted corner is tighter and faster than a braked one', () => {
+  const corner = (mode) => {
+    const kart = fakeKart({ vx: 520 });
+    let path = 0;
+    let prevX = 0;
+    let prevY = 0;
+    for (let tick = 0; tick < 300; tick += 1) {
+      const turning = Math.abs(kart.angle) < Math.PI / 2;
+      let input;
+      if (mode === 'drift') {
+        input = turning
+          ? makeInput({ move: { x: 0.75, y: -0.66 }, dash: true })
+          : makeInput({ move: { x: 0, y: -1 } });
+      } else if (mode === 'brake') {
+        input = turning
+          ? makeInput({ move: { x: 0.75, y: 0.66 } })
+          : makeInput({ move: { x: 0, y: -1 } });
+      } else {
+        input = turning
+          ? makeInput({ move: { x: 0.75, y: -0.66 } })
+          : makeInput({ move: { x: 0, y: -1 } });
+      }
+      stepKart(kart, input, DT, SURFACES.road);
+      path += Math.hypot(kart.x - prevX, kart.y - prevY);
+      prevX = kart.x;
+      prevY = kart.y;
+      if (!turning) {
+        return { path, speed: Math.hypot(kart.vx, kart.vy), ticks: tick };
+      }
+    }
+    return { path, speed: Math.hypot(kart.vx, kart.vy), ticks: 300 };
+  };
+  const drift = corner('drift');
+  const brake = corner('brake');
+  const flat = corner('flat');
+  assert.ok(drift.path < flat.path * 0.8,
+    `drift radius path ${Math.round(drift.path)} vs flat ${Math.round(flat.path)}`);
+  assert.ok(drift.speed > brake.speed * 1.8,
+    `drift exit ${Math.round(drift.speed)} vs brake ${Math.round(brake.speed)}`);
+  assert.ok(drift.ticks < brake.ticks * 0.6,
+    `drift turn ${drift.ticks} ticks vs brake ${brake.ticks}`);
+});
+
+test('air tricks pay on landing when completed and fail when late', () => {
+  const runTrick = (pressTick) => {
+    const kart = fakeKart({ vx: 500 });
+    stepKart(kart, makeInput({ jumpPressed: true }), DT, SURFACES.road);
+    let outcome = null;
+    for (let tick = 0; tick < 60; tick += 1) {
+      const result = stepKart(kart, makeInput({ jumpPressed: tick === pressTick }), DT, SURFACES.road);
+      if (result.trickSuccess || result.trickFailed) outcome = result;
+    }
+    return { kart, outcome };
+  };
+  const early = runTrick(2);
+  assert.equal(early.outcome && early.outcome.trickSuccess, true, 'early trick should complete');
+  assert.equal(early.outcome.trickLevel, 1);
+  const late = runTrick(22);
+  assert.equal(late.outcome && late.outcome.trickFailed, true, 'late trick should fail on landing');
+  assert.equal(late.kart.boostTime, 0, 'a failed trick pays no boost');
+  assert.ok(TRICK_TIME <= 0.45, 'a trick must fit inside a hop');
+});
+
+test('8 bots for 60 s: other karts routine sounds stay near 2 per second', () => {
+  const players = Array.from({ length: 8 }, (_, index) => ({
+    id: `p${index + 1}`, name: `Bot ${index + 1}`, slot: index,
+    team: null, isBot: true, difficulty: 'hard',
+  }));
+  const sim = createSimulation(racing, {
+    players, teams: [], mode: 'ffa', seed: 42,
+    settings: { track: 'neon-city', laps: 3 },
+  });
+  const routine = new Set([
+    'boost', 'driftStart', 'bump', 'wallHit', 'propHit', 'teleport', 'explode',
+    'slipstream', 'itemPickup', 'itemUse', 'shieldHit', 'oilHit', 'shellHit', 'boostGate',
+  ]);
+  const limiter = createOtherSoundLimiter();
+  const localId = 'p1';
+  let rawOthers = 0;
+  let heard = 0;
+  for (let tick = 0; tick < 60 * 60; tick += 1) {
+    sim.step({});
+    const local = sim.state.karts.find((kart) => kart.id === localId);
+    const events = sim.drainEvents();
+    for (const event of events) {
+      if (!routine.has(event.type)) continue;
+      const data = event.data || {};
+      const owner = data.playerId || data.bodyId || data.ownerId;
+      if (owner === localId || data.victimId === localId) continue;
+      if (typeof data.x !== 'number' || typeof data.y !== 'number') continue;
+      rawOthers += 1;
+      const viewRect = {
+        x: local.x - 960, y: local.y - 540, w: 1920, h: 1080,
+      };
+      const plan = decideOtherSound({
+        x: data.x, y: data.y, baseVolume: 0.85, now: tick / 60,
+        local: { x: local.x, y: local.y }, viewRect, limiter,
+      });
+      if (plan) {
+        heard += 1;
+        assert.ok(plan.volume <= 0.18, `other sound volume ${plan.volume} too loud`);
+      }
+    }
+  }
+  assert.ok(rawOthers > 80, `simulation should be noisy, raw others were ${rawOthers}`);
+  assert.ok(heard <= 122, `local player would hear ${heard} other sounds in 60 s (about 2/s max)`);
+  assert.ok(heard < rawOthers / 2, `policy should filter most, heard ${heard} of ${rawOthers}`);
+});
+
+test('slipstream charges behind a rival and pays a boost', () => {
+  const sim = makeSim(2);
+  const track = getTrack('backyard-rally');
+  const at = sampleAtDistance(track, 1500);
+  const [leader, follower] = sim.state.karts;
+  for (const kart of [leader, follower]) {
+    kart.sampleIndex = at.index;
+    kart.distAlong = at.distAlong;
+    kart.angle = Math.atan2(at.ty, at.tx);
+  }
+  leader.x = at.x + at.tx * 150;
+  leader.y = at.y + at.ty * 150;
+  leader.vx = at.tx * 450;
+  leader.vy = at.ty * 450;
+  follower.x = at.x - at.tx * 60;
+  follower.y = at.y - at.ty * 60;
+  follower.vx = at.tx * 450;
+  follower.vy = at.ty * 450;
+  let slipped = false;
+  for (let tick = 0; tick < 150 && !slipped; tick += 1) {
+    sim.step({
+      p1: makeInput({ move: { x: 0, y: -1 } }),
+      p2: makeInput({ move: { x: 0, y: -1 } }),
+    });
+    for (const event of sim.drainEvents()) {
+      if (event.type === 'slipstream' && event.data.playerId === 'p2') slipped = true;
+    }
+    // Keep the pair locked in formation for the test.
+    leader.x = follower.x + Math.cos(follower.angle) * 210;
+    leader.y = follower.y + Math.sin(follower.angle) * 210;
+    leader.vx = follower.vx;
+    leader.vy = follower.vy;
+  }
+  assert.equal(slipped, true, 'drafting for 1 s should pay a slipstream boost');
+});
+
+test('item boxes hand out place-weighted items that all work', () => {
+  const rng = createRng('item-pools');
+  for (let i = 0; i < 200; i += 1) {
+    const leadItem = itemForPlace(rng, 1);
+    assert.ok(['shield', 'oil', 'boost'].includes(leadItem), `leader drew ${leadItem}`);
+    const backItem = itemForPlace(rng, 8);
+    assert.ok(['boost', 'shell', 'magnet'].includes(backItem), `last drew ${backItem}`);
+  }
+
+  const sim = makeSim(2);
+  const [p1, p2] = sim.state.karts;
+  const box = sim.state.itemBoxes[0];
+  assert.ok(box, 'track needs item boxes');
+  p1.x = box.x;
+  p1.y = box.y;
+  p1.hopTime = 0;
+  p1.item = null;
+  p1.place = 5;
+  sim.step({ p1: makeInput({}), p2: makeInput({}) });
+  sim.drainEvents();
+  assert.ok(typeof p1.item === 'string' && p1.item.length > 0, 'driving over a box should give an item');
+  // Park every box on a long respawn so later steps in this test
+  // only exercise the held item, not new pickups from the row.
+  for (const entry of sim.state.itemBoxes) entry.readyAt = 1e9;
+
+  // Boost item: sets a level 2 boost.
+  p1.item = 'boost';
+  p1.place = 4;
+  sim.step({ p1: makeInput({ abilityPressed: true }), p2: makeInput({}) });
+  sim.drainEvents();
+  assert.equal(p1.item, null, 'using the item should spend it');
+  assert.ok(p1.boostTime > 0.5, `boost item should run, boostTime ${p1.boostTime}`);
+
+  // Oil slick: drops, then spins a victim; a shield blocks it.
+  p1.item = 'oil';
+  sim.step({ p1: makeInput({ abilityPressed: true }), p2: makeInput({}) });
+  sim.drainEvents();
+  assert.equal(sim.state.oils.length, 1, 'oil item should drop a slick');
+  sim.state.oils[0].armAt = 0;
+  p2.x = sim.state.oils[0].x;
+  p2.y = sim.state.oils[0].y;
+  p2.spinTime = 0;
+  p2.shieldTime = 0;
+  p2.oilCd = 0;
+  p2.hopTime = 0;
+  let oilEvents = [];
+  for (let tick = 0; tick < 5; tick += 1) {
+    sim.step({ p1: makeInput({}), p2: makeInput({}) });
+    oilEvents.push(...sim.drainEvents());
+  }
+  assert.ok(p2.spinTime > 0, 'driving over oil should spin the kart');
+  assert.ok(oilEvents.some((event) => event.type === 'oilHit'));
+
+  // Shield: raised shield absorbs the next oil with no spin.
+  p1.item = 'oil';
+  sim.step({ p1: makeInput({ abilityPressed: true }), p2: makeInput({}) });
+  sim.drainEvents();
+  sim.state.oils[0].armAt = 0;
+  p2.x = sim.state.oils[0].x;
+  p2.y = sim.state.oils[0].y;
+  p2.spinTime = 0;
+  p2.shieldTime = 3;
+  p2.oilCd = 0;
+  for (let tick = 0; tick < 5; tick += 1) {
+    sim.step({ p1: makeInput({}), p2: makeInput({}) });
+    sim.drainEvents();
+  }
+  assert.equal(p2.spinTime, 0, 'a shield should block the oil spin');
+  assert.equal(p2.shieldTime, 0, 'the shield should be spent blocking');
+
+  // Shell: fires a shell that travels along the track.
+  p1.item = 'shell';
+  const shellDistBefore = p1.distAlong;
+  sim.step({ p1: makeInput({ abilityPressed: true }), p2: makeInput({}) });
+  sim.drainEvents();
+  assert.equal(sim.state.shells.length, 1, 'shell item should fire a shell');
+  const shellStart = sim.state.shells[0].distAlong;
+  assert.ok(shellStart > shellDistBefore, 'shell should start ahead of its owner');
+  for (let tick = 0; tick < 30; tick += 1) {
+    sim.step({ p1: makeInput({}), p2: makeInput({}) });
+    sim.drainEvents();
+  }
+  assert.equal(sim.state.shells.length, 1, 'shell should still be travelling');
+  assert.ok(sim.state.shells[0].distAlong > shellStart + 100, 'shell should advance along the track');
+
+  // Magnet: pulls the holder toward the kart ahead.
+  p1.item = 'magnet';
+  sim.step({ p1: makeInput({ abilityPressed: true }), p2: makeInput({}) });
+  sim.drainEvents();
+  assert.ok(p1.magnetTime > 0, 'magnet item should activate');
+  const track = getTrack('backyard-rally');
+  const at = sampleAtDistance(track, 2000);
+  p1.x = at.x;
+  p1.y = at.y;
+  p1.vx = at.tx * 200;
+  p1.vy = at.ty * 200;
+  p1.angle = Math.atan2(at.ty, at.tx);
+  p1.totalProgress = 1000;
+  p1.level = 0;
+  p2.x = at.x + at.tx * 420;
+  p2.y = at.y + at.ty * 420;
+  p2.vx = at.tx * 200;
+  p2.vy = at.ty * 200;
+  p2.totalProgress = 1420;
+  p2.level = 0;
+  p2.finished = false;
+  const gapBefore = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  for (let tick = 0; tick < 40; tick += 1) {
+    sim.step({ p1: makeInput({}), p2: makeInput({}) });
+    sim.drainEvents();
+    // Hold the leader in place so only the pull closes the gap.
+    p2.vx = at.tx * 200;
+    p2.vy = at.ty * 200;
+  }
+  const gapAfter = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  assert.ok(gapAfter < gapBefore - 30,
+    `magnet should pull closer: ${Math.round(gapBefore)} -> ${Math.round(gapAfter)}`);
+});
+
+test('a boost gate bounces unboosted karts and passes boosted ones', () => {
+  const run = (withBoost) => {
+    const sim = makeSim(1);
+    const track = getTrack('backyard-rally');
+    const shortcut = track.shortcuts[0];
+    assert.ok(typeof shortcut.boostGateArc === 'number', 'shortcut needs a boost gate');
+    const kart = sim.state.karts[0];
+    // Start 80 px before the gate: past the gate pad's reach, so
+    // the unboosted run really arrives at the gate unboosted.
+    const start = pointAlongShortcut(shortcut, shortcut.boostGateArc - 80);
+    kart.x = start.x;
+    kart.y = start.y;
+    kart.vx = start.tx * 500;
+    kart.vy = start.ty * 500;
+    kart.angle = Math.atan2(start.ty, start.tx);
+    kart.boostTime = withBoost ? 1 : 0;
+    kart.boostLevel = withBoost ? 2 : 0;
+    kart.inShortcut = false;
+    kart.cutId = null;
+    kart.cutArc = -1;
+    let gated = false;
+    for (let tick = 0; tick < 60; tick += 1) {
+      sim.step({ p1: makeInput({ move: { x: 0, y: -1 } }) });
+      for (const event of sim.drainEvents()) {
+        if (event.type === 'boostGate') gated = true;
+      }
+      if (withBoost) kart.boostTime = Math.max(kart.boostTime, 0.5);
+    }
+    return { kart, gated, shortcut };
+  };
+  const blocked = run(false);
+  assert.equal(blocked.gated, true, 'an unboosted kart should bounce off the gate');
+  const arcBlocked = shortcutArcAtPoint(blocked.shortcut, blocked.kart.x, blocked.kart.y);
+  assert.ok(arcBlocked < blocked.shortcut.boostGateArc,
+    `blocked kart ended past the gate at arc ${Math.round(arcBlocked)}`);
+  const passed = run(true);
+  assert.equal(passed.gated, false, 'a boosted kart should pass the gate');
+  const arcPassed = shortcutArcAtPoint(passed.shortcut, passed.kart.x, passed.kart.y);
+  assert.ok(arcPassed > passed.shortcut.boostGateArc,
+    `boosted kart ended before the gate at arc ${Math.round(arcPassed)}`);
+});
+
+test('every track has item box rows and a boost-gated shortcut', () => {
+  for (const track of tracks) {
+    assert.ok(track.itemBoxes.length >= 12, `${track.id} needs item box rows`);
+    assert.ok(track.shortcuts.some((shortcut) => typeof shortcut.boostGateArc === 'number'),
+      `${track.id} needs a boost-gated shortcut`);
+    assert.ok(track.pads.some((pad) => pad.id.endsWith('gate-pad')),
+      `${track.id} needs the gate boost pad`);
   }
 });
 

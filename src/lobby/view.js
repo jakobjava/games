@@ -7,7 +7,14 @@ import {
   setupRow,
 } from './dom.js';
 import { playersPanel } from './players.js';
-import { appendGameSections, buildGameCard } from './game-cards.js';
+import {
+  GAME_FILTERS,
+  appendGameSections,
+  buildGameCard,
+  buildSelectedGameDetail,
+  filterGamesForList,
+  normalizeGameFilter,
+} from './game-cards.js';
 import {
   effectiveFillTo, findGame, minimumPlayers, olympiadFilters, visibleGames,
 } from './state.js';
@@ -66,26 +73,45 @@ function attachGameListHint(wrap, list) {
 }
 
 /**
- * Build the scrollable game list for a setup panel: section headings
- * and cards inside a region that scrolls on its own, so the settings
- * and the footer never move when the list is taller than its panel.
+ * Build the scrollable game list for a setup panel: a label and the
+ * filter row on one header line, then section headings and compact
+ * cards inside a region that scrolls on its own, so the settings and
+ * the footer never move when the list is taller than its panel. The
+ * filter is a personal view choice; kept games (the selected game, or
+ * games already picked) stay visible whatever the filter says.
  * @param {Array<object>} listedGames - The games to list.
  * @param {Function} makeCard - Maps a game to its card element.
  * @param {string} [label] - An optional fixed label above the list.
+ * @param {object} [options] - Filter value, ids that must stay visible
+ *   and the filter change callback.
  * @returns {HTMLElement} The game list wrapper.
  */
-function buildGameList(listedGames, makeCard, label) {
+function buildGameList(listedGames, makeCard, label, options = {}) {
   const wrap = element('div', 'game-list-wrap');
+  const header = element('div', 'game-list-header');
   if (label) {
-    wrap.appendChild(element('span', 'setup-label game-list-label', label));
+    header.appendChild(element('span', 'setup-label game-list-label', label));
   }
+  const filter = normalizeGameFilter(options.filter);
+  const filterControl = segmented(
+    GAME_FILTERS, filter,
+    (value) => { if (options.onFilterChange) options.onFilterChange(value); },
+    false,
+  );
+  filterControl.classList.add('game-filter');
+  filterControl.setAttribute('aria-label', 'Filter games');
+  header.appendChild(filterControl);
+  wrap.appendChild(header);
   const list = element('div', 'game-list');
   list.setAttribute('aria-label', label || 'Games');
   list.tabIndex = 0;
+  const visible = filterGamesForList(listedGames, filter, options.keepIds);
   if (listedGames.length === 0) {
     list.appendChild(element('p', 'setup-hint', 'No games are available yet.'));
+  } else if (visible.length === 0) {
+    list.appendChild(element('p', 'setup-hint', 'No games match this filter.'));
   } else {
-    appendGameSections(list, listedGames, makeCard);
+    appendGameSections(list, visible, makeCard);
   }
   wrap.appendChild(list);
   attachGameListHint(wrap, list);
@@ -107,12 +133,20 @@ function quickSetup(parent, model, callbacks) {
     selected: game.id === lobby.quick.gameId,
     disabled: !editable,
     onSelect: (gameId) => callbacks.onSelectGame(gameId),
-  })));
+  }), 'Pick a game', {
+    filter: model.gameFilter,
+    keepIds: [lobby.quick.gameId],
+    onFilterChange: (filter) => {
+      if (callbacks.onGameFilter) callbacks.onGameFilter(filter);
+    },
+  }));
 
   const settings = element('div', 'setup-settings');
   parent.appendChild(settings);
   const game = findGame(listedGames, lobby.quick.gameId);
   if (!game) return settings;
+  const detail = buildSelectedGameDetail(game);
+  if (detail) settings.appendChild(detail);
   const modeOptions = (game.modes || []).map((mode) => ({
     value: mode,
     label: MODE_LABELS[mode] || mode,
@@ -296,7 +330,13 @@ function olympiadSetup(parent, model, callbacks) {
     card.classList.add('game-card-add');
     if (!usable) card.title = `Not for ${olympiad.type === 'teams' ? 'Teams' : 'Solo'} Olympiads`;
     return card;
-  }, 'Add a game'));
+  }, 'Add a game', {
+    filter: model.gameFilter,
+    keepIds: [...new Set(olympiad.pickedGames)],
+    onFilterChange: (filter) => {
+      if (callbacks.onGameFilter) callbacks.onGameFilter(filter);
+    },
+  }));
   return settings;
 }
 

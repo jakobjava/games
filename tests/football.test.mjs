@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createSimulation } from '../src/engine/sim.js';
 import { createRng } from '../src/engine/rng.js';
 import football from '../games/football/game.js';
+import { pitchGeomOf } from '../games/football/pitch.js';
 
 const DT = 1 / 60;
 
@@ -148,11 +149,20 @@ test('setup places mirrored formations and picks the honest pitch', () => {
   const sim = makeSim(2, { pitch: 'classic' });
   assert.equal(sim.state.pitchId, 'classic');
   assert.deepEqual(sim.state.props, []);
+  // Two players are 1v1 on the compact pitch: the formation spot is the
+  // original (875, 540) scaled from the centre into 1420x780.
+  assert.equal(sim.state.pitchGeom.tier, 'compact');
+  assert.equal(sim.state.pitchGeom.width, 1420);
+  assert.equal(sim.state.pitchGeom.height, 780);
+  assert.equal(sim.state.pitchGeom.goalWidth, 210);
+  // The view omits posts (snapshot budget); pitchGeomOf rebuilds them.
+  assert.equal(sim.view().pitchGeom.posts, undefined);
+  assert.deepEqual(pitchGeomOf(sim.view().pitchGeom), sim.state.pitchGeom);
   const [p1, p2] = sim.state.players;
   assert.equal(p1.role, 'forward');
-  assert.equal(p1.x, 875);
+  assert.ok(Math.abs(p1.x - 889) < 1e-6, `p1 x ${p1.x}`);
   assert.equal(p1.attackDir, 1);
-  assert.equal(p2.x, 1045);
+  assert.ok(Math.abs(p2.x - (960 * 2 - 889)) < 1e-6, `p2 x ${p2.x}`);
   assert.equal(p2.attackDir, -1);
   assert.equal(sim.state.ball.x, 960);
 
@@ -160,9 +170,45 @@ test('setup places mirrored formations and picks the honest pitch', () => {
   const types = bumper.state.props.map((prop) => prop.type);
   assert.equal(types.filter((type) => type === 'bumper').length, 6);
   assert.equal(types.filter((type) => type === 'boost').length, 4);
+  const geom = bumper.state.pitchGeom;
+  for (const prop of bumper.state.props) {
+    assert.ok(prop.x >= geom.left && prop.x <= geom.right, 'prop inside the pitch width');
+    assert.ok(prop.y >= geom.top && prop.y <= geom.bottom, 'prop inside the pitch height');
+  }
 
   const ice = makeSim(2, { pitch: 'ice' });
   assert.equal(ice.state.props[0].type, 'ice');
+  assert.equal(ice.state.props[0].w, geom.width);
+  assert.equal(ice.state.props[0].h, geom.height);
+});
+
+test('the pitch grows with the team size and goals scale with it', () => {
+  const tiers = new Map([
+    [4, ['compact', 1420, 780, 210]],
+    [6, ['medium', 1760, 940, 262]],
+    [8, ['large', 2200, 1120, 312]],
+  ]);
+  for (const [count, [tier, width, height, goalWidth]] of tiers) {
+    const sim = makeSim(count, { pitch: 'classic' });
+    const geom = sim.state.pitchGeom;
+    assert.equal(geom.tier, tier, `${count} players tier`);
+    assert.equal(geom.width, width, `${count} players width`);
+    assert.equal(geom.height, height, `${count} players height`);
+    assert.equal(geom.goalWidth, goalWidth, `${count} players goal width`);
+    assert.equal(geom.left, 960 - width / 2, 'pitch stays centred');
+    assert.equal(geom.top, 540 - height / 2, 'pitch stays centred');
+    assert.equal(geom.posts.length, 4);
+    assert.equal(geom.posts[0].x, geom.left);
+    assert.equal(geom.posts[2].x, geom.right);
+    for (const player of sim.state.players) {
+      assert.ok(player.homeX >= geom.left && player.homeX <= geom.right, 'formation inside');
+      assert.ok(player.homeY >= geom.top && player.homeY <= geom.bottom, 'formation inside');
+      assert.ok(player.x >= geom.left && player.y >= geom.top, 'spawn inside');
+    }
+    // Area per player stays in a narrow band across the sizes.
+    const perPlayer = (width * height) / count;
+    assert.ok(perPlayer > 260000 && perPlayer < 320000, `${count} players area per player ${perPlayer}`);
+  }
 });
 
 test('running into the ball dribbles it ahead', () => {
@@ -438,8 +484,9 @@ test('an own goal scores for the other team and credits nobody', () => {
 test('the ball bounces spin-free off a post', () => {
   const sim = makeSim(2, { pitch: 'classic' });
   parkPlayers(sim);
-  sim.state.ball.x = 1690;
-  sim.state.ball.y = 478;
+  const post = sim.state.pitchGeom.posts[2];
+  sim.state.ball.x = post.x - 120;
+  sim.state.ball.y = post.y + 58;
   sim.state.ball.vx = 520;
   sim.state.ball.vy = -250;
 
@@ -629,10 +676,11 @@ test('bots of every difficulty play finite ticks on the pitch', () => {
     sim.step({});
     events.push(...sim.drainEvents());
   }
+  const geom = sim.state.pitchGeom;
   for (const player of sim.state.players) {
     assert.ok(Number.isFinite(player.x) && Number.isFinite(player.y));
-    assert.ok(player.x >= 110 && player.x <= 1810, `x ${player.x}`);
-    assert.ok(player.y >= 90 && player.y <= 990, `y ${player.y}`);
+    assert.ok(player.x >= geom.left && player.x <= geom.right, `x ${player.x}`);
+    assert.ok(player.y >= geom.top && player.y <= geom.bottom, `y ${player.y}`);
   }
   assert.ok(Number.isFinite(sim.state.ball.x));
   assert.ok(events.some((event) => event.type === 'touch' || event.type === 'kick'));
@@ -683,8 +731,11 @@ test('ice lets the ball run much farther than classic grass', () => {
 test('a bumper prop bounces the ball back', () => {
   const sim = makeSim(2, { pitch: 'bumper' });
   parkPlayers(sim);
-  sim.state.ball.x = 700;
-  sim.state.ball.y = 305;
+  const bumper = sim.state.props.find((prop) => prop.type === 'bumper'
+    && Math.abs(prop.x - 960) < 1 && prop.y < 540);
+  assert.ok(bumper, 'expected the centre-top bumper');
+  sim.state.ball.x = bumper.x - bumper.r - 200;
+  sim.state.ball.y = bumper.y;
   sim.state.ball.vx = 520;
   sim.state.ball.vy = 0;
 

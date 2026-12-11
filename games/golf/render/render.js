@@ -53,11 +53,13 @@ export function renderGolf(r, view, ctx) {
   const prep = prepareHole(hole);
   const now = ctx && Number.isFinite(ctx.time) ? ctx.time : 0;
 
-  const canvas = courseCanvas(r, hole, prep);
+  const wideTee = Boolean(view.wideTee)
+    || (Array.isArray(view.balls) && view.balls.length >= 5);
+  const canvas = courseCanvas(r, hole, prep, wideTee);
   if (canvas) {
     r.ctx.drawImage(canvas, 0, 0, WIDTH, HEIGHT);
   } else {
-    paintCourse(r.ctx, hole, prep);
+    paintCourse(r.ctx, hole, prep, wideTee);
   }
 
   drawDynamicElements(r, hole, prep, now);

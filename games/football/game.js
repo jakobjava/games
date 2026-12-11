@@ -5,7 +5,9 @@
 
 import { round1, round2 } from '../../src/engine/math.js';
 import { createProps, propsView } from '../../src/props/index.js';
-import { buildPitch, formationFor, pickPitch } from './pitch.js';
+import {
+  buildPitch, formationFor, pickPitch, pitchGeomOf, pitchGeometryForTeamSize,
+} from './pitch.js';
 import { PLAYER_R, applyMovement } from './movement.js';
 import {
   ballSpeed, createBallState, stepBallPhysics,
@@ -98,7 +100,9 @@ export default {
   roundSeconds: ROUND_SECONDS,
   kind: 'skill',
   dimension: '2d',
-  camera: 'fixed',
+  // Compact and medium pitches are fitted whole; the large 4v4 pitch
+  // uses the follow camera in render.js (see the README).
+  camera: 'follow',
   controls: [
     { input: 'move', label: 'Move' },
     { input: 'aim', label: 'Aim' },
@@ -133,7 +137,6 @@ export default {
    */
   setup(ctx) {
     const pitchId = pickPitch(ctx.settings && ctx.settings.pitch, ctx.rng);
-    const pitch = buildPitch(pitchId);
     const teamIds = teamIdsFor(ctx);
     const teamNames = {};
     for (const team of (ctx.teams || []).slice(0, 2)) {
@@ -152,13 +155,16 @@ export default {
     for (const entry of roster) {
       counts[entry.teamId] = (counts[entry.teamId] || 0) + 1;
     }
+    const teamSize = Math.max(1, ...Object.values(counts));
+    const pitchGeom = pitchGeometryForTeamSize(teamSize);
+    const pitch = buildPitch(pitchId, pitchGeom);
     const memberIndex = {};
     const players = roster.map((entry) => {
       const index = memberIndex[entry.teamId] || 0;
       memberIndex[entry.teamId] = index + 1;
       const teamIndex = teamIds.indexOf(entry.teamId);
       const attackDir = teamIndex === 1 ? -1 : 1;
-      const spot = formationFor(counts[entry.teamId], index, attackDir);
+      const spot = formationFor(counts[entry.teamId], index, attackDir, pitchGeom);
       return createPlayerState(entry.info, entry.teamId, attackDir, spot);
     });
 
@@ -174,6 +180,7 @@ export default {
       overtimeUsed: false,
       overtimeTime: 0,
       pitchId,
+      pitchGeom,
       props: createProps(pitch.propDefs, { dimension: '2d' }),
       players,
       ball: createBallState(),
@@ -300,6 +307,8 @@ export default {
       timeLeft,
       golden: Boolean(state.golden),
       pitch: state.pitchId,
+      // Posts are omitted here and rebuilt by pitchGeomOf on clients.
+      pitchGeom: { ...pitchGeomOf(state.pitchGeom), posts: undefined },
       props: propsView(state.props),
       score: { ...(state.score || {}) },
       scores: {},
@@ -391,9 +400,9 @@ export default {
     if (typeof me.touchCd !== 'number') me.touchCd = 0;
     const down = input && input.down ? input.down : {};
     me.charging = down.primary === true && !(me.stunTime > 0);
-    const props = predictPropsFor(view && view.pitch);
+    const props = predictPropsFor(view && view.pitch, view && view.pitchGeom);
     const grip = gripFactorFor(props, me.x, me.y);
-    applyMovement(me, input, dt, { gripFactor: grip });
+    applyMovement(me, input, dt, { gripFactor: grip, geom: view && view.pitchGeom });
     if (me.dashEnded) {
       me.stunTime = Math.max(me.stunTime || 0, 0.6);
       me.dashEnded = false;

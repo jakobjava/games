@@ -5,10 +5,7 @@
 
 import { alpha, palette, shade, tint } from '../../../src/gfx/palette.js';
 import { createRng } from '../../../src/engine/rng.js';
-import {
-  ARENA_CORNER, ARENA_HEIGHT, ARENA_WIDTH, ARENA_X, ARENA_Y,
-  CENTER_X, CENTER_Y, getLayout,
-} from '../arena.js';
+import { arenaOf, getLayout } from '../arena.js';
 
 const WIDTH = 1920;
 const HEIGHT = 1080;
@@ -55,11 +52,13 @@ function roundRectPath(ctx, x, y, w, h, radius) {
  * Build the static decor for one layout: floor tufts, pebbles and flowers
  * kept clear of obstacles, plus per-obstacle speckle and ripple offsets.
  * @param {number} layoutIndex - The layout index.
+ * @param {object} arena - The arena rectangle for this round.
  * @returns {object} The decor data for the layout.
  */
-function buildDecor(layoutIndex) {
-  const rng = createRng(`fuse-arena-decor-${layoutIndex}`);
-  const obstacles = getLayout(layoutIndex).obstacles;
+function buildDecor(layoutIndex, arena) {
+  const rect = arenaOf(arena);
+  const rng = createRng(`fuse-arena-decor-${layoutIndex}-${rect.width}x${rect.height}`);
+  const obstacles = getLayout(layoutIndex, rect).obstacles;
   const clearOfObstacles = (x, y, margin) => obstacles.every((obstacle) => {
     const reach = obstacle.r + margin;
     return Math.hypot(x - obstacle.x, y - obstacle.y) >= reach;
@@ -69,8 +68,8 @@ function buildDecor(layoutIndex) {
   let tries = 0;
   while (tufts.length < 26 && tries < 300) {
     tries += 1;
-    const x = rng.range(ARENA_X + 70, ARENA_X + ARENA_WIDTH - 70);
-    const y = rng.range(ARENA_Y + 70, ARENA_Y + ARENA_HEIGHT - 70);
+    const x = rng.range(rect.x + 70, rect.x + rect.width - 70);
+    const y = rng.range(rect.y + 70, rect.y + rect.height - 70);
     if (!clearOfObstacles(x, y, 46)) {
       continue;
     }
@@ -92,8 +91,8 @@ function buildDecor(layoutIndex) {
   tries = 0;
   while (pebbles.length < 14 && tries < 200) {
     tries += 1;
-    const x = rng.range(ARENA_X + 80, ARENA_X + ARENA_WIDTH - 80);
-    const y = rng.range(ARENA_Y + 80, ARENA_Y + ARENA_HEIGHT - 80);
+    const x = rng.range(rect.x + 80, rect.x + rect.width - 80);
+    const y = rng.range(rect.y + 80, rect.y + rect.height - 80);
     if (!clearOfObstacles(x, y, 36)) {
       continue;
     }
@@ -104,8 +103,8 @@ function buildDecor(layoutIndex) {
   tries = 0;
   while (flowers.length < 8 && tries < 200) {
     tries += 1;
-    const x = rng.range(ARENA_X + 90, ARENA_X + ARENA_WIDTH - 90);
-    const y = rng.range(ARENA_Y + 90, ARENA_Y + ARENA_HEIGHT - 90);
+    const x = rng.range(rect.x + 90, rect.x + rect.width - 90);
+    const y = rng.range(rect.y + 90, rect.y + rect.height - 90);
     if (!clearOfObstacles(x, y, 44)) {
       continue;
     }
@@ -155,12 +154,15 @@ const decorCache = new Map();
 /**
  * Get the decor for a layout, building it once.
  * @param {number} layoutIndex - The layout index.
+ * @param {object} arena - The arena rectangle for this round.
  * @returns {object} The decor data.
  */
-function decorFor(layoutIndex) {
-  const key = Number.isInteger(layoutIndex) ? layoutIndex : 0;
+function decorFor(layoutIndex, arena) {
+  const rect = arenaOf(arena);
+  const index = Number.isInteger(layoutIndex) ? layoutIndex : 0;
+  const key = `${index}:${rect.width}x${rect.height}`;
   if (!decorCache.has(key)) {
-    decorCache.set(key, buildDecor(key));
+    decorCache.set(key, buildDecor(index, rect));
   }
   return decorCache.get(key);
 }
@@ -169,12 +171,14 @@ function decorFor(layoutIndex) {
  * Draw the night backdrop, platform and floor decor.
  * @param {object} r - The renderer drawing kit.
  * @param {object} decor - The layout decor.
+ * @param {object} arena - The arena rectangle for this round.
  * @returns {void}
  */
-function drawFloor(r, decor) {
+function drawFloor(r, decor, arena) {
   const ctx = r.ctx;
-  const rect = visibleRect(r);
-  r.shape.rect(rect.x, rect.y, rect.w, rect.h, { fill: palette.night, outline: null, width: 0 });
+  const rect = arenaOf(arena);
+  const view = visibleRect(r);
+  r.shape.rect(view.x, view.y, view.w, view.h, { fill: palette.night, outline: null, width: 0 });
 
   ctx.save();
   ctx.fillStyle = alpha(palette.text, 0.3);
@@ -190,28 +194,28 @@ function drawFloor(r, decor) {
   ctx.fillStyle = alpha(palette.ink, 0.4);
   ctx.beginPath();
   ctx.ellipse(
-    CENTER_X, CENTER_Y + 42,
-    ARENA_WIDTH / 2 + 30, ARENA_HEIGHT / 2 + 26,
+    rect.x + rect.width / 2, rect.y + rect.height / 2 + 42,
+    rect.width / 2 + 30, rect.height / 2 + 26,
     0, 0, Math.PI * 2,
   );
   ctx.fill();
   ctx.restore();
 
-  r.shape.roundRect(ARENA_X, ARENA_Y + 16, ARENA_WIDTH, ARENA_HEIGHT, ARENA_CORNER, {
+  r.shape.roundRect(rect.x, rect.y + 16, rect.width, rect.height, rect.corner, {
     fill: shade(palette.grass, 0.42), outline: null, width: 0,
   });
-  r.shape.roundRect(ARENA_X, ARENA_Y, ARENA_WIDTH, ARENA_HEIGHT, ARENA_CORNER, {
+  r.shape.roundRect(rect.x, rect.y, rect.width, rect.height, rect.corner, {
     fill: palette.grass, outline: null, width: 0,
   });
 
   // Quiet mowing bands, clipped to the rounded floor.
   ctx.save();
-  roundRectPath(ctx, ARENA_X, ARENA_Y, ARENA_WIDTH, ARENA_HEIGHT, ARENA_CORNER);
+  roundRectPath(ctx, rect.x, rect.y, rect.width, rect.height, rect.corner);
   ctx.clip();
   ctx.fillStyle = alpha(tint(palette.grass, 0.25), 0.16);
-  const bandWidth = ARENA_WIDTH / 8;
+  const bandWidth = rect.width / 8;
   for (let band = 1; band < 8; band += 2) {
-    ctx.fillRect(ARENA_X + band * bandWidth, ARENA_Y, bandWidth, ARENA_HEIGHT);
+    ctx.fillRect(rect.x + band * bandWidth, rect.y, bandWidth, rect.height);
   }
   // Pebble specks sit under the tufts and flowers.
   ctx.fillStyle = alpha(shade(palette.stone, 0.1), 0.5);
@@ -341,12 +345,14 @@ function drawBush(r, obstacle, decor) {
  * Draw the backdrop, arena floor and every obstacle of the layout.
  * @param {object} r - The renderer drawing kit.
  * @param {number} layoutIndex - The arena layout index.
+ * @param {object} [arena] - The arena rectangle for this round.
  * @returns {void}
  */
-export function drawArena(r, layoutIndex) {
-  const layout = getLayout(layoutIndex);
-  const decor = decorFor(layoutIndex);
-  drawFloor(r, decor);
+export function drawArena(r, layoutIndex, arena) {
+  const rect = arenaOf(arena);
+  const layout = getLayout(layoutIndex, rect);
+  const decor = decorFor(layoutIndex, rect);
+  drawFloor(r, decor, rect);
 
   for (const obstacle of layout.obstacles) {
     if (typeof r.shadow === 'function') {

@@ -70,7 +70,8 @@ function approachVelocity(player, desireX, desireY, maxDelta) {
  * @param {object} player - The player-like object to mutate.
  * @param {object} input - A full or partial input for this tick.
  * @param {number} dt - Tick length in seconds.
- * @param {object} [opts] - {gripFactor} surface grip scale, 0..1 (default 1).
+ * @param {object} [opts] - {gripFactor} surface grip scale, 0..1 (default 1),
+ *   {geom} the pitch geometry to clamp into (default the original pitch).
  * @returns {{startedDash: boolean, dashEnded: boolean}} What happened.
  */
 export function applyMovement(player, input, dt, opts = {}) {
@@ -115,7 +116,7 @@ export function applyMovement(player, input, dt, opts = {}) {
     player.vy *= decay;
     player.x += player.vx * dt;
     player.y += player.vy * dt;
-    clampToPitch(player, PLAYER_R);
+    clampToPitch(player, PLAYER_R, opts.geom);
     return result;
   }
 
@@ -175,7 +176,7 @@ export function applyMovement(player, input, dt, opts = {}) {
     player.dashActive = true;
     player.x += player.vx * dt;
     player.y += player.vy * dt;
-    clampToPitch(player, PLAYER_R);
+    clampToPitch(player, PLAYER_R, opts.geom);
     if (player.dashTime <= 0) {
       player.dashEnded = true;
       result.dashEnded = true;
@@ -191,6 +192,6 @@ export function applyMovement(player, input, dt, opts = {}) {
   approachVelocity(player, desireX, desireY, accel * dt);
   player.x += player.vx * dt;
   player.y += player.vy * dt;
-  clampToPitch(player, PLAYER_R);
+  clampToPitch(player, PLAYER_R, opts.geom);
   return result;
 }

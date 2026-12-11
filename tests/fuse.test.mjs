@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createSimulation } from '../src/engine/sim.js';
 import fuse from '../games/fuse/game.js';
 import {
-  CENTER_X, CENTER_Y, clampToArena, getLayout, getObstacles, layouts,
+  CENTER_X, CENTER_Y, arenaForCount, clampToArena, getLayout, getObstacles, layouts,
 } from '../games/fuse/arena.js';
 import {
   applyMovement, DASH_SPEED, MAX_SPEED, PLAYER_RADIUS,
@@ -62,14 +62,16 @@ function makeSim(count = 2, seed = 42) {
  * @param {number} wantY - Preferred y.
  * @param {number} minFromOthers - Minimum distance from points in others.
  * @param {Array<object>} others - Points to stay away from.
+ * @param {object} [arena] - The arena rectangle to search (default legacy).
  * @returns {{x: number, y: number}} A clear point.
  */
-function findClearPoint(layout, wantX, wantY, minFromOthers = 0, others = []) {
-  const obstacles = getObstacles(layout);
+function findClearPoint(layout, wantX, wantY, minFromOthers = 0, others = [], arena) {
+  const obstacles = getObstacles(layout, arena);
+  const rect = arena || arenaForCount(6);
   let best = null;
   let bestScore = -Infinity;
-  for (let x = 220; x <= 1700; x += 40) {
-    for (let y = 200; y <= 880; y += 40) {
+  for (let x = rect.x + 110; x <= rect.x + rect.width - 110; x += 40) {
+    for (let y = rect.y + 110; y <= rect.y + rect.height - 110; y += 40) {
       const clear = obstacles.every((obstacle) => {
         const reach = obstacle.r + PLAYER_RADIUS + 50;
         return Math.hypot(x - obstacle.x, y - obstacle.y) >= reach;
@@ -153,9 +155,11 @@ test('setup has a layout, clear spawns, hidden fuses and the right bomb count', 
     const sim = makeSim(count, 100 + count);
     const state = sim.state;
     assert.ok(state.layout >= 0 && state.layout < 3);
-    const obstacles = getObstacles(state.layout);
+    assert.deepEqual(state.arena, arenaForCount(count));
+    assert.deepEqual(sim.view().arena, arenaForCount(count));
+    const obstacles = getObstacles(state.layout, state.arena);
     for (const player of state.players) {
-      const clamped = clampToArena(player.x, player.y, PLAYER_RADIUS);
+      const clamped = clampToArena(player.x, player.y, PLAYER_RADIUS, state.arena);
       assert.ok(Math.abs(clamped.x - player.x) < 1e-9);
       assert.ok(Math.abs(clamped.y - player.y) < 1e-9);
       for (const obstacle of obstacles) {
@@ -180,6 +184,40 @@ test('layouts include a pond and a bush ring of clumps', () => {
   const ring = layouts().find((layout) => layout.obstacles.filter((obstacle) => obstacle.kind === 'bush').length >= 6);
   assert.ok(ring, 'expected a layout with a bush ring');
   assert.ok(layouts().some((layout) => layout.obstacles.every((obstacle) => obstacle.kind === 'pillar')));
+});
+
+test('the arena and its obstacles scale with the player count', () => {
+  const expected = new Map([[2, [1180, 660]], [4, [1440, 780]], [8, [1920, 1020]]]);
+  for (const [count, [width, height]] of expected) {
+    const arena = arenaForCount(count);
+    assert.equal(arena.width, width, `${count} players arena width`);
+    assert.equal(arena.height, height, `${count} players arena height`);
+    assert.equal(arena.x + arena.width / 2, CENTER_X, 'arena stays centred');
+    assert.equal(arena.y + arena.height / 2, CENTER_Y, 'arena stays centred');
+    // Obstacles scale into the arena and stay inside it.
+    for (const layout of layouts()) {
+      const obstacles = getObstacles(layouts().indexOf(layout), arena);
+      assert.equal(obstacles.length, layout.obstacles.length);
+      for (const obstacle of obstacles) {
+        assert.ok(obstacle.x - obstacle.r >= arena.x - 1, 'obstacle inside arena');
+        assert.ok(obstacle.x + obstacle.r <= arena.x + arena.width + 1, 'obstacle inside arena');
+        assert.ok(obstacle.y - obstacle.r >= arena.y - 1, 'obstacle inside arena');
+        assert.ok(obstacle.y + obstacle.r <= arena.y + arena.height + 1, 'obstacle inside arena');
+      }
+    }
+  }
+  // The centre pillar keeps its place but its radius follows the arena.
+  const small = getObstacles(0, arenaForCount(2))[0];
+  const large = getObstacles(0, arenaForCount(8))[0];
+  assert.equal(small.x, CENTER_X);
+  assert.ok(small.r < 54 && large.r > 54, `pillar radii ${small.r} and ${large.r}`);
+  // Area per player at 2, 4 and 8 stays within a factor of two.
+  const perPlayer = [2, 4, 8].map((count) => {
+    const arena = arenaForCount(count);
+    return (arena.width * arena.height) / count;
+  });
+  assert.ok(Math.max(...perPlayer) / Math.min(...perPlayer) < 2,
+    `area per player ${perPlayer.join(', ')}`);
 });
 
 test('view hides the fuse end, carries danger tiers and stays in budget', () => {
@@ -276,7 +314,7 @@ test('touching passes the bomb and freezes the new carrier', () => {
   const carrier = state.players.find((player) => player.id === bomb.carrierId);
   const target = state.players.find((player) => player.id !== carrier.id);
   const bystander = state.players.find((player) => player.id !== carrier.id && player.id !== target.id);
-  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y);
+  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y, 0, [], state.arena);
   place(carrier, spot.x, spot.y);
   place(target, spot.x + 40, spot.y);
   place(bystander, spot.x, spot.y + 400);
@@ -300,7 +338,7 @@ test('a pass emits a pass event toward the new carrier', () => {
   bomb.fuseEnd = sim.time + 20;
   const carrier = state.players.find((player) => player.id === bomb.carrierId);
   const target = state.players.find((player) => player.id !== carrier.id);
-  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y);
+  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y, 0, [], state.arena);
   place(carrier, spot.x, spot.y);
   place(target, spot.x + 40, spot.y);
   for (const player of state.players) {
@@ -323,7 +361,7 @@ test('the bomb cannot ping-pong straight back within 0.6 seconds', () => {
   bomb.fuseEnd = sim.time + 20;
   const first = state.players.find((player) => player.id === bomb.carrierId);
   const second = state.players.find((player) => player.id !== first.id);
-  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y);
+  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y, 0, [], state.arena);
   place(first, spot.x, spot.y);
   place(second, spot.x + 40, spot.y);
   sim.step({});
@@ -357,7 +395,7 @@ test('a blocked previous carrier does not stop a pass to a third player', () => 
   const first = state.players.find((player) => player.id === bomb.carrierId);
   const second = state.players.find((player) => player.id !== first.id);
   const third = state.players.find((player) => player.id !== first.id && player.id !== second.id);
-  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y);
+  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y, 0, [], state.arena);
   place(first, spot.x, spot.y);
   place(second, spot.x + 40, spot.y);
   place(third, spot.x + 400, spot.y + 300);
@@ -382,7 +420,7 @@ test('explosion knocks the carrier out, pushes neighbors and starts a break', ()
   const carrier = state.players.find((player) => player.id === bomb.carrierId);
   const near = state.players.find((player) => player.id !== carrier.id);
   const far = state.players.find((player) => player.id !== carrier.id && player.id !== near.id);
-  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y);
+  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y, 0, [], state.arena);
   place(carrier, spot.x, spot.y);
   place(near, spot.x + 100, spot.y);
   place(far, spot.x, spot.y + 400);
@@ -475,7 +513,7 @@ test('a last-second pass is late and earns bonus twice the count, capped', () =>
   const bomb = state.bombs[0];
   const carrier = state.players.find((player) => player.id === bomb.carrierId);
   const target = state.players.find((player) => player.id !== carrier.id);
-  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y);
+  const spot = findClearPoint(state.layout, CENTER_X, CENTER_Y, 0, [], state.arena);
   place(carrier, spot.x, spot.y);
   place(target, spot.x + 40, spot.y);
   for (const player of state.players) {
@@ -514,11 +552,11 @@ test('predictSelf matches step movement for the same inputs', () => {
   const state = sim.state;
   const me = state.players[0];
   const other = state.players[1];
-  const start = findClearPoint(state.layout, 700, 540);
+  const start = findClearPoint(state.layout, 700, 540, 0, [], state.arena);
   place(me, start.x, start.y);
   me.facing = 0;
   me.carrier = false;
-  const otherSpot = findClearPoint(state.layout, 1500, 300, 300, [{ x: start.x, y: start.y }]);
+  const otherSpot = findClearPoint(state.layout, 1500, 300, 300, [{ x: start.x, y: start.y }], state.arena);
   place(other, otherSpot.x, otherSpot.y);
   for (const bomb of state.bombs) {
     bomb.carrierId = null;
@@ -563,7 +601,7 @@ test('bots play a full round without leaving the arena', () => {
   const sim = createSimulation(fuse, { players, teams: [], mode: 'ffa', seed: 99 });
   let passes = 0;
   let explosions = 0;
-  const obstacles = getObstacles(sim.state.layout);
+  const obstacles = getObstacles(sim.state.layout, sim.state.arena);
   while (!sim.isOver() && sim.tick < 60 * 180) {
     sim.step({});
     for (const event of sim.drainEvents()) {
@@ -574,7 +612,7 @@ test('bots play a full round without leaving the arena', () => {
       if (player.out) {
         continue;
       }
-      const clamped = clampToArena(player.x, player.y, PLAYER_RADIUS);
+      const clamped = clampToArena(player.x, player.y, PLAYER_RADIUS, sim.state.arena);
       assert.ok(Math.abs(clamped.x - player.x) < 1e-6, 'bot left the arena');
       for (const obstacle of obstacles) {
         const dist = Math.hypot(player.x - obstacle.x, player.y - obstacle.y);

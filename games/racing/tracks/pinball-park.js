@@ -29,6 +29,7 @@ export const pinballParkTrack = {
     0.9495
   ],
   "elevated": [],
+  "itemBoxes": [0.1, 0.32, 0.55, 0.78],
   "points": [
     {
       "x": 2290,
@@ -243,6 +244,7 @@ export const pinballParkTrack = {
   "shortcuts": [
     {
       "id": "pinball-cut",
+      "boostGate": true,
       "w": 70,
       "runoff": 40,
       "surface": "dirt",

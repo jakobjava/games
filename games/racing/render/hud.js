@@ -9,6 +9,7 @@ import { sfx } from '../../../src/audio/sfx.js';
 import { BOOST_DURATIONS, DRIFT_BOOST_THRESHOLDS, driftBoostLevel } from '../kart.js';
 import { focusKart } from './karts.js';
 import { activeBanner, ordinal, showBanner } from './effects.js';
+import { ITEM_COLORS, ITEM_LABELS } from './pads.js';
 import { boostLevelColor } from './track.js';
 
 const lapMemory = { trackId: null, id: null, lap: 0 };
@@ -330,6 +331,10 @@ function drawBoostMeter(r, focus, now) {
     const duration = BOOST_DURATIONS[level] || 1;
     fraction = clamp((focus.b || 0) / duration, 0, 1);
     color = boostLevelColor(level);
+  } else if ((focus.ss || 0) > 0.02) {
+    // Slipstream charge: an ice bar that fills while drafting.
+    fraction = clamp(focus.ss, 0, 1);
+    color = palette.ice;
   }
   if (fraction > 0.01) {
     r.shape.roundRect(barX + 3, barY + 3, Math.max(12, (barW - 6) * fraction), barH - 6, 6, {
@@ -343,6 +348,58 @@ function drawBoostMeter(r, focus, now) {
       { x: tickX, y: barY + barH - 2 },
     ], { outline: palette.textMuted, width: 3, alpha: 0.55 });
   }
+  drawItemPanel(r, focus, panelX + panelW + 14, panelY, 196, panelH);
+}
+
+/**
+ * The item slot beside the boost meter: what is held, the key that
+ * uses it, or the shield/magnet timer already running.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} focus - The focus kart, or null.
+ * @param {number} x - Panel x.
+ * @param {number} y - Panel y.
+ * @param {number} width - Panel width.
+ * @param {number} height - Panel height.
+ * @returns {void}
+ */
+function drawItemPanel(r, focus, x, y, width, height) {
+  drawPanel(r, x, y, width, height);
+  const midY = y + height / 2 + 1;
+  const code = focus && typeof focus.it === 'string' ? focus.it : null;
+  if (code && ITEM_LABELS[code]) {
+    r.shape.roundRect(x + 16, midY - 13, 26, 26, 8, {
+      fill: ITEM_COLORS[code] || palette.accent, outline: palette.ink, width: 3,
+    });
+    r.text(ITEM_LABELS[code].charAt(0), x + 29, midY + 1, {
+      size: 17, font: 'display', weight: 700, align: 'center', baseline: 'middle',
+      color: palette.ink,
+    });
+    r.text(ITEM_LABELS[code], x + 52, midY, {
+      size: 21, weight: 800, align: 'left', baseline: 'middle', color: palette.text,
+      maxWidth: width - 96,
+    });
+    r.text('E', x + width - 16, midY + 1, {
+      size: 20, font: 'display', weight: 700, align: 'right', baseline: 'middle',
+      color: palette.accent,
+    });
+    return;
+  }
+  let label = 'No item';
+  let color = palette.textMuted;
+  if (focus && (focus.sh || 0) > 0) {
+    label = `Shield ${Math.ceil(focus.sh)}s`;
+    color = palette.p6;
+  } else if (focus && (focus.mg || 0) > 0) {
+    label = `Magnet ${Math.ceil(focus.mg)}s`;
+    color = palette.danger;
+  } else if (focus && (focus.ss || 0) > 0.02) {
+    label = 'Drafting';
+    color = palette.ice;
+  }
+  r.text(label, x + 18, midY, {
+    size: 21, weight: 800, align: 'left', baseline: 'middle', color,
+    maxWidth: width - 36,
+  });
 }
 
 /**

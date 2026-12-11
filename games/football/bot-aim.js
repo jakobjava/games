@@ -3,7 +3,7 @@
 
 import { clamp } from '../../src/engine/math.js';
 import {
-  CENTER_Y, GOAL_BOTTOM, GOAL_TOP, PITCH_LEFT, PITCH_RIGHT, clampPointToPitch,
+  CENTER_Y, clampPointToPitch, pitchGeomOf,
 } from './pitch.js';
 import { MAX_SPEED } from './movement.js';
 
@@ -46,13 +46,15 @@ export function distBetween(a, b) {
 
 /**
  * The goal a bot attacks or defends from its attack direction.
+ * @param {object} state - The game state, with its pitch geometry.
  * @param {number} attackDir - +1 attacking east, -1 attacking west.
  * @param {boolean} own - True for the defended goal.
  * @returns {{x: number, y: number}} The goal centre.
  */
-export function goalPoint(attackDir, own) {
+export function goalPoint(state, attackDir, own) {
+  const geom = pitchGeomOf(state && state.pitchGeom);
   const east = own ? attackDir < 0 : attackDir > 0;
-  return { x: east ? PITCH_RIGHT : PITCH_LEFT, y: CENTER_Y };
+  return { x: east ? geom.right : geom.left, y: CENTER_Y };
 }
 
 /**
@@ -76,6 +78,7 @@ export function predictedBallPoint(state, me, settings) {
     ball.x + ball.vx * effective,
     ball.y + ball.vy * effective,
     26,
+    state.pitchGeom,
   );
 }
 
@@ -141,11 +144,13 @@ export function bestPassTarget(state, me, settings) {
  * @returns {{x: number, y: number}} The corner aim point.
  */
 export function farCornerPoint(state, me) {
-  const goal = goalPoint(me.attackDir, false);
+  const geom = pitchGeomOf(state.pitchGeom);
+  const goal = goalPoint(state, me.attackDir, false);
   const beyond = goal.x + me.attackDir * 30;
+  const inset = geom.goalWidth * 0.125;
   const corners = [
-    { x: beyond, y: GOAL_TOP + 30 },
-    { x: beyond, y: GOAL_BOTTOM - 30 },
+    { x: beyond, y: geom.goalTop + inset },
+    { x: beyond, y: geom.goalBottom - inset },
   ];
   let keeper = null;
   let keeperDist = Infinity;

@@ -26,6 +26,7 @@ import {
   validateStart,
 } from '../lobby/state.js';
 import { renderLobby } from '../lobby/view.js';
+import { normalizeGameFilter } from '../lobby/game-cards.js';
 import {
   buildClientMatchParams, buildClientSceneParams, createSharedSceneWatcher,
 } from '../lobby/watcher.js';
@@ -105,6 +106,10 @@ export default {
       : createLobbyState(listedGames);
     let notice = '';
     let isHost = solo ? true : room.isHost;
+    // The game list filter is a personal view choice, kept here rather
+    // than in the shared lobby state so every player can browse the
+    // list without repainting everyone else's screen.
+    let gameFilter = 'all';
 
     /**
      * List the humans currently present.
@@ -170,6 +175,7 @@ export default {
         roomCode: room ? room.code : null,
         hostId: room ? room.hostId : myId,
         games: listedGames,
+        gameFilter,
         startReason: versionMismatch ? null : reason,
         versionMismatch,
         notice,
@@ -400,6 +406,15 @@ export default {
        */
       onSelectGame(gameId) {
         hostSetup((state) => setQuickGame(state, listedGames, gameId));
+      },
+      /**
+       * Set this player's game list filter (personal, not shared).
+       * @param {string} filter - The new filter ('all', 'simple', 'skill' or 'teams').
+       * @returns {void}
+       */
+      onGameFilter(filter) {
+        gameFilter = normalizeGameFilter(filter);
+        render();
       },
       /**
        * Set the quick play mode (host only).

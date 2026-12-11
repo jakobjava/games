@@ -5,9 +5,8 @@
 
 import { clamp, wrapAngle } from '../../src/engine/math.js';
 import {
-  CENTER_X, CENTER_Y, GOAL_BOTTOM, GOAL_TOP, PITCH_BOTTOM, PITCH_LEFT,
-  PITCH_RIGHT, PITCH_TOP, POSTS, POST_RADIUS, applyRoundedCorners,
-  netBoundsForSide,
+  CENTER_X, CENTER_Y, POST_RADIUS, applyRoundedCorners,
+  netBoundsForSide, pitchGeomOf,
 } from './pitch.js';
 import { MAX_SPEED, PLAYER_R } from './movement.js';
 
@@ -173,7 +172,7 @@ function noteBounce(state, ctx, impact, side) {
  */
 function collidePosts(state, ctx) {
   const ball = state.ball;
-  for (const post of POSTS) {
+  for (const post of pitchGeomOf(state.pitchGeom).posts) {
     const dx = ball.x - post.x;
     const dy = ball.y - post.y;
     const reach = BALL_R + POST_RADIUS;
@@ -207,8 +206,9 @@ function collidePosts(state, ctx) {
  */
 export function collideBallWalls(state, ctx) {
   const ball = state.ball;
+  const geom = pitchGeomOf(state.pitchGeom);
   if (ball.inNet) {
-    const bounds = netBoundsForSide(ball.inNet);
+    const bounds = netBoundsForSide(ball.inNet, geom);
     if (ball.x < bounds.minX + BALL_R) {
       ball.x = bounds.minX + BALL_R;
       if (ball.vx < 0) ball.vx = -ball.vx * 0.25;
@@ -228,15 +228,15 @@ export function collideBallWalls(state, ctx) {
     return null;
   }
 
-  if (ball.y < PITCH_TOP + BALL_R) {
-    ball.y = PITCH_TOP + BALL_R;
+  if (ball.y < geom.top + BALL_R) {
+    ball.y = geom.top + BALL_R;
     if (ball.vy < 0) {
       noteBounce(state, ctx, -ball.vy, 'top');
       ball.vy = -ball.vy * WALL_RESTITUTION;
     }
   }
-  if (ball.y > PITCH_BOTTOM - BALL_R) {
-    ball.y = PITCH_BOTTOM - BALL_R;
+  if (ball.y > geom.bottom - BALL_R) {
+    ball.y = geom.bottom - BALL_R;
     if (ball.vy > 0) {
       noteBounce(state, ctx, ball.vy, 'bottom');
       ball.vy = -ball.vy * WALL_RESTITUTION;
@@ -245,29 +245,29 @@ export function collideBallWalls(state, ctx) {
 
   const mouthOpen = state.phase === 'play' || state.phase === 'settle';
   const inMouth = mouthOpen
-    && ball.y > GOAL_TOP && ball.y < GOAL_BOTTOM;
-  if (ball.x < PITCH_LEFT + BALL_R && !inMouth) {
-    ball.x = PITCH_LEFT + BALL_R;
+    && ball.y > geom.goalTop && ball.y < geom.goalBottom;
+  if (ball.x < geom.left + BALL_R && !inMouth) {
+    ball.x = geom.left + BALL_R;
     if (ball.vx < 0) {
       noteBounce(state, ctx, -ball.vx, 'left');
       ball.vx = -ball.vx * WALL_RESTITUTION;
     }
   }
-  if (ball.x > PITCH_RIGHT - BALL_R && !inMouth) {
-    ball.x = PITCH_RIGHT - BALL_R;
+  if (ball.x > geom.right - BALL_R && !inMouth) {
+    ball.x = geom.right - BALL_R;
     if (ball.vx > 0) {
       noteBounce(state, ctx, ball.vx, 'right');
       ball.vx = -ball.vx * WALL_RESTITUTION;
     }
   }
 
-  applyRoundedCorners(ball, BALL_R);
+  applyRoundedCorners(ball, BALL_R, geom);
   collidePosts(state, ctx);
 
-  if (inMouth && ball.x < PITCH_LEFT) {
+  if (inMouth && ball.x < geom.left) {
     return 'left';
   }
-  if (inMouth && ball.x > PITCH_RIGHT) {
+  if (inMouth && ball.x > geom.right) {
     return 'right';
   }
   return null;

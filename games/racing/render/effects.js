@@ -6,15 +6,23 @@
 import { clamp } from '../../../src/engine/math.js';
 import { palette, tint } from '../../../src/gfx/palette.js';
 import { sfx } from '../../../src/audio/sfx.js';
+import { propSoundForEvent } from '../../../src/props/events.js';
 import { noteKartBump, noteKartWall } from './skids.js';
 import { boostLevelColor } from './track.js';
 
 const BANNER_LIFE = 2.8;
-const OTHER_SOUND_RANGE = 1500;
-const OTHER_SOUND_GAP = 0.34;
+// Other karts' routine sounds (boost pads and strips, drift starts,
+// bumps, prop hits) are the ones that turned into a constant clicking
+// chatter in an 8-kart race. House policy: they play only when that
+// kart is near you AND on your screen, quietly, and through one
+// shared limiter that allows at most about 2 such sounds per second
+// in total, no matter how many rivals are making noise.
+const OTHER_SOUND_RANGE = 950;
+const OTHER_SOUND_GAP = 0.5;
 let effectNow = 0;
 const banner = { text: '', sub: '', color: palette.accent, born: -99 };
 let localKartPos = null;
+let localViewRect = null;
 let lastOtherAt = -99;
 let lastPlace = null;
 let lastPlaceKartId = null;
@@ -102,11 +110,26 @@ export function noteLocalKart(x, y) {
 }
 
 /**
+ * Remember the visible world rectangle, so other karts' routine
+ * sounds can require the source to be on screen, not just near.
+ * @param {?object} rect - Visible rectangle {x, y, w, h}, or null.
+ * @returns {void}
+ */
+export function noteViewRect(rect) {
+  localViewRect = rect && Number.isFinite(rect.x) && Number.isFinite(rect.y)
+    && Number.isFinite(rect.w) && Number.isFinite(rect.h)
+    ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h }
+    : null;
+}
+
+/**
  * Forget the local-kart position and the sound memories (new race).
  * @returns {void}
  */
 export function resetSoundMemory() {
   localKartPos = null;
+  localViewRect = null;
+  sharedOtherLimiter.lastAt = -Infinity;
   lastOtherAt = -99;
   lastPlace = null;
   lastPlaceKartId = null;
@@ -116,20 +139,71 @@ export function resetSoundMemory() {
 /**
  * Sound options for another kart's routine action heard from a
  * distance: much quieter than the same sound for your own kart, panned
- * toward the other kart, and silent beyond earshot.
+ * toward the other kart, and silent beyond earshot or off screen.
  * @param {number} distance - Distance to the other kart in px.
  * @param {number} baseVolume - Volume of the sound for your own kart.
  * @param {number} dx - Signed x offset to the other kart, for pan.
+ * @param {boolean} [onScreen] - False when the source is off screen.
  * @returns {?object} Play options, or null when out of earshot.
  */
-export function otherSoundPlan(distance, baseVolume, dx) {
+export function otherSoundPlan(distance, baseVolume, dx, onScreen) {
+  if (onScreen === false) return null;
   if (typeof distance !== 'number' || !Number.isFinite(distance)
     || distance < 0 || distance >= OTHER_SOUND_RANGE) return null;
   const falloff = clamp(1 - distance / OTHER_SOUND_RANGE, 0, 1);
   const base = clamp(typeof baseVolume === 'number' ? baseVolume : 0.5, 0, 1);
-  const volume = Math.min(0.26, base * 0.35) * (0.3 + 0.7 * falloff);
+  const volume = Math.min(0.18, base * 0.3) * (0.3 + 0.7 * falloff);
   if (volume <= 0.001) return null;
   return { volume, pan: clamp((typeof dx === 'number' ? dx : 0) / 900, -1, 1) };
+}
+
+/**
+ * Create the shared limiter for other karts' routine sounds: at most
+ * one sound per gap, across every rival and every sound name.
+ * @param {number} [minGapSeconds] - Minimum seconds between sounds.
+ * @returns {{lastAt: number, tryAcquire: Function}} The limiter.
+ */
+export function createOtherSoundLimiter(minGapSeconds) {
+  const gap = typeof minGapSeconds === 'number' && minGapSeconds > 0
+    ? minGapSeconds : OTHER_SOUND_GAP;
+  return {
+    lastAt: -Infinity,
+    tryAcquire(now) {
+      const at = typeof now === 'number' && Number.isFinite(now) ? now : 0;
+      if (at - this.lastAt < gap) return false;
+      this.lastAt = at;
+      return true;
+    },
+  };
+}
+
+const sharedOtherLimiter = createOtherSoundLimiter();
+
+/**
+ * Decide whether another kart's routine sound may play from a
+ * listener's position: the source must be near and on screen, and
+ * the shared limiter must have a slot. This is the one policy used
+ * both live (playRoutine) and by the sound-count test.
+ * @param {object} query - {x, y, baseVolume, now, local, viewRect, limiter, dx}.
+ * @returns {?object} Play options (volume and pan), or null to stay quiet.
+ */
+export function decideOtherSound(query) {
+  if (!query || !query.local
+    || typeof query.x !== 'number' || typeof query.y !== 'number'
+    || !Number.isFinite(query.x) || !Number.isFinite(query.y)) return null;
+  const dx = query.x - query.local.x;
+  const distance = Math.hypot(dx, query.y - query.local.y);
+  let onScreen = distance <= OTHER_SOUND_RANGE;
+  const rect = query.viewRect;
+  if (rect && Number.isFinite(rect.x) && Number.isFinite(rect.w)) {
+    onScreen = query.x >= rect.x && query.x <= rect.x + rect.w
+      && query.y >= rect.y && query.y <= rect.y + rect.h;
+  }
+  const plan = otherSoundPlan(distance, query.baseVolume, dx, onScreen);
+  if (!plan) return null;
+  const limiter = query.limiter || sharedOtherLimiter;
+  if (!limiter.tryAcquire(typeof query.now === 'number' ? query.now : 0)) return null;
+  return plan;
 }
 
 /**
@@ -144,12 +218,11 @@ function playRoutine(name, opts) {
   if (opts.mine) {
     return sfx.play(name, { volume: opts.volume, pitch: opts.pitch || 1 });
   }
-  if (!localKartPos || typeof opts.x !== 'number' || typeof opts.y !== 'number') return false;
-  const dx = opts.x - localKartPos.x;
-  const distance = Math.hypot(dx, opts.y - localKartPos.y);
-  const plan = otherSoundPlan(distance, opts.volume, dx);
+  const plan = decideOtherSound({
+    x: opts.x, y: opts.y, baseVolume: opts.volume, now: effectNow,
+    local: localKartPos, viewRect: localViewRect, limiter: sharedOtherLimiter,
+  });
   if (!plan) return false;
-  if (effectNow - lastOtherAt < OTHER_SOUND_GAP) return false;
   lastOtherAt = effectNow;
   return sfx.play(name, {
     volume: plan.volume, pan: plan.pan, pitch: opts.pitch || 1,
@@ -197,7 +270,8 @@ export function onRaceEvent(r, event, ctx) {
   if (!r || !event || typeof event.type !== 'string') return;
   const data = event.data && typeof event.data === 'object' ? event.data : {};
   const myId = ctx && ctx.myId;
-  const mine = data.playerId === myId || data.otherId === myId || data.bodyId === myId;
+  const mine = data.playerId === myId || data.otherId === myId || data.bodyId === myId
+    || data.victimId === myId || data.ownerId === myId;
   const burst = (x, y, opts) => {
     if (r.particles && typeof r.particles.burst === 'function'
       && typeof x === 'number' && typeof y === 'number') {
@@ -272,6 +346,11 @@ export function onRaceEvent(r, event, ctx) {
     });
     if (data.bodyId) noteKartBump(data.bodyId, effectNow);
   } else if (event.type === 'propHit') {
+    // Every props-library hit goes through the same policy (own kart
+    // full voice, rivals near and on screen through the shared
+    // limiter), including kinds this game does not special-case:
+    // jump-pad launches (propLaunch), mirrors, crates and glass take
+    // the name the library suggests in propSoundForEvent.
     if (data.kind === 'fuse') {
       playRoutine('propFuse', { mine, x: data.x, y: data.y, volume: 0.5 });
     } else if (data.kind === 'bumper') {
@@ -280,7 +359,80 @@ export function onRaceEvent(r, event, ctx) {
     } else if (data.kind === 'spinner') {
       playRoutine('propClunk', { mine, x: data.x, y: data.y, volume: 0.6 });
       if (data.bodyId) noteKartBump(data.bodyId, effectNow);
+    } else if (data.kind === 'jump') {
+      playRoutine('propLaunch', { mine, x: data.x, y: data.y, volume: 0.7 });
+      burst(data.x, data.y, {
+        count: 8, colors: [palette.props.movement, palette.text],
+        shape: 'spark', speed: [120, 300], size: [4, 7], life: [0.25, 0.45],
+      });
+    } else {
+      const name = propSoundForEvent(event);
+      if (name) playRoutine(name, { mine, x: data.x, y: data.y, volume: 0.6 });
     }
+  } else if (event.type === 'slipstream') {
+    playRoutine('whoosh', {
+      mine, x: data.x, y: data.y, volume: 0.55, pitch: 1.35,
+    });
+    burst(data.x, data.y, {
+      count: 8, colors: [palette.ice, palette.text], shape: 'spark',
+      speed: [180, 380], size: [4, 7], life: [0.25, 0.45],
+    });
+  } else if (event.type === 'trick') {
+    if (data.ok) {
+      playRoutine('pickup', {
+        mine, x: data.x, y: data.y, volume: 0.55, pitch: 1.18,
+      });
+      burst(data.x, data.y, {
+        count: 10, colors: [palette.accent, palette.text], shape: 'star',
+        speed: [150, 330], size: [4, 8], life: [0.3, 0.5],
+      });
+    }
+  } else if (event.type === 'itemPickup') {
+    playRoutine('pickup', { mine, x: data.x, y: data.y, volume: 0.6, pitch: 1.1 });
+  } else if (event.type === 'itemUse') {
+    // Boost items already whoosh through their boost event.
+    if (data.item === 'boost') return;
+    const sounds = {
+      shield: 'bounce', oil: 'putt', shell: 'shootPop', magnet: 'propTeleport',
+    };
+    const name = sounds[data.item] || 'whoosh';
+    playRoutine(name, {
+      mine, x: data.x, y: data.y, volume: 0.6,
+      pitch: data.item === 'magnet' ? 0.75 : 1,
+    });
+  } else if (event.type === 'shieldHit') {
+    playRoutine('bounce', {
+      mine, x: data.x, y: data.y, volume: 0.7, pitch: 1.3,
+    });
+    burst(data.x, data.y, {
+      count: 12, colors: [palette.p6, palette.text], shape: 'spark',
+      speed: [150, 340], size: [4, 8], life: [0.25, 0.45],
+    });
+  } else if (event.type === 'oilHit') {
+    playRoutine('whoosh', {
+      mine, x: data.x, y: data.y, volume: 0.7, pitch: 0.5,
+    });
+    burst(data.x, data.y, {
+      count: 10, colors: [palette.ink, palette.stone], shape: 'circle',
+      speed: [100, 260], size: [5, 9], life: [0.3, 0.5],
+    });
+    shake(0.14);
+  } else if (event.type === 'shellHit') {
+    playRoutine('bigHit', { mine, x: data.x, y: data.y, volume: 0.85 });
+    burst(data.x, data.y, {
+      count: 14, colors: [palette.success, palette.text, palette.accent],
+      shape: 'star', speed: [170, 380], size: [4, 8], life: [0.3, 0.5],
+    });
+    shake(0.18);
+  } else if (event.type === 'boostGate') {
+    playRoutine('bounce', {
+      mine, x: data.x, y: data.y, volume: 0.7, pitch: 0.7,
+    });
+    burst(data.x, data.y, {
+      count: 8, colors: [palette.props.danger, palette.text], shape: 'spark',
+      speed: [130, 300], size: [4, 7], life: [0.25, 0.45],
+    });
+    shake(0.12);
   } else if (event.type === 'lap') {
     if (mine) {
       sfx.play('pickup', { volume: 0.5 });

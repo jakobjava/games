@@ -1,6 +1,4 @@
-import {
-  ARENA_HEIGHT, ARENA_WIDTH, ARENA_X, ARENA_Y, clampToArena,
-} from './arena.js';
+import { arenaOf, clampToArena } from './arena.js';
 
 export const PLAYER_RADIUS = 28;
 export const MAX_SPEED = 300;
@@ -75,9 +73,11 @@ function faceVelocity(player) {
  * player slides along walls and pillars instead of sticking.
  * @param {object} player - The player-like object to mutate.
  * @param {Array<object>} obstacles - The solid obstacle circles.
+ * @param {object} [arena] - The arena rectangle (default the original).
  * @returns {void}
  */
-export function resolveWorld(player, obstacles) {
+export function resolveWorld(player, obstacles, arena) {
+  const rect = arenaOf(arena);
   for (const obstacle of obstacles || []) {
     const reach = obstacle.r + PLAYER_RADIUS;
     let dx = player.x - obstacle.x;
@@ -101,16 +101,16 @@ export function resolveWorld(player, obstacles) {
       player.vy -= into * ny;
     }
   }
-  const clamped = clampToArena(player.x, player.y, PLAYER_RADIUS);
+  const clamped = clampToArena(player.x, player.y, PLAYER_RADIUS, rect);
   if (clamped.x !== player.x || clamped.y !== player.y) {
     player.x = clamped.x;
     player.y = clamped.y;
     // At a straight wall only the component into the wall is lost, so the
     // player slides along it instead of sticking.
-    const left = ARENA_X + PLAYER_RADIUS;
-    const right = ARENA_X + ARENA_WIDTH - PLAYER_RADIUS;
-    const top = ARENA_Y + PLAYER_RADIUS;
-    const bottom = ARENA_Y + ARENA_HEIGHT - PLAYER_RADIUS;
+    const left = rect.x + PLAYER_RADIUS;
+    const right = rect.x + rect.width - PLAYER_RADIUS;
+    const top = rect.y + PLAYER_RADIUS;
+    const bottom = rect.y + rect.height - PLAYER_RADIUS;
     if ((player.x <= left + 0.001 && player.vx < 0)
       || (player.x >= right - 0.001 && player.vx > 0)) {
       player.vx = 0;
@@ -135,9 +135,10 @@ export function resolveWorld(player, obstacles) {
  * @param {object} input - A full or partial input for this tick.
  * @param {number} dt - Tick length in seconds.
  * @param {Array<object>} obstacles - The solid obstacle circles.
+ * @param {object} [arena] - The arena rectangle (default the original).
  * @returns {{startedDash: boolean}} Whether a dash started this tick.
  */
-export function applyMovement(player, input, dt, obstacles) {
+export function applyMovement(player, input, dt, obstacles, arena) {
   const result = { startedDash: false };
   if (!player || player.out) {
     return result;
@@ -180,7 +181,7 @@ export function applyMovement(player, input, dt, obstacles) {
     player.vy *= decay;
     player.x += player.vx * dt;
     player.y += player.vy * dt;
-    resolveWorld(player, obstacles);
+    resolveWorld(player, obstacles, arena);
     faceVelocity(player);
     return result;
   }
@@ -224,7 +225,7 @@ export function applyMovement(player, input, dt, obstacles) {
     player.dashTime = Math.max(0, player.dashTime - dt);
     player.x += player.vx * dt;
     player.y += player.vy * dt;
-    resolveWorld(player, obstacles);
+    resolveWorld(player, obstacles, arena);
     faceVelocity(player);
     return result;
   }
@@ -236,7 +237,7 @@ export function applyMovement(player, input, dt, obstacles) {
   approachVelocity(player, desireX, desireY, maxDelta);
   player.x += player.vx * dt;
   player.y += player.vy * dt;
-  resolveWorld(player, obstacles);
+  resolveWorld(player, obstacles, arena);
   faceVelocity(player);
   return result;
 }
@@ -246,9 +247,11 @@ export function applyMovement(player, input, dt, obstacles) {
  * Step-only: prediction leaves out collisions with other players.
  * @param {object} state - The game state, with players and layout.
  * @param {Array<object>} obstacles - The solid obstacle circles.
+ * @param {object} [arena] - The arena rectangle (default the state's).
  * @returns {void}
  */
-export function separatePlayers(state, obstacles) {
+export function separatePlayers(state, obstacles, arena) {
+  const rect = arenaOf(arena || (state && state.arena));
   const players = state.players;
   for (let first = 0; first < players.length; first += 1) {
     const a = players[first];
@@ -283,7 +286,7 @@ export function separatePlayers(state, obstacles) {
   }
   for (const player of players) {
     if (!player.out) {
-      resolveWorld(player, obstacles);
+      resolveWorld(player, obstacles, rect);
     }
   }
 }

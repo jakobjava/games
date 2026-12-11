@@ -153,6 +153,51 @@ test('reset clears trauma and returns to the bounds centre', () => {
   assertNear(camera.centreY, 1080, 'centre y after reset');
 });
 
+test('fitRect zooms to fit a rectangle inside the view', () => {
+  const camera = createCamera({ seed: 2 });
+  const zoom = camera.fitRect({ x: -140, y: -20, w: 2200, h: 1120 }, { w: 1920, h: 1080 });
+  assertNear(zoom, 1920 / 2200, 'fit zoom is width limited');
+  assertNear(camera.zoom, 1920 / 2200, 'zoom getter');
+  assertNear(camera.centreX, 960, 'fit centres on the rectangle');
+  assertNear(camera.centreY, 540, 'fit centres on the rectangle');
+  assertNear(camera.x, -140, 'the whole rectangle width is visible');
+  assert.deepEqual(camera.bounds, {
+    x: -140, y: -20, width: 2200, height: 1120,
+  });
+});
+
+test('fitRect respects min and max zoom clamps', () => {
+  const camera = createCamera({ seed: 2 });
+  // Fitting would need 0.48, but the caller keeps characters readable.
+  const zoom = camera.fitRect(
+    { x: 0, y: 0, width: 4000, height: 2000 },
+    { width: 1920, height: 1080 },
+    { minZoom: 0.8 },
+  );
+  assertNear(zoom, 0.8, 'min zoom wins over the fit');
+  // Fitting a small arena would zoom in past the cap.
+  const capped = camera.fitRect(
+    { x: 400, y: 300, w: 800, h: 400 },
+    { w: 1920, h: 1080 },
+    { maxZoom: 1.25 },
+  );
+  assertNear(capped, 1.25, 'max zoom wins over the fit');
+});
+
+test('toWorld inverts a zoomed view and follow clamps at the zoomed size', () => {
+  const camera = createCamera({ seed: 2 });
+  camera.fitRect({ x: 0, y: 0, w: 3840, h: 2160 }, { w: 1920, h: 1080 }, { maxZoom: 1 });
+  assertNear(camera.zoom, 0.5, 'zoom halves to fit');
+  const corner = camera.toWorld(0, 0);
+  assertNear(corner.x, 0, 'screen corner maps to the bounds corner');
+  assertNear(corner.y, 0, 'screen corner maps to the bounds corner');
+  camera.setMode('follow');
+  camera.follow(10000, 10000);
+  camera.update(2);
+  assertNear(camera.x, 0, 'zoomed view stays inside the bounds');
+  assertNear(camera.centreX, 1920, 'centre clamps to the zoomed bounds');
+});
+
 test('the same seed gives the same shake offsets', () => {
   const first = createCamera({ seed: 9 });
   const second = createCamera({ seed: 9 });
