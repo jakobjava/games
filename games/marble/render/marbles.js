@@ -1,5 +1,7 @@
 import { clamp, wrapAngle } from '../../../src/engine/math.js';
-import { colorFor, palette, SLOT_SYMBOLS } from '../../../src/gfx/palette.js';
+import {
+  colorFor, palette, shade, tint, SLOT_SYMBOLS,
+} from '../../../src/gfx/palette.js';
 import { drawSymbol } from '../../../src/gfx/avatar.js';
 import { groundHeightAt } from '../../../src/engine/world3d.js';
 import { blobShadow, toonMesh } from '../../../src/gfx3d/helpers.js';
@@ -9,37 +11,81 @@ import { makeCanvas } from '../../../src/gfx3d/avatar3dFace.js';
 import { RADIUS } from '../movement.js';
 
 // One marble rig per player: a glossy toon sphere that rolls with the
-// interpolated position, a tiny shared-avatar rider standing on top (face
-// and slot symbol stay readable because the rider does not tumble), a
-// specular highlight patch, and a blob shadow projected on the surface
-// below. The local player's accent ring and chevron live here too.
-// A white slot-symbol disc rides on the camera-facing surface of each
-// ball so players stay identifiable from the chase camera (riders face
-// forward, away from the camera, so their own symbols rarely show).
+// interpolated position, its pattern texture turning with the roll so
+// speed reads at a glance. The shared-avatar rider sits inside the
+// slightly transparent shell facing the chase camera, upright while
+// the shell rolls around it, so its face and belly symbol read through
+// the shell in every frame. A specular highlight patch, a blob shadow
+// on the surface below, and the local accent ring/chevron live here too.
 
-const symbolTextures = new Map();
+const ballTextures = new Map();
 
 /**
- * Shared white-disc texture with one slot symbol, created lazily per slot.
+ * Pattern texture for a marble ball: player colour with diagonal swirl
+ * bands, a pale equator band and slot-symbol stamps, so the roll reads
+ * clearly as the ball turns. Cached per colour and slot.
  * @param {object} three - The three.js namespace.
+ * @param {string} colorHex - Player colour hex from the palette.
  * @param {number} slot - Player slot 0..7.
  * @returns {object} The canvas texture.
  */
-function symbolTextureFor(three, slot) {
-  let texture = symbolTextures.get(slot);
+function ballTextureFor(three, colorHex, slot) {
+  const key = `${colorHex}:${slot}`;
+  let texture = ballTextures.get(key);
   if (texture) return texture;
-  const { canvas, ctx: ctx2d } = makeCanvas(128, 128);
-  ctx2d.fillStyle = palette.text;
-  ctx2d.beginPath();
-  ctx2d.arc(64, 64, 60, 0, Math.PI * 2);
-  ctx2d.fill();
-  ctx2d.lineWidth = 7;
-  ctx2d.strokeStyle = palette.ink;
-  ctx2d.stroke();
-  drawSymbol(ctx2d, SLOT_SYMBOLS[slot] || 'circle', 64, 64, 62, palette.ink);
+  const { canvas, ctx: ctx2d } = makeCanvas(512, 256);
+  ctx2d.fillStyle = colorHex;
+  ctx2d.fillRect(0, 0, 512, 256);
+  // Diagonal swirl bands (pattern repeats every 128 px, so the wrap seam
+  // at the texture edges matches).
+  ctx2d.fillStyle = shade(colorHex, 0.34);
+  ctx2d.globalAlpha = 0.22;
+  for (let k = -4; k < 9; k += 1) {
+    const x0 = k * 128;
+    ctx2d.beginPath();
+    ctx2d.moveTo(x0, 256);
+    ctx2d.lineTo(x0 + 54, 256);
+    ctx2d.lineTo(x0 + 54 + 110, 0);
+    ctx2d.lineTo(x0 + 110, 0);
+    ctx2d.closePath();
+    ctx2d.fill();
+  }
+  // Pale equator band with ink edges.
+  ctx2d.globalAlpha = 0.65;
+  ctx2d.fillStyle = tint(colorHex, 0.45);
+  ctx2d.fillRect(0, 110, 512, 36);
+  ctx2d.globalAlpha = 0.75;
+  ctx2d.fillStyle = palette.ink;
+  ctx2d.fillRect(0, 110, 512, 3);
+  ctx2d.fillRect(0, 143, 512, 3);
+  // Slot-symbol stamps on the band at two longitudes.
+  ctx2d.globalAlpha = 1;
+  for (const cx of [128, 384]) {
+    ctx2d.fillStyle = palette.text;
+    ctx2d.beginPath();
+    ctx2d.arc(cx, 128, 29, 0, Math.PI * 2);
+    ctx2d.fill();
+    ctx2d.lineWidth = 5;
+    ctx2d.strokeStyle = palette.ink;
+    ctx2d.stroke();
+    drawSymbol(ctx2d, SLOT_SYMBOLS[slot] || 'circle', cx, 128, 38, palette.ink);
+  }
+  // Sparse speckles for surface breakup.
+  ctx2d.globalAlpha = 0.14;
+  ctx2d.fillStyle = shade(colorHex, 0.4);
+  for (let index = 0; index < 42; index += 1) {
+    const x = (index * 137 + 41) % 512;
+    const y = (index * 89 + 17) % 256;
+    ctx2d.beginPath();
+    ctx2d.arc(x, y, 2 + (index % 3), 0, Math.PI * 2);
+    ctx2d.fill();
+  }
+  ctx2d.globalAlpha = 1;
   texture = new three.CanvasTexture(canvas);
+  texture.wrapS = three.RepeatWrapping;
   texture.colorSpace = three.SRGBColorSpace;
-  symbolTextures.set(slot, texture);
+  texture.anisotropy = 4;
+  ballTextures.set(key, texture);
   return texture;
 }
 
@@ -56,39 +102,40 @@ function symbolTextureFor(three, slot) {
 export function createMarbleRecord(three, info, mode, shared, actorGroup, shadowGroup) {
   const holder = new three.Group();
   holder.name = `marble-${info.id}`;
-  const ball = toonMesh(shared.sphere, colorFor(info, mode), { outline: 3 });
+  const slotIndex = Math.min(7, Math.max(0, Math.trunc(info.slot || 0)));
+  const ballColor = colorFor(info, mode);
+  const ball = toonMesh(shared.sphere, ballColor, { outline: 3 });
+  const ballMaterial = ball.material.clone();
+  ballMaterial.map = ballTextureFor(three, ballColor, slotIndex);
+  ballMaterial.transparent = true;
+  ballMaterial.opacity = 0.4;
+  ballMaterial.depthWrite = false;
+  ballMaterial.needsUpdate = true;
+  ball.material = ballMaterial;
+  ball.renderOrder = 10;
   holder.add(ball);
 
   const highlightMaterial = new three.MeshBasicMaterial({
     color: toThreeColor('text'),
     transparent: true,
-    opacity: 0.75,
+    opacity: 0.55,
     depthWrite: false,
   });
   const highlight = new three.Mesh(shared.highlight, highlightMaterial);
   highlight.name = 'marble-highlight';
-  highlight.renderOrder = 4;
+  highlight.renderOrder = 11;
+  highlight.scale.set(1.25, 0.65, 1);
   highlight.raycast = () => undefined;
   holder.add(highlight);
 
-  const slotIndex = Math.min(7, Math.max(0, Math.trunc(info.slot || 0)));
-  const symbolMaterial = new three.MeshBasicMaterial({
-    map: symbolTextureFor(three, slotIndex),
-    transparent: true,
-    depthWrite: false,
-  });
-  const symbol = new three.Mesh(shared.symbol, symbolMaterial);
-  symbol.name = 'marble-symbol';
-  symbol.renderOrder = 5;
-  symbol.raycast = () => undefined;
-  holder.add(symbol);
 
-  // Tiny rider: the shared 3D avatar scaled down, feet on the ball top.
+  // Passenger: the shared 3D avatar standing on the shell's inner floor.
   const avatar = createAvatar3d({ player: info, mode });
   const rider = new three.Group();
-  rider.name = 'marble-rider';
-  rider.scale.setScalar(0.37);
-  rider.position.y = RADIUS * 0.94;
+  rider.name = 'marble-passenger';
+  rider.scale.setScalar(0.5);
+  const riderBaseY = -RADIUS * 0.62;
+  rider.position.y = riderBaseY;
   rider.add(avatar.object);
   holder.add(rider);
   actorGroup.add(holder);
@@ -105,8 +152,8 @@ export function createMarbleRecord(three, info, mode, shared, actorGroup, shadow
     shadow,
     highlight,
     highlightMaterial,
-    symbol,
-    symbolMaterial,
+    ballMaterial,
+    riderBaseY,
     prevX: 0,
     prevY: 0,
     prevZ: 0,
@@ -198,9 +245,9 @@ export function updateMarbleRecord(record, entry, opts) {
     : wrapAngle((entry.yawAngle || 0) + Math.PI);
   const turn = clamp(wrapAngle(targetYaw - record.riderYaw), -dt * 7, dt * 7);
   record.riderYaw = wrapAngle(record.riderYaw + turn);
-  record.rider.rotation.y = record.riderYaw;
+  record.rider.rotation.y = record.riderYaw + Math.PI;
   const bob = Math.sin(time * 9 + (record.info.slot || 0)) * 0.02 * clamp(speed / 8, 0, 1);
-  record.rider.position.y = RADIUS * 0.94 + bob;
+  record.rider.position.y = record.riderBaseY + bob * 0.4;
 
   // Rider pose: squash decays quickly; expressions from recent events.
   record.squash *= Math.exp(-dt * 7);
@@ -230,19 +277,11 @@ export function updateMarbleRecord(record, entry, opts) {
     }
   }
 
-  // Slot-symbol disc on the camera-facing surface, and a highlight patch
-  // on the camera-facing upper surface of the ball.
+  // Highlight patch on the camera-facing upper surface of the ball.
   if (cameraPos) {
     record.scratch.set(cameraPos.x - x, cameraPos.y - y, cameraPos.z - z);
     const camLen = record.scratch.length() || 1;
     record.scratch.multiplyScalar(1 / camLen);
-    record.symbol.position.copy(record.scratch).multiplyScalar(RADIUS * 0.99);
-    record.scratchTarget.set(
-      x + record.scratch.x * 3,
-      y + record.scratch.y * 3,
-      z + record.scratch.z * 3,
-    );
-    record.symbol.lookAt(record.scratchTarget);
     record.scratch.y += 0.55;
     const len = record.scratch.length() || 1;
     record.scratch.multiplyScalar((RADIUS * 0.97) / len);
@@ -329,8 +368,8 @@ export function disposeMarbleRecord(record) {
   if (!record || record.disposed) return;
   record.disposed = true;
   record.avatar.dispose();
+  record.ballMaterial.dispose();
   record.highlightMaterial.dispose();
-  record.symbolMaterial.dispose();
   if (record.holder.parent) record.holder.parent.remove(record.holder);
   if (record.shadow.parent) record.shadow.parent.remove(record.shadow);
 }

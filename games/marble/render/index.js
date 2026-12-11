@@ -47,7 +47,6 @@ function createRig(r3d) {
   const shared = {
     sphere: new three.SphereGeometry(RADIUS, 24, 18),
     highlight: new three.CircleGeometry(RADIUS * 0.34, 20),
-    symbol: new three.CircleGeometry(RADIUS * 0.55, 24),
   };
   const youMarker = createYouMarker(three, markerGroup);
   return {
@@ -113,7 +112,6 @@ export function disposeMarble3d() {
   old.youMarker.dispose();
   old.shared.sphere.dispose();
   old.shared.highlight.dispose();
-  old.shared.symbol.dispose();
   old.scene.remove(old.courseGroup, old.actorGroup, old.shadowGroup, old.markerGroup);
 }
 

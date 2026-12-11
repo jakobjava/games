@@ -6,10 +6,11 @@ strips, and bump rivals off the track. Fall off and you respawn at the
 last checkpoint.
 
 The simulation covers rolling physics, three courses, bots, checkpoints
-and results. Glossy toon marbles carry a tiny shared-avatar rider and a
-slot-symbol disc, rolling over bright two-tone blocks under a soft sky
-with floating islands, seen from a smoothed chase camera with the HUD
-(position, progress bar with every marble's dot, dash status) on top.
+and results. Glossy patterned marbles roll with a tiny shared-avatar passenger
+visible inside the shell, over bright two-tone blocks with ink-outlined
+patterned tops and coloured edge trims, under a soft sky with floating
+islands, seen from a smoothed chase camera with the HUD (position,
+progress bar with every marble's dot, dash status) on top.
 
 ## Goal
 
@@ -103,16 +104,21 @@ straights and take the raised beam shortcuts.
   and highlights.
 - `bot.js`: the spline-following bot described above.
 - `render/`: the 3D look split by responsibility. `course.js` builds
-  two-tone platforms, wedges, arches, boost chevrons, bumper poles,
-  spinner bars, ferries and sky dressing; `marbles.js` rolls the glossy
-  spheres with rider avatars, squash/expression reactions, symbol discs,
-  blob shadows and the you-marker; `effects.js` pools world-space burst
-  particles and rings; `events.js` turns simulation events into effects,
-  camera shake, HUD flashes and distance-scaled sounds; `hud.js` draws
-  the position chip, progress bar, dash pill and speed; `index.js` owns
-  the rig lifecycle and the chase camera. Moving elements are posed
-  from the view time. Course meshes build once when the snapshot names
-  the course and marble riders are created a few per frame during the
+  two-tone platforms with patterned ink-outlined top slabs, per-section
+  coloured edge trims, wedges, arches, boost chevrons, bumper poles,
+  spinner bars and ferries; `decor.js` adds finish bunting and flags,
+  tiered floating islands and clouds above and below the track;
+  `marbles.js` rolls the glossy patterned spheres (swirl bands and
+  symbol stamps turn with the ball) with a passenger avatar visible
+  inside the shell facing the chase camera, squash/expression
+  reactions, blob shadows and the you-marker; `effects.js` pools
+  world-space burst particles and rings; `events.js` turns simulation
+  events into effects, camera shake, HUD flashes and distance-scaled
+  sounds; `hud.js` draws the position chip, progress bar, dash pill
+  and speed anchored to the full-window view; `index.js` owns the rig
+  lifecycle and the chase camera. Moving elements are posed from the
+  view time. Course meshes build once when the snapshot names the
+  course and marble passengers are created a few per frame during the
   countdown, so match start never stalls on scene setup.
 - Events: `jump`, `land`, `dash`, `bounce`, `bump`, `spinnerHit`,
   `bumperHit`, `boost`, `checkpoint`, `fall`, `respawn` and `finish`,

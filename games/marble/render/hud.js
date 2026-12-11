@@ -15,6 +15,20 @@ export function createHudState() {
 }
 
 /**
+ * The visible logical rectangle (`r.view` on full-window rendering),
+ * falling back to the 1920x1080 safe area for fakes without one.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: (r && r.width) || 1920, h: (r && r.height) || 1080 };
+}
+
+/**
  * Rank view marbles best first: finishers by place, then progress.
  * @param {Array<object>} marbles - View marble entries.
  * @returns {Array<object>} Ranked entries, best first.
@@ -68,10 +82,12 @@ export function drawHud(r, view, ctx, course, ranked, hudState) {
   const place = ranked.findIndex((entry) => entry.id === subject.id) + 1;
   const total = Math.max(1, course.finishProgress || course.totalLength || 1);
   const subjectProg = subject.prog || 0;
+  const rect = visibleRect(r);
+  const centerX = rect.x + rect.w / 2;
 
-  // Position chip, top left.
-  const panelX = 32;
-  const panelY = 32;
+  // Position chip, top left of the visible area.
+  const panelX = rect.x + 32;
+  const panelY = rect.y + 32;
   r.shape.roundRect(panelX, panelY, 340, 112, 16, {
     fill: r.palette.surface, outline: null, width: 0, alpha: 0.88,
   });
@@ -97,9 +113,9 @@ export function drawHud(r, view, ctx, course, ranked, hudState) {
   });
 
   // Progress bar along the bottom with a dot for every marble.
-  const barW = 940;
-  const barX = (r.width - barW) / 2;
-  const barY = r.height - 84;
+  const barW = Math.min(940, rect.w - 160);
+  const barX = centerX - barW / 2;
+  const barY = rect.y + rect.h - 84;
   if (local) {
     drawBar(r, barX, barY, barW, 14, subjectProg / total, r.palette.accent);
   } else {
@@ -152,7 +168,7 @@ export function drawHud(r, view, ctx, course, ranked, hudState) {
   // Dash status pill above the bar centre, plus local speed.
   if (local) {
     const pillW = 250;
-    const pillX = (r.width - pillW) / 2;
+    const pillX = centerX - pillW / 2;
     const pillY = barY - 54;
     const waiting = (local.wait || 0) > 0;
     const dashCd = local.dash || 0;
@@ -160,7 +176,7 @@ export function drawHud(r, view, ctx, course, ranked, hudState) {
       fill: r.palette.surface, outline: null, width: 0, alpha: 0.88,
     });
     if (waiting) {
-      r.text(`Respawn ${Math.ceil(local.wait)}`, r.width / 2, pillY + 21, {
+      r.text(`Respawn ${Math.ceil(local.wait)}`, centerX, pillY + 21, {
         size: 24, weight: 800, align: 'center', baseline: 'middle', color: r.palette.danger,
       });
     } else if (dashCd > 0) {
@@ -168,19 +184,19 @@ export function drawHud(r, view, ctx, course, ranked, hudState) {
       r.shape.roundRect(pillX + 16, pillY + 27, (pillW - 32) * frac, 6, 3, {
         fill: r.palette.textMuted, outline: null, width: 0,
       });
-      r.text(`Dash ${Math.ceil(dashCd)}`, r.width / 2, pillY + 16, {
+      r.text(`Dash ${Math.ceil(dashCd)}`, centerX, pillY + 16, {
         size: 22, weight: 800, align: 'center', baseline: 'middle', color: r.palette.text,
       });
     } else {
       r.shape.roundRect(pillX + 6, pillY + 5, pillW - 12, 30, 15, {
         fill: r.palette.accent, outline: null, width: 0,
       });
-      r.text('Dash ready', r.width / 2, pillY + 21, {
+      r.text('Dash ready', centerX, pillY + 21, {
         size: 24, weight: 800, align: 'center', baseline: 'middle', color: r.palette.ink,
       });
     }
     const speed = Math.hypot(local.vx || 0, local.vz || 0);
-    r.text(`${Math.round(speed * 3.6)} km/h`, r.width - 40, barY - 34, {
+    r.text(`${Math.round(speed * 3.6)} km/h`, rect.x + rect.w - 40, barY - 34, {
       size: 28, weight: 800, align: 'right', baseline: 'middle', color: r.palette.textMuted,
       outline: { color: r.palette.ink, width: 5 },
     });
@@ -192,7 +208,7 @@ export function drawHud(r, view, ctx, course, ranked, hudState) {
     const remain = clamp((hudState.flashUntil - now) / 1.6, 0, 1);
     r.ctx.save();
     r.ctx.globalAlpha = clamp(remain * 1.6, 0, 1);
-    r.text(hudState.flashText, r.width / 2, r.height * 0.27, {
+    r.text(hudState.flashText, centerX, rect.y + rect.h * 0.27, {
       font: 'display', size: 64, weight: 700, align: 'center', baseline: 'middle',
       color: r.palette.accent, outline: { color: r.palette.ink, width: 8 },
     });

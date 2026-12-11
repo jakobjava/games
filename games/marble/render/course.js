@@ -3,7 +3,9 @@ import { palette, shade } from '../../../src/gfx/palette.js';
 import { surfaceYAt } from '../../../src/engine/world3d.js';
 import { toonMesh } from '../../../src/gfx3d/helpers.js';
 import { toonMaterial, toThreeColor } from '../../../src/gfx3d/toon.js';
+import { makeCanvas } from '../../../src/gfx3d/avatar3dFace.js';
 import { ferryCenterAt, spinnerAngleAt } from '../elements.js';
+import { addSkyDecor } from './decor.js';
 
 // Static course meshes: two-tone platforms and wedges, checkpoint and
 // finish arches, boost pads with chevrons, bumper poles, spinner bars,
@@ -35,9 +37,14 @@ function wedgeGeometry(three, block) {
     0, 2, 1, 0, 3, 2,
   ];
   const positions = [];
-  for (const index of tris) positions.push(...v[index]);
+  const uvs = [];
+  for (const index of tris) {
+    positions.push(...v[index]);
+    uvs.push(v[index][0] / 3, v[index][2] / 3);
+  }
   const geometry = new three.BufferGeometry();
   geometry.setAttribute('position', new three.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new three.Float32BufferAttribute(uvs, 2));
   geometry.computeVertexNormals();
   return geometry;
 }
@@ -50,6 +57,67 @@ function wedgeGeometry(three, block) {
  */
 function darkened(token, amount) {
   return shade(palette[token] || palette.stone, amount);
+}
+
+const slabTextures = new Map();
+const slabMaterials = new Map();
+const TRIM_TOKENS = ['danger', 'water', 'accent', 'success', 'lava', 'grass'];
+
+/**
+ * Subtle tile/stripe pattern texture for one surface token: transverse
+ * speed bands plus a tile grid, drawn in the token colour's shades.
+ * @param {object} three - The three.js namespace.
+ * @param {string} token - Palette token.
+ * @returns {object} The canvas texture (repeat wrapping).
+ */
+function slabTextureFor(three, token) {
+  let texture = slabTextures.get(token);
+  if (texture) return texture;
+  const base = palette[token] || palette.stone;
+  const { canvas, ctx: ctx2d } = makeCanvas(256, 256);
+  ctx2d.fillStyle = base;
+  ctx2d.fillRect(0, 0, 256, 256);
+  // Transverse speed bands along the texture's v axis.
+  ctx2d.fillStyle = shade(base, 0.16);
+  ctx2d.globalAlpha = 0.55;
+  for (let y = 0; y < 256; y += 86) ctx2d.fillRect(0, y, 256, 30);
+  ctx2d.globalAlpha = 0.35;
+  ctx2d.fillStyle = shade(base, 0.3);
+  for (let y = 0; y < 256; y += 86) ctx2d.fillRect(0, y + 32, 256, 4);
+  // Tile grid lines.
+  ctx2d.globalAlpha = 0.3;
+  ctx2d.fillStyle = shade(base, 0.38);
+  for (let x = 0; x <= 256; x += 64) ctx2d.fillRect(x - 1.5, 0, 3, 256);
+  for (let y = 0; y <= 256; y += 64) ctx2d.fillRect(0, y - 1.5, 256, 3);
+  // Light centre dashes running along the track direction.
+  ctx2d.globalAlpha = 0.5;
+  ctx2d.fillStyle = palette.text;
+  for (let y = 8; y < 256; y += 86) ctx2d.fillRect(124, y, 8, 36);
+  ctx2d.globalAlpha = 1;
+  texture = new three.CanvasTexture(canvas);
+  texture.wrapS = three.RepeatWrapping;
+  texture.wrapT = three.RepeatWrapping;
+  texture.colorSpace = three.SRGBColorSpace;
+  texture.anisotropy = 4;
+  slabTextures.set(token, texture);
+  return texture;
+}
+
+/**
+ * Shared patterned slab material for a token (white toon base × pattern).
+ * @param {object} three - The three.js namespace.
+ * @param {string} token - Palette token.
+ * @returns {object} The toon material with the slab pattern map.
+ */
+function slabMaterialFor(three, token) {
+  let material = slabMaterials.get(token);
+  if (material) return material;
+  material = toonMaterial('text').clone();
+  material.map = slabTextureFor(three, token);
+  material.side = three.DoubleSide;
+  material.needsUpdate = true;
+  slabMaterials.set(token, material);
+  return material;
 }
 
 /**
@@ -66,7 +134,19 @@ export function buildCourse(three, course) {
   const ferries = [];
   const spinners = [];
   const knobs = [];
-  const clouds = [];
+
+  /**
+   * Which checkpoint section a z position falls in (for trim colours).
+   * @param {number} z - World z.
+   * @returns {number} Section index 0-based.
+   */
+  function sectionAt(z) {
+    let section = 0;
+    for (let index = 1; index < course.checkpoints.length; index += 1) {
+      if (z <= course.checkpoints[index].z) section = index;
+    }
+    return section;
+  }
 
   const track = (geometry) => {
     disposables.push(geometry);
@@ -75,7 +155,6 @@ export function buildCourse(three, course) {
   const unitBox = track(new three.BoxGeometry(1, 1, 1));
   const cylinder = track(new three.CylinderGeometry(1, 1, 1, 18));
   const sphere = track(new three.SphereGeometry(1, 18, 12));
-  const cone = track(new three.ConeGeometry(1, 1, 20));
   const ringGeo = track(new three.RingGeometry(0.78, 1, 36));
 
   /**
@@ -110,15 +189,13 @@ export function buildCourse(three, course) {
     const token = block.color || 'stone';
     if (block.ramp) {
       const geometry = track(wedgeGeometry(three, block));
-      const material = toonMaterial(token).clone();
-      material.side = three.DoubleSide;
-      ownMaterials.push(material);
-      const mesh = new three.Mesh(geometry, material);
+      const mesh = toonMesh(geometry, token, { outline: 3 });
+      mesh.material = slabMaterialFor(three, token);
       group.add(mesh);
       continue;
     }
     const propLike = h >= 1.1 && Math.min(w, d) < 1.3;
-    const body = toonMesh(unitBox, darkened(token, 0.22), { outline: propLike ? 3 : false });
+    const body = toonMesh(unitBox, darkened(token, 0.3), { outline: propLike ? 3 : false });
     const slabH = h > 0.5 && Math.min(w, d) >= 1.2 ? Math.min(0.16, h * 0.3) : 0;
     body.scale.set(w, h - slabH, d);
     body.position.set(
@@ -130,11 +207,28 @@ export function buildCourse(three, course) {
     if (slabH > 0) {
       // Narrow beams along the course get a lava-orange top so the risky
       // line reads at a glance; everything else keeps its surface colour.
+      // The patterned top slab carries the ink outline along the track
+      // edges, and wide platforms get coloured edge trims per section.
       const isBeam = w <= 2.4 && d >= 4;
-      const top = toonMesh(unitBox, isBeam ? 'lava' : token, { outline: false });
+      const topToken = isBeam ? 'lava' : token;
+      const top = toonMesh(unitBox, topToken, { outline: 3 });
+      top.material = slabMaterialFor(three, topToken);
       top.scale.set(w, slabH, d);
       top.position.set(body.position.x, block.max.y - slabH / 2, body.position.z);
       group.add(top);
+      if (!isBeam && w >= 4) {
+        const trimToken = TRIM_TOKENS[sectionAt(body.position.z) % TRIM_TOKENS.length];
+        for (const side of [-1, 1]) {
+          const trim = toonMesh(unitBox, trimToken, { outline: false });
+          trim.scale.set(0.42, 0.1, d);
+          trim.position.set(
+            body.position.x + side * (w / 2 - 0.21),
+            block.max.y + 0.05,
+            body.position.z,
+          );
+          group.add(trim);
+        }
+      }
     }
   }
 
@@ -189,15 +283,15 @@ export function buildCourse(three, course) {
   // Boost pads with forward chevrons.
   const chevronGeo = track(new three.ConeGeometry(0.55, 1.1, 4));
   for (const strip of course.boosts) {
-    const pad = toonMesh(unitBox, 'accent', { outline: false });
+    const pad = toonMesh(unitBox, 'accent', { outline: 3 });
     pad.scale.set(strip.hw * 2, 0.12, strip.hd * 2);
     pad.position.set(strip.x, strip.topY + 0.06, strip.z);
     group.add(pad);
     for (let index = 0; index < 3; index += 1) {
-      const chevron = toonMesh(chevronGeo, 'text', { outline: false });
+      const chevron = toonMesh(chevronGeo, 'danger', { outline: false });
       chevron.rotation.x = -Math.PI / 2;
       chevron.rotation.y = Math.PI / 4;
-      chevron.scale.set(1.3, 1, 0.3);
+      chevron.scale.set(1.55, 1.15, 0.35);
       const frac = index / 2 - 0.5;
       chevron.position.set(strip.x, strip.topY + 0.18, strip.z + frac * strip.hd * 1.3);
       group.add(chevron);
@@ -210,11 +304,11 @@ export function buildCourse(three, course) {
     base.scale.set(bumper.r + 0.18, 0.28, bumper.r + 0.18);
     base.position.set(bumper.x, bumper.baseY + 0.14, bumper.z);
     group.add(base);
-    const pole = toonMesh(cylinder, 'danger', { outline: 3 });
+    const pole = toonMesh(cylinder, 'accent', { outline: 3 });
     pole.scale.set(bumper.r * 0.72, 1.05, bumper.r * 0.72);
     pole.position.set(bumper.x, bumper.baseY + 0.78, bumper.z);
     group.add(pole);
-    const knob = toonMesh(sphere, 'accent', { outline: 3 });
+    const knob = toonMesh(sphere, 'danger', { outline: 3 });
     knob.scale.setScalar(bumper.r * 1.05);
     knob.position.set(bumper.x, bumper.baseY + 1.42, bumper.z);
     group.add(knob);
@@ -224,7 +318,7 @@ export function buildCourse(three, course) {
   // Spinner poles and rotating bars.
   for (const spinner of course.spinners) {
     const baseY = spinner.y - 0.78;
-    const pole = toonMesh(cylinder, 'stone', { outline: 3 });
+    const pole = toonMesh(cylinder, 'surface2', { outline: 3 });
     pole.scale.set(0.3, spinner.y - baseY + 0.3, 0.3);
     pole.position.set(spinner.x, baseY + (spinner.y - baseY + 0.3) / 2, spinner.z);
     group.add(pole);
@@ -240,7 +334,7 @@ export function buildCourse(three, course) {
       tip.position.set(side * spinner.halfLen, 0, 0);
       holder.add(tip);
     }
-    const hub = toonMesh(sphere, 'text', { outline: 3 });
+    const hub = toonMesh(sphere, 'accent', { outline: 3 });
     hub.scale.setScalar(spinner.radius * 1.6);
     holder.add(hub);
     group.add(holder);
@@ -254,12 +348,12 @@ export function buildCourse(three, course) {
     body.scale.set(mover.w, 1.1, mover.d);
     body.position.y = -0.62;
     ferry.add(body);
-    const top = toonMesh(unitBox, 'wood', { outline: false });
+    const top = toonMesh(unitBox, 'accent', { outline: 3 });
     top.scale.set(mover.w, 0.16, mover.d);
     top.position.y = -0.08;
     ferry.add(top);
     for (const side of [-1, 1]) {
-      const lamp = toonMesh(sphere, 'accent', { outline: false });
+      const lamp = toonMesh(sphere, 'danger', { outline: false });
       lamp.scale.setScalar(0.2);
       lamp.position.set(side * (mover.w / 2 - 0.3), 0.12, -mover.d / 2 + 0.4);
       ferry.add(lamp);
@@ -268,65 +362,10 @@ export function buildCourse(three, course) {
     ferries.push({ group: ferry, mover });
   }
 
-  // Distant floating islands and clouds, seeded per course so the sky is
-  // the same on every machine. Anchored to spline points for height.
-  const rng = createRng(`${course.id}-sky`);
-  const islandTops = course.id === 'clockwork'
-    ? ['stone', 'wood', 'stone']
-    : (course.id === 'sky-rails' ? ['ice', 'grass', 'ice'] : ['grass', 'sand', 'grass']);
-  const rockGeo = track(new three.ConeGeometry(1, 1, 7));
-  const trunkGeo = track(new three.CylinderGeometry(0.14, 0.2, 1.2, 8));
-  for (let index = 0; index < 12; index += 1) {
-    const frac = (index + 0.5) / 12 + rng.range(-0.02, 0.02);
-    const at = Math.min(course.path.length - 1, Math.max(0, Math.floor(frac * course.path.length)));
-    const anchor = course.path[at];
-    const side = index % 2 === 0 ? 1 : -1;
-    const radius = rng.range(2.6, 5.2);
-    const island = new three.Group();
-    island.position.set(
-      anchor.x + side * rng.range(24, 44) + rng.range(-3, 3),
-      anchor.y + rng.range(-8, 3),
-      anchor.z + rng.range(-6, 6),
-    );
-    const topToken = islandTops[index % islandTops.length];
-    const topDisc = toonMesh(cylinder, topToken, { outline: false });
-    topDisc.scale.set(radius, 1.1, radius);
-    island.add(topDisc);
-    const rockH = rng.range(3, 5.5);
-    const rock = toonMesh(rockGeo, darkened('stone', 0.12), { outline: false });
-    rock.rotation.x = Math.PI;
-    rock.scale.set(radius * 0.92, rockH, radius * 0.92);
-    rock.position.y = -0.5 - rockH / 2;
-    island.add(rock);
-    if (index % 3 !== 0) {
-      const trunk = toonMesh(trunkGeo, 'wood', { outline: false });
-      trunk.position.set(rng.range(-1.2, 1.2), 1.1, rng.range(-1.2, 1.2));
-      island.add(trunk);
-      const crown = toonMesh(sphere, 'grass', { outline: false });
-      crown.scale.set(1.1, 1.35, 1.1);
-      crown.position.set(trunk.position.x, 2.3, trunk.position.z);
-      island.add(crown);
-    }
-    group.add(island);
-  }
-  for (let index = 0; index < 6; index += 1) {
-    const at = Math.min(
-      course.path.length - 1,
-      Math.floor(((index + 0.5) / 6) * course.path.length),
-    );
-    const anchor = course.path[at];
-    const cloud = new three.Group();
-    const baseX = anchor.x + (index % 2 === 0 ? -1 : 1) * rng.range(14, 30);
-    cloud.position.set(baseX, anchor.y + rng.range(11, 18), anchor.z + rng.range(-8, 8));
-    for (let puff = 0; puff < 3; puff += 1) {
-      const ball = toonMesh(sphere, 'text', { outline: false });
-      ball.scale.set(rng.range(2.4, 4.2), rng.range(0.9, 1.4), rng.range(1.8, 2.8));
-      ball.position.set((puff - 1) * rng.range(1.6, 2.4), rng.range(-0.2, 0.3), rng.range(-0.8, 0.8));
-      cloud.add(ball);
-    }
-    group.add(cloud);
-    clouds.push({ group: cloud, baseX, phase: index * 1.37 });
-  }
+  const decor = addSkyDecor(three, course, { group, track, unitBox, cylinder, sphere });
+  const clouds = decor.clouds;
+  const pennants = decor.pennants;
+  const flagHolders = decor.flagHolders;
 
   /**
    * Pose moving elements for a view time.
@@ -349,6 +388,12 @@ export function buildCourse(three, course) {
     }
     for (const cloud of clouds) {
       cloud.group.position.x = cloud.baseX + Math.sin(time * 0.07 + cloud.phase) * 3;
+    }
+    for (const pennant of pennants) {
+      pennant.mesh.rotation.x = Math.sin(time * 2.2 + pennant.phase) * 0.22;
+    }
+    for (const flag of flagHolders) {
+      flag.holder.rotation.y = Math.sin(time * 2.6 + flag.phase) * 0.4;
     }
   }
 
