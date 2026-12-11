@@ -88,4 +88,49 @@ export const games = [
     settings: [],
     load: () => import('./brawl/game.js'),
   },
+  {
+    id: 'blaster',
+    title: 'Blaster Arena',
+    tagline: 'Pop your rivals in fast first-person blaster fights.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 2,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 2
+    },
+    roundSeconds: 360,
+    ownTimer: true,
+    settings: [
+      {
+        key: 'map',
+        label: 'Map',
+        default: 'random',
+        options: [
+          {
+            value: 'random',
+            label: 'Random'
+          },
+          {
+            value: 'rooftops',
+            label: 'Rooftops'
+          },
+          {
+            value: 'toy-factory',
+            label: 'Toy Factory'
+          },
+          {
+            value: 'frost-yard',
+            label: 'Frost Yard'
+          }
+        ]
+      }
+    ],
+    load: () => import('./blaster/game.js'),
+  },
 ];
