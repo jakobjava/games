@@ -137,6 +137,18 @@ inputs with `predictSelf()`, and draws the result. Corrections ease in over abou
 **Budget.** Snapshots stay at 2 KB or less. With 8 players at 20 Hz, the host uploads
 about 300 KB/s, which is fine on home connections.
 
+## Play modes
+
+The lobby offers two ways to play. They share the same match runner:
+
+- **Quick play:** the host picks any single game, its mode (ffa or teams) and its
+  settings. After the results everyone returns to the lobby, where the host can start
+  it again or pick another game. There is no scoring across games.
+- **Olympiad:** a series of games with running points (see `olympiad.md`). The host
+  can pick the games, or let them be drawn at random.
+
+Solo play (no other humans) offers both modes, with bots.
+
 ## Match lifecycle
 
 1. The host picks a game, a mode and settings in the lobby, or the Olympiad picks

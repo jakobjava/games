@@ -9,8 +9,8 @@ showdown decides the champion. It works with 1 to 8 humans, plus bots to fill.
 |---|---|---|
 | Type | Solo (everyone for themselves) or Teams | Solo |
 | Teams | 2, 3 or 4 (Teams only); auto-balanced, host can swap players | 2 |
-| Length | Short (5 rounds), Standard (8), Long (12) | Standard |
-| Game choice | Random, or Vote | Vote |
+| Game choice | Pick, Random or Vote | Random |
+| Length | Short (5 rounds), Standard (8), Long (12); Random and Vote only | Standard |
 | Final showdown | On or off | On |
 | Bots | fill up to 2-8 participants, difficulty easy/normal/hard | fill to 4, normal |
 
@@ -19,6 +19,14 @@ showdown decides the champion. It works with 1 to 8 humans, plus bots to fill.
 - No game repeats before every eligible game has been played once.
 - Games whose `players.min` is higher than the participant count are skipped.
   `players.min` counts bots.
+
+## Game choice
+
+- **Pick:** the host ticks the games to play and puts them in order (drag, or a
+  "shuffle" button). The number of rounds is the number of picked games. A game may
+  be picked more than once.
+- **Random:** the games are drawn from all eligible games, following the rules above.
+- **Vote:** see below.
 
 ## Voting
 

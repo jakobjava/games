@@ -1,0 +1,36 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "meta/muse-ember-1.1",
+  "small_model": "meta/muse-ember-1.1",
+  "default_agent": "build",
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "meta", "effect": "allow" },
+    { "action": "websearch.use", "resource": "*", "effect": "deny" }
+  ],
+  "websearch": false,
+  "warming": false,
+  "automations": false,
+  "share": "disabled",
+  "agents": {
+    "build": { "model": "meta/muse-ember-1.1" },
+    "plan": { "model": "meta/muse-ember-1.1" },
+    "general": { "model": "meta/muse-ember-1.1" },
+    "explore": { "model": "meta/muse-ember-1.1" },
+    "title": { "model": "meta/muse-ember-1.1" },
+    "summary": { "model": "meta/muse-ember-1.1" },
+    "compaction": { "model": "meta/muse-ember-1.1" }
+  },
+  "permissions": [
+    { "action": "question", "resource": "*", "effect": "deny" },
+    { "action": "bash", "resource": "git commit*", "effect": "deny" },
+    { "action": "bash", "resource": "git push*", "effect": "deny" },
+    { "action": "bash", "resource": "git reset*", "effect": "deny" },
+    { "action": "bash", "resource": "git checkout*", "effect": "deny" },
+    { "action": "bash", "resource": "git rebase*", "effect": "deny" },
+    { "action": "bash", "resource": "gh *", "effect": "deny" },
+    { "action": "edit", "resource": "AGENTS.md", "effect": "deny" },
+    { "action": "edit", "resource": "docs/*", "effect": "deny" },
+    { "action": "edit", "resource": "opencode.json", "effect": "deny" }
+  ]
+}

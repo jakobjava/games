@@ -29,7 +29,7 @@ Checks: commands to run and what they must show.
 | 007 | Headless game checker | `tools/check-game.mjs`, plus a tiny `games/dummy/` that passes it |
 | 008 | Match runner, solo | `scenes/match.js`: intro card, countdown, play, results. Runs a game offline with bots. |
 | 009 | Netcode | `net/clock.js`, `net/sync.js`: input upload, snapshots, interpolation, prediction. A match with 2+ tabs works. |
-| 010 | Home and lobby | `scenes/home.js`, `scenes/lobby.js`: names, slots, teams, bots, difficulty, game picker, ready state |
+| 010 | Home and lobby | `scenes/home.js`, `scenes/lobby.js`: names, slots, teams, bots, difficulty, ready state; Quick play (pick one game) and Olympiad setup (pick games or random) |
 | 011 | Sound | `audio/sfx.js` with the style guide's sound set, volume setting |
 
 ## Phase 2: First games
