@@ -134,3 +134,153 @@ export function nameTag(ctx, x, y, opts = {}) {
 
   ctx.restore();
 }
+
+const YOU_MARKER_RING_RADIUS = 50;
+const YOU_MARKER_RING_SQUASH = 0.36;
+const YOU_MARKER_RING_WIDTH = 6;
+const YOU_MARKER_RING_DISC_ALPHA = 0.25;
+const YOU_MARKER_HEAD_HEIGHT = 84;
+const YOU_MARKER_CHEVRON_HALF_WIDTH = 23;
+const YOU_MARKER_CHEVRON_HALF_HEIGHT = 9;
+const YOU_MARKER_CHEVRON_INNER_HALF_WIDTH = 13;
+const YOU_MARKER_CHEVRON_INNER_TIP = -1;
+const YOU_MARKER_CHEVRON_TIP_GAP = 6;
+const YOU_MARKER_CHEVRON_OUTLINE_WIDTH = 3;
+const YOU_MARKER_BOB = 4;
+const YOU_MARKER_SPEED = 2;
+
+/**
+ * Normalize the shared "you" marker options.
+ * @param {object} opts - Scale, alpha and time options.
+ * @returns {{scale: number, alpha: number, time: number}} The usable options.
+ */
+function youMarkerOptions(opts) {
+  const scale = opts && typeof opts.scale === 'number' && opts.scale > 0 ? opts.scale : 1;
+  const rawAlpha = opts && typeof opts.alpha === 'number' ? opts.alpha : 1;
+  const time = opts && typeof opts.time === 'number' && Number.isFinite(opts.time) ? opts.time : 0;
+  return {
+    scale,
+    alpha: Math.max(0, Math.min(1, rawAlpha)),
+    time,
+  };
+}
+
+/**
+ * Draw the ground half of the "you" marker: a soft accent disc on the
+ * ground with a pulsing accent ring around the feet, and a thin ink edge
+ * so the accent stays readable on bright floors. Draw this before the
+ * avatar it belongs to.
+ * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
+ * @param {number} x - The centre x, between the feet.
+ * @param {number} y - The ground contact y.
+ * @param {object} [opts] - Scale, alpha and time options.
+ * @returns {void}
+ */
+export function youMarkerGround(ctx, x, y, opts = {}) {
+  if (!ctx) {
+    return;
+  }
+  const { scale, alpha: baseAlpha, time } = youMarkerOptions(opts);
+  const pulse = 0.8 + 0.2 * Math.sin(time * YOU_MARKER_SPEED);
+  const ringAlpha = Math.max(0, Math.min(1, baseAlpha * pulse));
+  if (ringAlpha <= 0) {
+    return;
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(
+    x, y,
+    YOU_MARKER_RING_RADIUS * scale,
+    YOU_MARKER_RING_RADIUS * scale * YOU_MARKER_RING_SQUASH,
+    0, 0, Math.PI * 2,
+  );
+  ctx.fillStyle = alpha(palette.accent, baseAlpha * YOU_MARKER_RING_DISC_ALPHA);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(
+    x, y,
+    YOU_MARKER_RING_RADIUS * scale,
+    YOU_MARKER_RING_RADIUS * scale * YOU_MARKER_RING_SQUASH,
+    0, 0, Math.PI * 2,
+  );
+  ctx.strokeStyle = alpha(palette.ink, ringAlpha * 0.85);
+  ctx.lineWidth = YOU_MARKER_RING_WIDTH + 3 * scale;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(
+    x, y,
+    YOU_MARKER_RING_RADIUS * scale,
+    YOU_MARKER_RING_RADIUS * scale * YOU_MARKER_RING_SQUASH,
+    0, 0, Math.PI * 2,
+  );
+  ctx.strokeStyle = alpha(palette.accent, ringAlpha);
+  ctx.lineWidth = YOU_MARKER_RING_WIDTH;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draw the top half of the "you" marker: a filled accent chevron
+ * pointing down just above the head, with a thin ink outline, bobbing gently.
+ * Draw this after the avatar (and its held items) so the chevron is never
+ * covered.
+ * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
+ * @param {number} x - The centre x, between the feet.
+ * @param {number} y - The ground contact y.
+ * @param {object} [opts] - Scale, alpha and time options.
+ * @returns {void}
+ */
+export function youMarkerTop(ctx, x, y, opts = {}) {
+  if (!ctx) {
+    return;
+  }
+  const { scale, alpha: baseAlpha, time } = youMarkerOptions(opts);
+  if (baseAlpha <= 0) {
+    return;
+  }
+  const bob = Math.sin(time * YOU_MARKER_SPEED) * YOU_MARKER_BOB * scale;
+  const halfHeight = YOU_MARKER_CHEVRON_HALF_HEIGHT * scale;
+  // The chevron tip sits just above the head, so it points at its own
+  // avatar even in a pile.
+  const tipY = y - YOU_MARKER_HEAD_HEIGHT * scale - YOU_MARKER_CHEVRON_TIP_GAP * scale + bob;
+  const centreY = tipY - halfHeight;
+  const halfWidth = YOU_MARKER_CHEVRON_HALF_WIDTH * scale;
+  const innerHalfWidth = YOU_MARKER_CHEVRON_INNER_HALF_WIDTH * scale;
+  const innerTipY = centreY + YOU_MARKER_CHEVRON_INNER_TIP * scale;
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - halfWidth, centreY - halfHeight);
+  ctx.lineTo(x, centreY + halfHeight);
+  ctx.lineTo(x + halfWidth, centreY - halfHeight);
+  ctx.lineTo(x + innerHalfWidth, centreY - halfHeight);
+  ctx.lineTo(x, innerTipY);
+  ctx.lineTo(x - innerHalfWidth, centreY - halfHeight);
+  ctx.closePath();
+  ctx.fillStyle = alpha(palette.accent, baseAlpha);
+  ctx.fill();
+  ctx.strokeStyle = alpha(palette.ink, baseAlpha);
+  ctx.lineWidth = YOU_MARKER_CHEVRON_OUTLINE_WIDTH;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draw the whole "you" marker in one call: the ground ring, then the
+ * chevron. Games that draw an avatar between the two halves should call
+ * `youMarker.ground` before the avatar and `youMarker.top` after it.
+ * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
+ * @param {number} x - The centre x, between the feet.
+ * @param {number} y - The ground contact y.
+ * @param {object} [opts] - Scale, alpha and time options.
+ * @returns {void}
+ */
+export function youMarker(ctx, x, y, opts = {}) {
+  youMarkerGround(ctx, x, y, opts);
+  youMarkerTop(ctx, x, y, opts);
+}
+
+youMarker.ground = youMarkerGround;
+youMarker.top = youMarkerTop;
