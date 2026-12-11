@@ -1,21 +1,25 @@
 import { round1, round2 } from '../../src/engine/math.js';
-import {
-  RADIUS, GRAVITY, applyMarbleInput,
-} from './movement.js';
-import { courseById, getCourseWorld, pickCourse } from './courses/index.js';
-import { closestOnPath } from './courses/build.js';
-import {
-  ferryBlockAt, ferryDeltaAt, boostReady, capHorizontalSpeed,
-} from './elements.js';
+import { createProps, propsView } from '../../src/props/index.js';
+import { RADIUS, GRAVITY, applyMarbleInput } from './movement.js';
+import { courseById, pickCourse } from './courses/index.js';
+import { moverCenterAt } from './elements.js';
+import { profileHeight } from './track.js';
 import { applyElements, collideMarbles } from './interactions.js';
 import { respawnMarble, updateRace } from './race.js';
-import { buildResults } from './results.js';
+import { buildResults, rankingOf } from './results.js';
 import { botInput } from './bot.js';
 import {
-  renderMarble, onMarbleEvent, setupMarble3d, disposeMarble3d,
+  renderMarble, onMarbleEvent, setupMarble3d, disposeMarble3d, overviewMarbleCamera,
 } from './render/index.js';
 
 const ROUND_SECONDS = 150;
+/** Finale length in seconds: 2 s settle, then the reveal to the winner. */
+export const FINALE_SECONDS = 6;
+
+// Prediction prop clones, one per course: stepped with the same library
+// calls as the host (stateless for the moving marble), so predicted boost,
+// pad, bumper and spinner effects match the authoritative step.
+const predictPropsCache = new Map();
 
 /**
  * Decrease a timer field toward zero.
@@ -31,7 +35,7 @@ function tickDown(marble, field, dt) {
 }
 
 /**
- * Create a marble at a spawn point in its lane.
+ * Create a marble at a spawn point in its lane on the start platform.
  * @param {object} info - Participant info from the simulation context.
  * @param {number} index - Participant index (for lane rows).
  * @param {object} course - The course definition.
@@ -40,27 +44,32 @@ function tickDown(marble, field, dt) {
 function createMarble(info, index, course) {
   const slot = typeof info.slot === 'number' ? info.slot : index;
   const laneX = ((slot % 4) - 1.5) * 1.7;
-  const laneZ = Math.floor(slot / 4) * 1.8;
-  const start = course.startLine || course.checkpoints[0];
+  const laneRow = Math.floor(slot / 4) * 1.8;
+  const sample = course.samples[0];
   const pos = {
-    x: start.x + laneX,
-    y: start.y + RADIUS + 0.12,
-    z: start.z + 3.2 + laneZ,
+    x: sample.x + sample.rx * laneX - sample.hx * (1 + laneRow),
+    y: sample.y + profileHeight(sample, laneX) + RADIUS + 0.15,
+    z: sample.z + sample.rz * laneX - sample.hz * (1 + laneRow),
   };
-  const near = closestOnPath(course.path, course.cum, pos);
   return {
     id: info.id,
     slot,
     team: info.team === undefined ? null : info.team,
     laneX,
-    laneZ,
+    laneRow,
+    radius: RADIUS,
     pos,
     vel: { x: 0, y: 0, z: 0 },
     grounded: false,
     yaw: 0,
     checkpoint: 0,
-    progress: near.progress,
-    pathIndex: near.index,
+    progress: 0,
+    pathIndex: 0,
+    trackId: 0,
+    trackIndex: 0,
+    mainIndex: 0,
+    surfKind: 'track',
+    surfId: -1,
     sectionStart: 0,
     sectionTimes: [],
     finished: false,
@@ -74,6 +83,20 @@ function createMarble(info, index, course) {
     respawnTimer: 0,
     onMover: -1,
   };
+}
+
+/**
+ * Creation of the prediction prop clone for a course (cached).
+ * @param {object} course - The course definition.
+ * @returns {Array<object>} Cloned live props.
+ */
+function predictPropsFor(course) {
+  let props = predictPropsCache.get(course.id);
+  if (!props) {
+    props = JSON.parse(JSON.stringify(course.propsTemplate));
+    predictPropsCache.set(course.id, props);
+  }
+  return props;
 }
 
 export default {
@@ -96,6 +119,7 @@ export default {
     { input: 'dash', label: 'Dash' },
   ],
   showdown: true,
+  finale: true,
   settings: [
     {
       key: 'course',
@@ -104,8 +128,9 @@ export default {
       options: [
         { value: 'random', label: 'Random' },
         { value: 'candy-cliffs', label: 'Candy Cliffs' },
-        { value: 'clockwork', label: 'Clockwork' },
+        { value: 'clockwork-tower', label: 'Clockwork Tower' },
         { value: 'sky-rails', label: 'Sky Rails' },
+        { value: 'pinball-plunge', label: 'Pinball Plunge' },
       ],
     },
   ],
@@ -113,7 +138,7 @@ export default {
   entities: ['marbles'],
 
   /**
-   * Pick a course and place every marble in its start lane.
+   * Pick a course, create its props state and place every marble.
    * @param {object} ctx - The simulation context.
    * @returns {object} The initial state.
    */
@@ -125,13 +150,16 @@ export default {
       timeLimit: ROUND_SECONDS,
       finishAt: 0,
       finishCount: 0,
+      finaleAt: 0,
+      finaleWinner: null,
+      props: createProps(course.propDefs, { dimension: '3d' }),
       players: ctx.players.map((info, index) => createMarble(info, index, course)),
     };
   },
 
   /**
-   * Roll every marble, run course elements and marble collisions, then
-   * update progress, checkpoints, finishes and falls.
+   * Roll every marble, run props and marble collisions, then update
+   * progress, checkpoints, finishes and falls.
    * @param {object} state - The game state.
    * @param {object} inputs - Sanitized inputs by player id.
    * @param {object} ctx - The simulation context.
@@ -140,11 +168,14 @@ export default {
   step(state, inputs, ctx) {
     state.time = ctx.time;
     const course = courseById(state.courseId);
-    const world = getCourseWorld(course);
-    const dynBlocks = course.movers.map((mover) => ferryBlockAt(mover, ctx.time));
-    const moverDeltas = course.movers.map(
-      (mover) => ferryDeltaAt(mover, ctx.time - ctx.dt, ctx.time),
-    );
+    // Keep moving-block snapshot positions current (pure time functions).
+    for (const prop of state.props || []) {
+      if (prop.type !== 'movingBlock') continue;
+      const centre = moverCenterAt(prop, ctx.time);
+      prop.x = centre.x;
+      prop.y = centre.y;
+      prop.z = centre.z;
+    }
 
     for (const marble of state.players) {
       tickDown(marble, 'hitCd', ctx.dt);
@@ -165,10 +196,16 @@ export default {
         continue;
       }
 
-      const input = marble.finished
+      const inFinale = state.finaleAt > 0;
+      const input = (marble.finished || inFinale)
         ? { look: { yaw: marble.yaw, pitch: 0 } }
         : inputs[marble.id];
-      const info = applyMarbleInput(marble, input, { world, dynBlocks, moverDeltas }, ctx.dt);
+      const info = applyMarbleInput(marble, input, {
+        course,
+        props: state.props,
+        time: ctx.time,
+        prevTime: ctx.time - ctx.dt,
+      }, ctx.dt);
       if (info.dashed) {
         ctx.emit('dash', { playerId: marble.id, x: marble.pos.x, y: marble.pos.y, z: marble.pos.z });
       }
@@ -188,14 +225,33 @@ export default {
           x: marble.pos.x, y: marble.pos.y, z: marble.pos.z,
         });
       }
-      applyElements(marble, course, ctx);
     }
 
+    applyElements(state, course, ctx);
     collideMarbles(state, ctx);
 
+    if (state.finaleAt > 0) {
+      // Finale settle: marbles coast on friction, race state is frozen so
+      // the measured result cannot change while the reveal plays.
+      return;
+    }
     for (const marble of state.players) {
       if ((marble.respawnTimer || 0) > 0) continue;
       updateRace(state, marble, course, ctx);
+    }
+
+    const deadline = state.timeLimit || ROUND_SECONDS;
+    if (ctx.time >= deadline || (state.finishAt > 0 && ctx.time >= state.finishAt)) {
+      state.finaleAt = ctx.time;
+      const ranking = rankingOf(state.players);
+      state.finaleWinner = ranking.length > 0 && ranking[0].length > 0 ? ranking[0][0] : null;
+      const winner = state.players.find((player) => player.id === state.finaleWinner);
+      ctx.emit('finaleStart', {
+        playerId: state.finaleWinner,
+        x: winner ? winner.pos.x : 0,
+        y: winner ? winner.pos.y : 0,
+        z: winner ? winner.pos.z : 0,
+      });
     }
   },
 
@@ -218,8 +274,8 @@ export default {
    */
   isOver(state, ctx) {
     const time = ctx && typeof ctx.time === 'number' ? ctx.time : state.time || 0;
-    if (time >= (state.timeLimit || ROUND_SECONDS)) return true;
-    return state.finishAt > 0 && time >= state.finishAt;
+    if (state.finaleAt > 0) return time >= state.finaleAt + FINALE_SECONDS;
+    return false;
   },
 
   /**
@@ -234,19 +290,23 @@ export default {
   },
 
   /**
-   * Make a compact snapshot with rounded coordinates and angles.
+   * Make a compact snapshot with rounded coordinates and angles. Positions
+   * and velocities are rounded finer than the old 0.1 m grid, whose steps
+   * made interpolated motion judder at non-60 Hz refresh rates.
    * @param {object} state - The game state.
+   * @param {object} ctx - Unused (kept for the contract signature).
    * @returns {object} The snapshot for clients.
    */
-  view(state) {
+  view(state, ctx) {
+    void ctx;
     const scores = {};
     const marbles = state.players.map((marble) => {
       scores[marble.id] = Math.floor(marble.progress || 0);
       const entry = {
         id: marble.id,
-        x: round1(marble.pos.x),
-        y: round1(marble.pos.y),
-        z: round1(marble.pos.z),
+        x: round2(marble.pos.x),
+        y: round2(marble.pos.y),
+        z: round2(marble.pos.z),
         vx: round1(marble.vel.x),
         vy: round1(marble.vel.y),
         vz: round1(marble.vel.z),
@@ -255,7 +315,12 @@ export default {
         prog: round1(marble.progress || 0),
         cp: marble.checkpoint || 0,
         fin: marble.place || 0,
+        mi: marble.mainIndex || 0,
       };
+      if ((marble.trackId || 0) > 0) {
+        entry.tk = marble.trackId;
+        entry.ti = marble.trackIndex || 0;
+      }
       if ((marble.dashCd || 0) > 0) entry.dash = round1(marble.dashCd);
       if ((marble.boostCd || 0) > 0) entry.bst = round1(marble.boostCd);
       if ((marble.respawnTimer || 0) > 0) entry.wait = round1(marble.respawnTimer);
@@ -266,17 +331,23 @@ export default {
     const deadline = state.finishAt > 0
       ? Math.min(state.finishAt, state.timeLimit || ROUND_SECONDS)
       : (state.timeLimit || ROUND_SECONDS);
-    return {
+    const out = {
       course: state.courseId,
       time: round1(state.time || 0),
       timeLeft: round1(Math.max(0, deadline - (state.time || 0))),
       scores,
       marbles,
+      props: propsView(state.props || []),
     };
+    if (state.finaleAt > 0) {
+      out.finaleT = round1((state.time || 0) - state.finaleAt);
+      if (state.finaleWinner) out.win = state.finaleWinner;
+    }
+    return out;
   },
 
   /**
-   * React to race events with effects and sounds (placeholder for now).
+   * React to race events with effects and sounds.
    * @param {object} r - The renderer drawing kit.
    * @param {object} event - The event with type and data.
    * @param {object} ctx - The render context.
@@ -288,8 +359,9 @@ export default {
 
   /**
    * Predict one tick of the local marble from its view entity, using the
-   * same rolling move as the host step (boost strips included, marble and
-   * spinner collisions left to the host).
+   * same rolling move and props steps as the host. The replay clock rides
+   * on the entity (`predTime`) because the client replays pending inputs
+   * from the newest snapshot each frame.
    * @param {object} me - The local marble entity from the view.
    * @param {object} input - The pending input for this tick.
    * @param {number} dt - Tick length in seconds.
@@ -297,15 +369,15 @@ export default {
    * @returns {void}
    */
   predictSelf(me, input, dt, view) {
-    if (!me || me.fin || me.wait) return;
+    if (!me || me.fin || me.wait || (view && typeof view.finaleT === 'number')) return;
     const course = courseById(view && view.course ? view.course : 'candy-cliffs');
-    const world = getCourseWorld(course);
-    const atTime = view && typeof view.time === 'number' ? view.time : 0;
-    const dynBlocks = course.movers.map((mover) => ferryBlockAt(mover, atTime));
-    const moverDeltas = course.movers.map(
-      (mover) => ferryDeltaAt(mover, atTime - dt, atTime),
-    );
+    if (typeof me.predTime !== 'number' || !Number.isFinite(me.predTime)) {
+      me.predTime = view && typeof view.time === 'number' ? view.time : 0;
+    }
+    const atTime = me.predTime;
     const temp = {
+      id: me.id,
+      radius: RADIUS,
       pos: { x: me.x || 0, y: me.y || 0, z: me.z || 0 },
       vel: { x: me.vx || 0, y: me.vy || 0, z: me.vz || 0 },
       grounded: me.g === 1,
@@ -313,16 +385,32 @@ export default {
       dashCd: me.dash || 0,
       boostCd: me.bst || 0,
       onMover: typeof me.mov === 'number' ? me.mov : -1,
+      surfKind: typeof me.mov === 'number' ? 'mover' : 'track',
+      surfId: typeof me.mov === 'number' ? me.mov : -1,
+      trackId: typeof me.tk === 'number' ? me.tk : 0,
+      trackIndex: typeof me.ti === 'number' ? me.ti : -1,
+      mainIndex: typeof me.mi === 'number' ? me.mi : -1,
+      progress: me.prog || 0,
+      respawnTimer: 0,
     };
-    applyMarbleInput(temp, input, { world, dynBlocks, moverDeltas }, dt);
-    for (const strip of course.boosts) {
-      if (!boostReady(temp, strip)) continue;
-      temp.vel.x += strip.dirX * strip.power;
-      temp.vel.z += strip.dirZ * strip.power;
-      capHorizontalSpeed(temp, 20);
-      temp.boostCd = 0.9;
-      break;
-    }
+    applyMarbleInput(temp, input, {
+      course,
+      props: course.propsTemplate,
+      time: atTime,
+      prevTime: atTime - dt,
+    }, dt);
+    // Props (boosts, pads, bumpers, spinners) with the library's own rules.
+    const predictCtx = {
+      time: atTime,
+      dt,
+      emit(type, data) {
+        if (type === 'jumpLaunch') temp.grounded = false;
+        if (type === 'boost') temp.boostCd = 0.9;
+        void data;
+      },
+    };
+    applyElements({ players: [temp], props: predictPropsFor(course) }, course, predictCtx);
+    me.predTime = atTime + dt;
     me.x = temp.pos.x;
     me.y = temp.pos.y;
     me.z = temp.pos.z;
@@ -331,6 +419,15 @@ export default {
     me.vz = temp.vel.z;
     me.yawAngle = temp.yaw;
     me.g = temp.grounded ? 1 : 0;
+    me.prog = temp.progress || 0;
+    if (typeof temp.mainIndex === 'number') me.mi = temp.mainIndex;
+    if ((temp.trackId || 0) > 0) {
+      me.tk = temp.trackId;
+      me.ti = temp.trackIndex;
+    } else {
+      delete me.tk;
+      if (typeof temp.trackIndex === 'number') me.ti = temp.trackIndex;
+    }
     if (temp.dashCd > 0) me.dash = temp.dashCd;
     else delete me.dash;
     if (temp.onMover >= 0) me.mov = temp.onMover;
@@ -346,6 +443,16 @@ export default {
    */
   render(r, view, ctx) {
     renderMarble(r, view, ctx);
+  },
+
+  /**
+   * Pose the high oblique overview camera (dev preview camera=overview).
+   * @param {object} r3d - The framework 3D renderer kit.
+   * @param {object} view - The latest snapshot.
+   * @returns {void}
+   */
+  overviewCamera(r3d, view) {
+    overviewMarbleCamera(r3d, view);
   },
 
   /**

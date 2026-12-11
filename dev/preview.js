@@ -9,7 +9,9 @@
 // `course`, `holes` and `map` when the game defines them. For 3D games the
 // WebGL layer is created like the match scene does, and `camera=first`
 // follows the first bot (or the `me` slot) in first person instead of the
-// default spectator view.
+// default spectator view; `camera=overview` lets a 3D game pose a high
+// oblique overview camera over its whole course when it exposes
+// overviewCamera(r3d, view).
 
 import { botNames } from '../src/bots/names.js';
 import { createLoop } from '../src/engine/loop.js';
@@ -185,7 +187,14 @@ async function main() {
       if (is3d) {
         clear2dFor3d(renderer);
       }
-      game.render(renderer, interpolatedView(viewSession, alpha), renderCtx);
+      const view = interpolatedView(viewSession, alpha);
+      game.render(renderer, view, renderCtx);
+      // camera=overview: let the game pose its high course camera (3D
+      // games may expose overviewCamera(r3d, view)) after its own render.
+      if (cameraMode === 'overview' && layer3d && layer3d.r3d
+        && typeof game.overviewCamera === 'function') {
+        game.overviewCamera(layer3d.r3d, view);
+      }
       if (layer3d && layer3d.r3d) {
         layer3d.r3d.render();
       }
