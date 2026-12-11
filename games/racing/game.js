@@ -7,7 +7,7 @@ import { normalizeKart, stepKart } from './kart.js';
 import { getTrack, pickTrackId } from './tracks/index.js';
 import { isRaceOver, makeView, setupRound, stepRound } from './rules.js';
 import { buildResults } from './results.js';
-import { onRaceEvent, renderRace } from './render.js';
+import { onRaceEvent, renderRace } from './render/render.js';
 
 const SETTINGS = [
   {
@@ -120,7 +120,7 @@ export default {
   },
 
   /**
-   * Draw the placeholder track, karts and HUD from the follow camera.
+   * Draw the track, karts, effects and HUD from the follow camera.
    * @param {object} r - The renderer drawing kit.
    * @param {object} view - The interpolated snapshot.
    * @param {object} ctx - The render context.

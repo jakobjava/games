@@ -1,0 +1,304 @@
+// Track themes and precomputed ribbon geometry for Drift Derby. The
+// static painting lives in track-paint.js, the tiled offscreen cache in
+// track-cache.js and the animated pads in pads.js; this file owns the
+// data all of them use.
+
+import { createRng } from '../../../src/engine/rng.js';
+import { palette, shade, tint, mix } from '../../../src/gfx/palette.js';
+import { nearestOnTrack } from '../track.js';
+
+const CURB_WIDTH = 36;
+const extrasCache = new Map();
+
+/**
+ * The spark and flame color for a boost level: 1 accent, 2 cyan, 3 purple.
+ * @param {number} level - The boost level, 0 to 3.
+ * @returns {string} A palette color.
+ */
+export function boostLevelColor(level) {
+  if (level >= 3) return palette.p5;
+  if (level === 2) return palette.p6;
+  return palette.accent;
+}
+
+/**
+ * Palette color for a track surface name.
+ * @param {string} surface - The surface name.
+ * @returns {string} A palette color.
+ */
+export function surfaceColor(surface) {
+  if (surface === 'dirt') return shade(palette.sand, 0.18);
+  if (surface === 'grass') return palette.grass;
+  if (surface === 'sand') return palette.sand;
+  if (surface === 'ice') return palette.ice;
+  if (surface === 'snow') return palette.text;
+  return palette.stone;
+}
+
+/**
+ * The color theme for a track, keyed by its declared theme.
+ * @param {object} track - The runtime track.
+ * @returns {object} The theme colors.
+ */
+export function themeForTrack(track) {
+  if (track.theme === 'dune') {
+    return {
+      ground: tint(palette.sand, 0.06),
+      groundLight: tint(palette.sand, 0.13),
+      groundDark: shade(palette.sand, 0.05),
+      outside: shade(palette.sand, 0.3),
+      outsideDark: shade(palette.sand, 0.42),
+      outsideLight: shade(palette.sand, 0.2),
+      road: shade(palette.sand, 0.44),
+      roadDark: shade(palette.sand, 0.56),
+      roadLight: tint(shade(palette.sand, 0.44), 0.16),
+      center: tint(palette.sand, 0.32),
+      centerAlpha: 0.65,
+      edgeLine: palette.text,
+      edgeAlpha: 0.4,
+      wall: palette.stone,
+      wallDark: shade(palette.stone, 0.3),
+      wallLight: tint(palette.stone, 0.28),
+      curbA: palette.lava,
+      curbB: palette.text,
+    };
+  }
+  if (track.theme === 'ice') {
+    return {
+      ground: palette.text,
+      groundLight: tint(palette.text, 0.3),
+      groundDark: shade(palette.text, 0.08),
+      outside: mix(palette.stone, palette.night, 0.42),
+      outsideDark: mix(palette.stone, palette.night, 0.58),
+      outsideLight: mix(palette.stone, palette.night, 0.3),
+      road: shade(palette.ice, 0.17),
+      roadDark: shade(palette.ice, 0.3),
+      roadLight: tint(palette.ice, 0.3),
+      center: palette.text,
+      centerAlpha: 0.55,
+      edgeLine: palette.water,
+      edgeAlpha: 0.55,
+      wall: mix(palette.stone, palette.water, 0.3),
+      wallDark: shade(palette.stone, 0.28),
+      wallLight: tint(palette.ice, 0.4),
+      curbA: palette.water,
+      curbB: palette.text,
+    };
+  }
+  return {
+    ground: palette.grass,
+    groundLight: tint(palette.grass, 0.1),
+    groundDark: shade(palette.grass, 0.09),
+    outside: shade(palette.grass, 0.36),
+    outsideDark: shade(palette.grass, 0.48),
+    outsideLight: shade(palette.grass, 0.26),
+    road: palette.stone,
+    roadDark: shade(palette.stone, 0.18),
+    roadLight: tint(palette.stone, 0.14),
+    center: tint(palette.stone, 0.4),
+    centerAlpha: 0.6,
+    edgeLine: palette.text,
+    edgeAlpha: 0.45,
+    wall: palette.wood,
+    wallDark: shade(palette.wood, 0.3),
+    wallLight: tint(palette.wood, 0.26),
+    curbA: palette.danger,
+    curbB: palette.text,
+  };
+}
+
+/**
+ * Offset a polyline by a distance along its per-point normals.
+ * @param {Array<object>} points - The polyline points.
+ * @param {number} offset - The signed offset distance.
+ * @returns {Array<object>} The offset points.
+ */
+function offsetPolyline(points, offset) {
+  return points.map((point, index) => {
+    const prev = points[Math.max(0, index - 1)];
+    const next = points[Math.min(points.length - 1, index + 1)];
+    let dx = next.x - prev.x;
+    let dy = next.y - prev.y;
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len;
+    dy /= len;
+    return { x: point.x - dy * offset, y: point.y + dx * offset };
+  });
+}
+
+/**
+ * Cone positions along both edges of a shortcut corridor.
+ * @param {object} shortcut - The runtime shortcut.
+ * @returns {Array<object>} Cone points with outward normal and tangent.
+ */
+function shortcutCones(shortcut) {
+  const cones = [];
+  const points = shortcut.points;
+  const edgeOffset = shortcut.w + shortcut.runoff * 0.45;
+  let travelled = 0;
+  let nextAt = 80;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const from = points[index];
+    const to = points[index + 1];
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const segLen = Math.hypot(dx, dy) || 1;
+    const tx = dx / segLen;
+    const ty = dy / segLen;
+    while (nextAt < travelled + segLen - 40) {
+      const t = (nextAt - travelled) / segLen;
+      const centreX = from.x + dx * t;
+      const centreY = from.y + dy * t;
+      for (const side of [-1, 1]) {
+        cones.push({
+          x: centreX - ty * side * edgeOffset,
+          y: centreY + tx * side * edgeOffset,
+          nx: -ty * side,
+          ny: tx * side,
+          tx,
+          ty,
+        });
+      }
+      nextAt += 150;
+    }
+    travelled += segLen;
+  }
+  return cones;
+}
+
+/**
+ * Soft ground patches scattered over the whole track bounds. They are
+ * generated once per track (not per tile) so a patch crossing a tile
+ * seam paints identically in both neighbouring tiles.
+ * @param {object} track - The runtime track.
+ * @param {string} suffix - The patch list name for the rng seed.
+ * @param {number} count - How many patches to place.
+ * @returns {Array<object>} The patch ellipses.
+ */
+function makePatches(track, suffix, count) {
+  const rng = createRng(`${track.id}-patches-${suffix}`);
+  const patches = [];
+  for (let index = 0; index < count; index += 1) {
+    patches.push({
+      x: rng.range(-80, track.bounds.width + 80),
+      y: rng.range(-80, track.bounds.height + 80),
+      rx: rng.range(90, 240),
+      ry: rng.range(38, 90),
+      rot: rng.range(0, Math.PI),
+      light: index % 2 === 0,
+    });
+  }
+  return patches;
+}
+
+/**
+ * Precomputed ribbon and pad data for a track, built once and reused.
+ * @param {object} track - The runtime track.
+ * @returns {object} The extras for the renderer.
+ */
+export function getTrackExtras(track) {
+  const cached = extrasCache.get(track.id);
+  if (cached) return cached;
+  const samples = track.samples;
+  const sidePoint = (sample, dist, side) => ({
+    x: sample.x + sample.nx * dist * side,
+    y: sample.y + sample.ny * dist * side,
+  });
+  const wallLeft = samples.map((sample) => sidePoint(sample, sample.wall, 1));
+  const wallRight = samples.map((sample) => sidePoint(sample, sample.wall, -1));
+  const roadLeft = samples.map((sample) => sidePoint(sample, sample.w, 1));
+  const roadRight = samples.map((sample) => sidePoint(sample, sample.w, -1));
+  const edgeLeft = samples.map((sample) => sidePoint(sample, Math.max(8, sample.w - 10), 1));
+  const edgeRight = samples.map((sample) => sidePoint(sample, Math.max(8, sample.w - 10), -1));
+  const curbOuterLeft = samples.map((sample) => sidePoint(sample, sample.w + CURB_WIDTH, 1));
+  const curbOuterRight = samples.map((sample) => sidePoint(sample, sample.w + CURB_WIDTH, -1));
+  const gate = track.checkpoints[0];
+  const startSample = samples[gate.index] || samples[0];
+  const extras = {
+    wallLeft,
+    wallRight,
+    roadLeft,
+    roadRight,
+    edgeLeft,
+    edgeRight,
+    curbOuterLeft,
+    curbOuterRight,
+    center: samples.map((sample) => ({ x: sample.x, y: sample.y })),
+    // Wrap both sides back to sample 0 so the two jump segments of the
+    // ribbon polygon lie on the same radial line; otherwise a wedge
+    // between them (at the start gate) fills with winding zero.
+    wallPoly: [...wallLeft, wallLeft[0], ...wallRight.slice().reverse(), wallRight[0]],
+    roadPoly: [...roadLeft, roadLeft[0], ...roadRight.slice().reverse(), roadRight[0]],
+    curbWidth: CURB_WIDTH,
+    gates: track.checkpoints.map((checkpoint) => ({
+      left: {
+        x: checkpoint.x + checkpoint.nx * checkpoint.half,
+        y: checkpoint.y + checkpoint.ny * checkpoint.half,
+      },
+      right: {
+        x: checkpoint.x - checkpoint.nx * checkpoint.half,
+        y: checkpoint.y - checkpoint.ny * checkpoint.half,
+      },
+    })),
+    start: {
+      x: gate.x,
+      y: gate.y,
+      nx: gate.nx,
+      ny: gate.ny,
+      tx: gate.tx,
+      ty: gate.ty,
+      half: startSample.w,
+    },
+    patchesOutside: makePatches(track, 'outside', 55),
+    patchesInside: makePatches(track, 'inside', 60),
+    shortcuts: track.shortcuts.map((shortcut) => {
+      const outerLeft = offsetPolyline(shortcut.points, shortcut.w + shortcut.runoff);
+      const outerRight = offsetPolyline(shortcut.points, -(shortcut.w + shortcut.runoff));
+      const mainLeft = offsetPolyline(shortcut.points, shortcut.w);
+      const mainRight = offsetPolyline(shortcut.points, -shortcut.w);
+      return {
+        ...shortcut,
+        runoffPoly: [...outerLeft, ...outerRight.slice().reverse()],
+        mainPoly: [...mainLeft, ...mainRight.slice().reverse()],
+        trackLeft: offsetPolyline(shortcut.points, shortcut.w * 0.45),
+        trackRight: offsetPolyline(shortcut.points, -shortcut.w * 0.45),
+        edgeLeft: offsetPolyline(shortcut.points, shortcut.w + shortcut.runoff * 0.45),
+        edgeRight: offsetPolyline(shortcut.points, -(shortcut.w + shortcut.runoff * 0.45)),
+        cones: shortcutCones(shortcut),
+      };
+    }),
+    pads: track.pads.map((pad) => {
+      const nearest = nearestOnTrack(track, pad.x, pad.y);
+      return { ...pad, angle: Math.atan2(nearest.ty, nearest.tx) };
+    }),
+    jumps: track.jumps.map((jump) => {
+      const nearest = nearestOnTrack(track, jump.x, jump.y);
+      return { ...jump, angle: Math.atan2(nearest.ty, nearest.tx) };
+    }),
+  };
+  extrasCache.set(track.id, extras);
+  while (extrasCache.size > 3) {
+    extrasCache.delete(extrasCache.keys().next().value);
+  }
+  return extras;
+}
+
+
+/**
+ * The visible world rectangle for the camera, expanded for culling.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} track - The runtime track.
+ * @param {number} margin - The culling margin in world units.
+ * @returns {object} The rectangle with x, y, w and h.
+ */
+export function cameraViewRect(r, track, margin) {
+  if (r && r.camera && typeof r.camera.x === 'number' && typeof r.camera.y === 'number') {
+    return {
+      x: r.camera.x - margin,
+      y: r.camera.y - margin,
+      w: 1920 + margin * 2,
+      h: 1080 + margin * 2,
+    };
+  }
+  return { x: -margin, y: -margin, w: track.bounds.width + margin * 2, h: track.bounds.height + margin * 2 };
+}
