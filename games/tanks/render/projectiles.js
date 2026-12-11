@@ -100,6 +100,9 @@ export function drawMines(r, view, time) {
  */
 export function drawShells(r, view, time) {
   for (const shell of (view && view.shells) || []) {
+    const isMissile = Boolean(shell.missile);
+    const body = isMissile ? palette.danger : palette.accent;
+    const radius = isMissile ? SHELL_RADIUS + 3 : SHELL_RADIUS;
     const trail = trailFor(shell, time);
     const points = trail.points.concat([{ x: shell.x, y: shell.y }]);
     const ctx = r.ctx;
@@ -111,7 +114,7 @@ export function drawShells(r, view, time) {
         ctx.beginPath();
         ctx.moveTo(points[index - 1].x, points[index - 1].y);
         ctx.lineTo(points[index].x, points[index].y);
-        ctx.strokeStyle = alpha(palette.accent, 0.14 + 0.44 * fraction);
+        ctx.strokeStyle = alpha(body, 0.14 + 0.44 * fraction);
         ctx.lineWidth = 2.5 + 4.5 * fraction;
         ctx.stroke();
       }
@@ -123,13 +126,29 @@ export function drawShells(r, view, time) {
     ctx.translate(shell.x, shell.y);
     ctx.rotate(heading);
     ctx.beginPath();
-    ctx.ellipse(0, 0, SHELL_RADIUS + 7, SHELL_RADIUS, 0, 0, Math.PI * 2);
-    ctx.fillStyle = alpha(palette.accent, 0.35);
+    ctx.ellipse(0, 0, radius + 7, radius, 0, 0, Math.PI * 2);
+    ctx.fillStyle = alpha(body, 0.35);
     ctx.fill();
+    if (isMissile) {
+      // Fins and a bright nose make the missile read apart from shells.
+      ctx.beginPath();
+      ctx.moveTo(-radius - 2, -radius * 0.9);
+      ctx.lineTo(-radius - 9, -radius * 1.6);
+      ctx.lineTo(-radius + 3, -radius * 0.4);
+      ctx.closePath();
+      ctx.fillStyle = palette.ink;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-radius - 2, radius * 0.9);
+      ctx.lineTo(-radius - 9, radius * 1.6);
+      ctx.lineTo(-radius + 3, radius * 0.4);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
 
-    r.shape.circle(shell.x, shell.y, SHELL_RADIUS, {
-      fill: palette.accent,
+    r.shape.circle(shell.x, shell.y, radius, {
+      fill: body,
       outline: palette.ink,
       width: 3,
     });

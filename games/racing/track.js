@@ -22,6 +22,12 @@ export const SURFACES = {
   sand: { grip: 3.8, speed: 0.55, accel: 0.6, drag: 1.3 },
   ice: { grip: 1.35, speed: 0.94, accel: 0.9, drag: 0.2 },
   snow: { grip: 2.6, speed: 0.72, accel: 0.8, drag: 0.8 },
+  // Props surface zones (ice/mud/water) and lava pits keep kart-scale
+  // numbers here; the props library itself reports its own grip scale,
+  // which games map through this table (see track-query.js).
+  mud: { grip: 3.2, speed: 0.62, accel: 0.75, drag: 1.1 },
+  water: { grip: 4.5, speed: 0.68, accel: 0.8, drag: 0.9 },
+  lava: { grip: 3, speed: 0.55, accel: 0.7, drag: 1.2 },
 };
 
 /**
@@ -301,6 +307,17 @@ export function buildTrack(def) {
     })),
     zones: (def.zones || []).map((zone) => ({
       x: zone.x, y: zone.y, r: zone.r, surface: zone.surface,
+    })),
+    // Props library map data (see src/props): the simulation builds the
+    // live props from these in setup, clients rebuild the same static
+    // layout from the track id, and only dynamic rows ride along in
+    // snapshots. Each entry gains the driving level of the road under
+    // it so bridges layer correctly.
+    propDefs: (def.props || []).map((prop) => ({
+      ...prop,
+      trackLevel: levelForDist(
+        elevatedBands, length, nearestOnPoints(samples, prop.x, prop.y).distAlong,
+      ),
     })),
     shortcuts,
     bounds: {

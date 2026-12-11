@@ -13,6 +13,9 @@ export const SPRINT_READY_TIME = 0.15;
 export const ABILITY_COOLDOWN = 12;
 export const PAD_LIFETIME = 8;
 export const LONGSHOT_CHARGE_TIME = 0.8;
+export const OVERCHARGE_TIME = 8;
+export const OVERCHARGE_DAMAGE_MUL = 1.5;
+export const OVERCHARGE_INTERVAL_MUL = 0.75;
 
 export const WEAPONS = {
   zapper: {
@@ -133,6 +136,7 @@ export function resetWeapons(player) {
   player.charging = false;
   player.recoilIndex = 0;
   player.lastShotAt = -100;
+  player.overcharge = 0;
   player.readyTimer = 0;
   player.wasSprinting = false;
   player.zooming = false;
@@ -315,7 +319,7 @@ export function updateWeapons(state, player, input, ctx) {
       player.chargeTime = 0;
       if ((player.ammo.longshot || 0) > 0) {
         player.ammo.longshot -= 1;
-        player.fireTimer = def.interval;
+        player.fireTimer = def.interval * ((player.overcharge || 0) > 0 ? OVERCHARGE_INTERVAL_MUL : 1);
         player.protection = 0;
         pushShot('longshot', chargeFrac);
       }
@@ -338,7 +342,7 @@ export function updateWeapons(state, player, input, ctx) {
     return shots;
   }
   player.ammo[player.currentWeapon] -= 1;
-  player.fireTimer = def.interval;
+  player.fireTimer = def.interval * ((player.overcharge || 0) > 0 ? OVERCHARGE_INTERVAL_MUL : 1);
   player.protection = 0;
   pushShot(player.currentWeapon, 1);
   return shots;

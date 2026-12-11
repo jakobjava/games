@@ -1,14 +1,15 @@
 import { wrapAngle } from '../../src/engine/math.js';
-import {
-  ARENA_X, ARENA_Y, cellAt, cellCenter, CELL_HEIGHT, CELL_WIDTH, findCellPath,
-  MAZE_HEIGHT, MAZE_WIDTH, openNeighbourCount,
-} from './maze.js';
+import { dangerAt } from '../../src/props/index.js';
+import { ARENA_CX, ARENA_CY, clampToArena } from './arenas.js';
 import { castShellPath } from './path.js';
 import { enemyTanks, findFiringSolution, scoreAngle } from './aiming.js';
 import { hasLineOfSight, steer } from './bot-move.js';
+import { findNavPath, pointBlockedForTank, segmentClearForTank } from './navigate.js';
 import { mineCountFor } from './combat.js';
-import { shellCountFor, SHELL_RADIUS, SHELL_SPEED } from './shells.js';
+import { shellCastOptions, shellCountFor, SHELL_SPEED } from './shells.js';
 import { TANK_RADIUS } from './movement.js';
+import { isPowerup, shieldActive } from './powerups.js';
+import { insideSafeRect, safeRectAt } from './rounds.js';
 
 const SETTINGS = {
   easy: {
@@ -16,18 +17,21 @@ const SETTINGS = {
     sweepRangeDeg: 20, sweepStepDeg: 5, sweepFull: false, mirrors: false,
     refine: false, refineStepDeg: 2, dodgeChance: 0.35, dodgeHorizon: 0.55,
     mineChance: 0.2, preferredMin: 180, preferredMax: 520, strafeChance: 0.3,
+    barrelAware: 0.55, grabRange: 170, switchChance: 0.15, dangerWeight: 0, shrinkLead: 0,
   },
   normal: {
     delayTicks: 16, speed: 0.92, aimNoiseDeg: 4, lead: 0.7, bounceDepth: 1,
     sweepRangeDeg: 40, sweepStepDeg: 4, sweepFull: false, mirrors: true,
     refine: true, refineStepDeg: 1.5, dodgeChance: 0.75, dodgeHorizon: 0.85,
     mineChance: 0.55, preferredMin: 210, preferredMax: 480, strafeChance: 0.55,
+    barrelAware: 0.85, grabRange: 380, switchChance: 0.6, dangerWeight: 3, shrinkLead: 1.5,
   },
   hard: {
     delayTicks: 9, speed: 1, aimNoiseDeg: 1.5, lead: 1, bounceDepth: 3,
     sweepRangeDeg: 40, sweepStepDeg: 8, sweepFull: true, mirrors: true,
     refine: true, refineStepDeg: 2, dodgeChance: 1, dodgeHorizon: 1.15,
     mineChance: 0.9, preferredMin: 240, preferredMax: 440, strafeChance: 0.7,
+    barrelAware: 1.05, grabRange: 700, switchChance: 1, dangerWeight: 6, shrinkLead: 3,
   },
 };
 
@@ -42,6 +46,7 @@ function settingsFor(difficulty) {
 
 /**
  * Closest point on a polyline to a point, with distance along the path.
+ * Warp segments (portal jumps) are skipped like in the shell cast.
  * @param {{x: number, y: number}} point - The point.
  * @param {Array<{x: number, y: number}>} points - Polyline points.
  * @returns {{dist: number, x: number, y: number, along: number, dx: number, dy: number}} Closest info.
@@ -50,8 +55,11 @@ function closestOnPath(point, points) {
   let best = { dist: Infinity, x: point.x, y: point.y, along: 0, dx: 1, dy: 0 };
   let travelled = 0;
   for (let index = 1; index < points.length; index += 1) {
-    const a = points[index - 1];
     const b = points[index];
+    if (b.warp) {
+      continue;
+    }
+    const a = points[index - 1];
     const abx = b.x - a.x;
     const aby = b.y - a.y;
     const segLen = Math.hypot(abx, aby);
@@ -95,18 +103,24 @@ function planDodge(state, me, ctx, settings, memory) {
     kind: 'tank', id: me.id, ownerId: me.id, x: me.x, y: me.y, radius: TANK_RADIUS,
   }];
   for (const shell of state.shells || []) {
-    const cast = castShellPath(shell.x, shell.y, Math.atan2(shell.vy, shell.vx), state.walls, obstacle, {
-      maxBounces: shell.bouncesLeft,
-      maxDistance: SHELL_SPEED * settings.dodgeHorizon,
-      shellRadius: SHELL_RADIUS,
-    });
+    const cast = castShellPath(
+      shell.x,
+      shell.y,
+      Math.atan2(shell.vy, shell.vx),
+      state.walls,
+      obstacle,
+      shellCastOptions(state, {
+        maxBounces: shell.bouncesLeft,
+        maxDistance: SHELL_SPEED * settings.dodgeHorizon,
+      }),
+    );
     const closest = closestOnPath(me, cast.points);
     const arrival = (cast.hit && cast.hit.kind === 'tank'
       ? cast.hit.dist
       : closest.along) / SHELL_SPEED;
     const threatens = cast.hit && cast.hit.kind === 'tank'
       ? true
-      : closest.dist <= TANK_RADIUS + SHELL_RADIUS + 18;
+      : closest.dist <= TANK_RADIUS + 7 + 18;
     if (!threatens || arrival > settings.dodgeHorizon) {
       continue;
     }
@@ -120,38 +134,56 @@ function planDodge(state, me, ctx, settings, memory) {
   const side = best.closest.dx * (me.y - best.closest.y)
     - best.closest.dy * (me.x - best.closest.x);
   const sign = Math.abs(side) > 4 ? Math.sign(side) : (memory.strafeDir || 1);
-  // Perpendicular to the shell path, on the side the tank already is.
   memory.dodgeX = -best.closest.dy * sign;
   memory.dodgeY = best.closest.dx * sign;
   memory.dodgeUntilTick = ctx.tick + Math.ceil(best.arrival * 60) + 8;
 }
 
 /**
- * Pick a target: nearest by maze path, sticky, hard prefers proven killers.
+ * Total drive length of a waypoint path from a start point.
+ * @param {{x: number, y: number}} from - Start point.
+ * @param {Array<{x: number, y: number}>} path - Waypoints.
+ * @returns {number} Length in pixels.
+ */
+function pathLength(from, path) {
+  let total = 0;
+  let prev = from;
+  for (const point of path) {
+    total += Math.hypot(point.x - prev.x, point.y - prev.y);
+    prev = point;
+  }
+  return total;
+}
+
+/**
+ * Pick a target: nearest by nav path (through portals and around walls),
+ * sticky, hard prefers proven killers.
  * @param {object} state - The game state.
  * @param {object} me - The bot tank.
  * @param {object} ctx - The simulation context.
- * @param {string} difficulty - The bot difficulty.
+ * @param {object} settings - The difficulty settings.
  * @param {object} memory - The bot memory.
- * @returns {{target: ?object, path: Array<object>}} Target and cell path to it.
+ * @returns {{target: ?object, path: Array<object>}} Target and nav path.
  */
-function pickTarget(state, me, ctx, difficulty, memory) {
+function pickTarget(state, me, ctx, settings, memory) {
+  void ctx;
   const enemies = enemyTanks(state, me, ctx);
   if (enemies.length === 0) {
     return { target: null, path: [] };
   }
-  const myCell = cellAt(me.x, me.y);
   let best = null;
   let bestScore = Infinity;
   let bestPath = [];
   for (const enemy of enemies) {
-    const path = findCellPath(state.wallCode, myCell, cellAt(enemy.x, enemy.y));
-    let score = path.length * ((CELL_WIDTH + CELL_HEIGHT) / 2)
-      + Math.hypot(enemy.x - me.x, enemy.y - me.y) * 0.2;
+    const path = findNavPath(state, me, enemy, { dangerWeight: settings.dangerWeight });
+    const drive = path.length > 0
+      ? pathLength(me, path)
+      : Math.hypot(enemy.x - me.x, enemy.y - me.y) * 2;
+    let score = drive;
     if (memory.targetId === enemy.id) {
       score -= 60;
     }
-    if (difficulty === 'hard') {
+    if (memory.difficulty === 'hard') {
       score -= (state.roundKos[enemy.id] || 0) * 120;
     }
     if (score < bestScore) {
@@ -164,7 +196,91 @@ function pickTarget(state, me, ctx, difficulty, memory) {
 }
 
 /**
- * Refresh the bot plan: target, firing solution, dodge, destination, mines.
+ * Nearest useful ready pedestal within grabbing range, or null.
+ * @param {object} state - The game state.
+ * @param {object} me - The bot tank.
+ * @param {object} settings - The difficulty settings.
+ * @returns {?object} The pedestal prop, or null.
+ */
+function pedestalTarget(state, me, settings) {
+  const now = state.roundTime || 0;
+  let best = null;
+  let bestDist = settings.grabRange;
+  for (const prop of state.props || []) {
+    if (prop.type !== 'pedestal' || !prop.ready || !isPowerup(prop.item)) {
+      continue;
+    }
+    if (prop.item === 'triple' && (me.tripleUntil || 0) > now) continue;
+    if (prop.item === 'shield' && shieldActive(me, now)) continue;
+    if (prop.item === 'speed' && (me.speedUntil || 0) > now) continue;
+    if (prop.item === 'homing' && me.homing) continue;
+    const dist = Math.hypot(prop.x - me.x, prop.y - me.y);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = prop;
+    }
+  }
+  return best;
+}
+
+/**
+ * A flee destination when standing in a barrel's danger zone, scaled by
+ * how cautiously this difficulty minds barrels. Null when safe enough.
+ * @param {object} state - The game state.
+ * @param {object} me - The bot tank.
+ * @param {object} settings - The difficulty settings.
+ * @returns {?{x: number, y: number}} The flee point, or null.
+ */
+function barrelFleePoint(state, me, settings) {
+  const danger = dangerAt(state.props, me.x, me.y);
+  if (danger.type !== 'barrel' || !danger.propId) {
+    return null;
+  }
+  const barrel = (state.props || []).find((prop) => prop.id === danger.propId);
+  if (!barrel) {
+    return null;
+  }
+  const blast = barrel.blastRadius || 175;
+  const dist = Math.hypot(me.x - barrel.x, me.y - barrel.y);
+  if (dist > (blast + TANK_RADIUS) * settings.barrelAware) {
+    return null;
+  }
+  const awayX = dist > 1 ? (me.x - barrel.x) / dist : 1;
+  const awayY = dist > 1 ? (me.y - barrel.y) / dist : 0;
+  return clampToArena(me.x + awayX * 300, me.y + awayY * 300);
+}
+
+/**
+ * A switch to drive over when a closed gate blocks the way to the target.
+ * @param {object} state - The game state.
+ * @param {object} me - The bot tank.
+ * @param {{x: number, y: number}} target - The target tank.
+ * @returns {?{x: number, y: number}} The switch point, or null.
+ */
+function switchPoint(state, me, target) {
+  if (hasLineOfSight(state, me, target)) {
+    return null;
+  }
+  for (const gate of state.props || []) {
+    if (gate.type !== 'gate' || gate.hidden || (gate.open01 || 0) >= 0.8) {
+      continue;
+    }
+    const sw = (state.props || []).find(
+      (prop) => prop.type === 'switch' && prop.link === gate.link && !prop.on,
+    );
+    if (!sw) {
+      continue;
+    }
+    if (Math.hypot(sw.x - me.x, sw.y - me.y) <= 640) {
+      return { x: sw.x, y: sw.y };
+    }
+  }
+  return null;
+}
+
+/**
+ * Refresh the bot plan: target, firing solution, dodge, destination
+ * (combat range, cover, barrels, shrink, switches, power-ups), mines.
  * @param {object} state - The game state.
  * @param {object} me - The bot tank.
  * @param {object} ctx - The simulation context.
@@ -173,7 +289,6 @@ function pickTarget(state, me, ctx, difficulty, memory) {
  * @returns {void}
  */
 function think(state, me, ctx, settings, memory) {
-  const difficulty = memory.difficulty || 'normal';
   if (!memory.strafeDir) {
     memory.strafeDir = ctx.rng.chance(0.5) ? 1 : -1;
   }
@@ -184,9 +299,10 @@ function think(state, me, ctx, settings, memory) {
   memory.layMine = false;
   planDodge(state, me, ctx, settings, memory);
 
-  const picked = pickTarget(state, me, ctx, difficulty, memory);
+  const picked = pickTarget(state, me, ctx, settings, memory);
   const target = picked.target;
   memory.targetId = target ? target.id : null;
+  const directLos = target ? hasLineOfSight(state, me, target) : false;
 
   const solution = findFiringSolution(state, me, ctx, settings);
   let aimAngle = me.turret;
@@ -195,7 +311,8 @@ function think(state, me, ctx, settings, memory) {
     const noisyAngle = solution.angle + noise;
     aimAngle = noisyAngle;
     const rescored = scoreAngle(state, me, ctx, noisyAngle, settings.bounceDepth);
-    if ((rescored.kind === 'enemy' || rescored.kind === 'mine') && rescored.score >= 40) {
+    if ((rescored.kind === 'enemy' || rescored.kind === 'mine'
+      || rescored.kind === 'barrel' || rescored.kind === 'switch') && rescored.score >= 40) {
       memory.fireAngle = noisyAngle;
       memory.fireExpiresTick = ctx.tick + 30;
     }
@@ -206,28 +323,61 @@ function think(state, me, ctx, settings, memory) {
     const leadY = target.y + (target.vy || 0) * flight * settings.lead;
     const noise = (ctx.rng.range(-settings.aimNoiseDeg, settings.aimNoiseDeg) * Math.PI) / 180;
     aimAngle = Math.atan2(leadY - me.y, leadX - me.x) + noise;
+    // A homing charge is worth firing on sight: the missile locks itself.
+    if (me.homing && directLos && dist < 850) {
+      memory.fireAngle = aimAngle;
+      memory.fireExpiresTick = ctx.tick + 30;
+    }
   }
   memory.aimAngle = aimAngle;
 
-  let dest = {
-    x: ARENA_X + MAZE_WIDTH / 2,
-    y: ARENA_Y + MAZE_HEIGHT / 2,
-  };
+  let dest = { x: ARENA_CX, y: ARENA_CY };
   let waypoints = [];
-  if (target) {
+  const now = state.roundTime || 0;
+  const rect = safeRectAt(state, now + settings.shrinkLead);
+  const shrinkFlee = !insideSafeRect(rect, me.x, me.y, 24);
+  const barrelDest = barrelFleePoint(state, me, settings);
+  const prize = pedestalTarget(state, me, settings);
+
+  let destSet = false;
+  if (shrinkFlee) {
+    const inside = {
+      x: Math.max(rect.x + 56, Math.min(rect.x + rect.w - 56, me.x)),
+      y: Math.max(rect.y + 56, Math.min(rect.y + rect.h - 56, me.y)),
+    };
+    dest = {
+      x: inside.x + (ARENA_CX - inside.x) * 0.3,
+      y: inside.y + (ARENA_CY - inside.y) * 0.3,
+    };
+    destSet = true;
+  } else if (barrelDest) {
+    dest = barrelDest;
+    destSet = true;
+  } else if (prize && (!solution
+    || (prize.item === 'homing' && Math.hypot(prize.x - me.x, prize.y - me.y) < 300))) {
+    dest = { x: prize.x, y: prize.y };
+    destSet = true;
+  } else if (target && ctx.rng.chance(settings.switchChance)) {
+    const sw = switchPoint(state, me, target);
+    if (sw) {
+      dest = sw;
+      destSet = true;
+    }
+  }
+
+  if (target && !destSet) {
     const dist = Math.hypot(target.x - me.x, target.y - me.y);
-    const los = hasLineOfSight(state, me, target);
     dest = { x: target.x, y: target.y };
-    if (los && dist > settings.preferredMax) {
+    if (directLos && dist > settings.preferredMax) {
       dest = { x: target.x, y: target.y };
-    } else if (los && dist < settings.preferredMin) {
+    } else if (directLos && dist < settings.preferredMin) {
       const awayX = (me.x - target.x) / (dist || 1);
       const awayY = (me.y - target.y) / (dist || 1);
       dest = {
         x: me.x + awayX * 220 - awayY * memory.strafeDir * 70,
         y: me.y + awayY * 220 + awayX * memory.strafeDir * 70,
       };
-    } else if (los) {
+    } else if (directLos) {
       const dirX = (target.x - me.x) / (dist || 1);
       const dirY = (target.y - me.y) / (dist || 1);
       dest = {
@@ -235,58 +385,55 @@ function think(state, me, ctx, settings, memory) {
         y: me.y + dirX * memory.strafeDir * 150 + dirY * (dist - 320) * 0.3,
       };
     } else {
-      waypoints = picked.path.map((cell) => cellCenter(cell.col, cell.row));
-      if (waypoints.length > 0) {
-        waypoints[waypoints.length - 1] = { x: target.x, y: target.y };
-      }
+      waypoints = picked.path.slice();
     }
 
-    // While reloading with an enemy watching, slip behind a wall if one
-    // of the neighbouring cells breaks their line of sight.
-    if (los && !solution && me.fireCd > 0.05 && ctx.rng.chance(settings.strafeChance)) {
-      const myCell = cellAt(me.x, me.y);
-      const neighbours = [
-        { col: myCell.col + 1, row: myCell.row },
-        { col: myCell.col - 1, row: myCell.row },
-        { col: myCell.col, row: myCell.row + 1 },
-        { col: myCell.col, row: myCell.row - 1 },
-      ];
+    // While reloading with an enemy watching, slip out of sight: sample
+    // nearby clear points the enemy cannot see, take the closest.
+    if (directLos && !solution && me.fireCd > 0.05 && ctx.rng.chance(settings.strafeChance)) {
       let cover = null;
       let coverDist = Infinity;
-      for (const cell of neighbours) {
-        const path = findCellPath(state.wallCode, myCell, cell);
-        if (path.length !== 1) {
+      for (let step = 0; step < 8; step += 1) {
+        const angle = (step / 8) * Math.PI * 2;
+        const point = {
+          x: me.x + Math.cos(angle) * 175,
+          y: me.y + Math.sin(angle) * 175,
+        };
+        if (pointBlockedForTank(state, point.x, point.y)) {
           continue;
         }
-        const center = cellCenter(cell.col, cell.row);
-        if (hasLineOfSight(state, target, center)) {
+        if (hasLineOfSight(state, target, point)) {
           continue;
         }
-        const candDist = Math.hypot(center.x - me.x, center.y - me.y);
+        const candDist = Math.hypot(point.x - me.x, point.y - me.y);
         if (candDist < coverDist) {
           coverDist = candDist;
-          cover = center;
+          cover = point;
         }
       }
       if (cover) {
         dest = cover;
-        waypoints = [cover];
+        waypoints = segmentClearForTank(state, me, cover) ? [cover] : [];
       }
     }
 
-    // Mines go in corridors that an enemy's route is likely to cross.
+    // Mines drop behind a moving bot when an enemy is closing in.
+    const speed = Math.hypot(me.vx || 0, me.vy || 0);
     if (me.mineCd <= 0 && mineCountFor(state, me.id) < 2
-      && dist > 180 && dist < 750 && ctx.rng.chance(settings.mineChance)) {
-      const myCell = cellAt(me.x, me.y);
-      const corridor = openNeighbourCount(state.wallCode, myCell) <= 2;
-      const enemyPath = findCellPath(state.wallCode, cellAt(target.x, target.y), myCell);
-      if (corridor && enemyPath.length <= 5) {
-        memory.layMine = true;
-      }
+      && dist > 240 && dist < 720 && speed > 110
+      && dangerAt(state.props, me.x, me.y).level < 0.3
+      && ctx.rng.chance(settings.mineChance)) {
+      memory.layMine = true;
     }
   }
-  memory.destX = dest.x;
-  memory.destY = dest.y;
+
+  // Route around walls to the chosen destination when needed.
+  if (waypoints.length === 0 && !segmentClearForTank(state, me, dest)) {
+    waypoints = findNavPath(state, me, dest, { dangerWeight: settings.dangerWeight });
+  }
+  const clamped = clampToArena(dest.x, dest.y);
+  memory.destX = clamped.x;
+  memory.destY = clamped.y;
   memory.waypoints = waypoints;
 }
 

@@ -74,7 +74,7 @@ function makeSim(count = 2, over = {}) {
     teams,
     mode,
     seed: 42,
-    settings: over.settings || { track: 'meadow-loop', laps: 3 },
+    settings: over.settings || { track: 'backyard-rally', laps: 3 },
   });
 }
 
@@ -213,7 +213,7 @@ test('a hop cancels a drift with no boost and can start one mid-air', () => {
 });
 
 test('walls bounce a kart back inside and shed speed', () => {
-  const track = getTrack('meadow-loop');
+  const track = getTrack('backyard-rally');
   const at = sampleAtDistance(track, 1200);
   const radius = 26;
   const kart = fakeKart({
@@ -238,12 +238,12 @@ test('walls bounce a kart back inside and shed speed', () => {
 });
 
 test('off-road surfaces slow the kart down', () => {
-  const track = getTrack('meadow-loop');
+  const track = getTrack('backyard-rally');
   const at = sampleAtDistance(track, 1200);
   const roadPoint = { x: at.x, y: at.y };
   const grassPoint = { x: at.x + at.nx * (at.w + 45), y: at.y + at.ny * (at.w + 45) };
-  assert.equal(surfaceAt(track, roadPoint.x, roadPoint.y).surface, 'road');
-  assert.equal(surfaceAt(track, grassPoint.x, grassPoint.y).surface, 'grass');
+  assert.equal(surfaceAt(track, roadPoint.x, roadPoint.y).surface, track.roadSurface);
+  assert.equal(surfaceAt(track, grassPoint.x, grassPoint.y).surface, track.offSurface);
 
   const runOn = (props) => {
     const kart = fakeKart();
@@ -274,7 +274,7 @@ test('checkpoints must be passed in order and cannot be cut backwards', () => {
   assert.equal(kart.lap, 0);
 
   // Crossing gate 1 backwards (rolling back over it) does not advance.
-  const track = getTrack('meadow-loop');
+  const track = getTrack('backyard-rally');
   const gate = track.checkpoints[1];
   kart.x = gate.x + gate.tx * 14;
   kart.y = gate.y + gate.ty * 14;
@@ -296,7 +296,7 @@ test('checkpoints must be passed in order and cannot be cut backwards', () => {
 });
 
 test('a full lap of gates sets lap time and the fastest-lap bonus', () => {
-  const sim = makeSim(2, { settings: { track: 'meadow-loop', laps: 2 } });
+  const sim = makeSim(2, { settings: { track: 'backyard-rally', laps: 2 } });
   const kart = sim.state.karts[0];
   kart.lap = 1;
   kart.nextGate = 0;
@@ -315,7 +315,7 @@ test('a full lap of gates sets lap time and the fastest-lap bonus', () => {
 });
 
 test('finishing order is kept and the race ends 20 s after the leader', () => {
-  const sim = makeSim(2, { settings: { track: 'meadow-loop', laps: 2 } });
+  const sim = makeSim(2, { settings: { track: 'backyard-rally', laps: 2 } });
   const [p1, p2] = sim.state.karts;
   for (const kart of [p1, p2]) {
     kart.lap = 1;
@@ -350,7 +350,7 @@ function kartLapStart(sim, kart, secondsAgo) {
 }
 
 test('unfinished karts are ranked by progress when the 20 s window closes', () => {
-  const sim = makeSim(2, { settings: { track: 'meadow-loop', laps: 2 } });
+  const sim = makeSim(2, { settings: { track: 'backyard-rally', laps: 2 } });
   const [p1, p2] = sim.state.karts;
   p1.lap = 1;
   p1.nextGate = 0;
@@ -400,7 +400,7 @@ test('teams score is the sum of placement points', () => {
 
 test('predictSelf matches step movement for the same inputs', () => {
   const sim = makeSim(2);
-  const track = getTrack('meadow-loop');
+  const track = getTrack('backyard-rally');
   const [p1, p2] = sim.state.karts;
   const at = sampleAtDistance(track, 1500);
   p1.x = at.x;
@@ -425,6 +425,9 @@ test('predictSelf matches step movement for the same inputs', () => {
     for (let tick = 0; tick < phase.ticks; tick += 1) {
       const live = makeInput(phase.input);
       const predicted = makeInput(phase.input);
+      // Keep the parked second kart out of the physics (a different
+      // driving level never collides); prediction covers p1 alone.
+      p2.level = 9;
       sim.step({ p1: live, p2: makeInput({}) });
       sim.drainEvents();
       racing.predictSelf(clone, predicted, DT, sim.view());
@@ -463,7 +466,7 @@ test('view stays compact with 8 karts and carries live positions', () => {
   const bytes = JSON.stringify(view).length;
   assert.ok(bytes < 2048, `view was ${bytes} bytes`);
   assert.equal(view.karts.length, 8);
-  assert.equal(view.trackId, 'meadow-loop');
+  assert.equal(view.trackId, 'backyard-rally');
   assert.deepEqual(
     Object.values(view.scores).slice().sort((a, b) => a - b),
     [1, 2, 3, 4, 5, 6, 7, 8],
@@ -478,14 +481,38 @@ test('view stays compact with 8 karts and carries live positions', () => {
   }
 });
 
-test('new tracks are much longer than the warm-up tracks', () => {
-  const warmup = getTrack('meadow-loop').length;
-  for (const id of ['magma-canyon', 'city-night', 'frozen-summit']) {
-    const track = getTrack(id);
-    assert.ok(track.length > warmup * 1.4, `${id} length ${track.length} vs ${warmup}`);
-    assert.ok(track.checkpoints.length >= 10, `${id} needs gates`);
-    assert.ok(track.pads.length >= 3, `${id} needs boost pads`);
-    assert.ok(track.shortcuts.length >= 1, `${id} needs a shortcut`);
+test('every creative track is a long lap with gates, pads, jumps and a cut', () => {
+  for (const track of tracks) {
+    assert.ok(track.length > 20000, `${track.id} length ${track.length}`);
+    assert.ok(track.checkpoints.length >= 12, `${track.id} needs gates`);
+    assert.ok(track.pads.length >= 3, `${track.id} needs boost pads`);
+    assert.ok(track.jumps.length >= 1, `${track.id} needs a jump pad`);
+    assert.ok(track.shortcuts.length >= 1, `${track.id} needs a shortcut`);
+    assert.ok(track.propDefs.length >= 3, `${track.id} needs props`);
+  }
+});
+
+test('no checkpoint gate sits inside a teleporter span on neon-city', () => {
+  const track = getTrack('neon-city');
+  const portals = track.propDefs.filter((prop) => prop.type === 'teleporter');
+  assert.equal(portals.length, 2, 'neon-city needs its subway portal pair');
+  const entry = portals.find((prop) => prop.entry);
+  const exit = portals.find((prop) => !prop.entry);
+  const distOf = (prop) => {
+    let best = null;
+    for (const sample of track.samples) {
+      const gap = Math.hypot(sample.x - prop.x, sample.y - prop.y);
+      if (!best || gap < best.gap) best = { gap, dist: sample.dist };
+    }
+    return best.dist;
+  };
+  const entryDist = distOf(entry);
+  const span = forwardDistance(track, entryDist, distOf(exit));
+  assert.ok(span > 1500 && span < track.length * 0.25, `teleporter span was ${span}`);
+  for (const gate of track.checkpoints) {
+    const into = forwardDistance(track, entryDist, gate.dist);
+    assert.ok(into >= span - 50 || into > track.length - 400,
+      `gate at ${Math.round(gate.dist)} inside teleporter span`);
   }
 });
 
@@ -516,19 +543,19 @@ function runSoloBot(trackId, difficulty, laps) {
   return { kart: sim.state.karts[0], boostEvents };
 }
 
-test('perfect bot completes a lap on every new track', () => {
-  for (const id of ['magma-canyon', 'city-night', 'frozen-summit']) {
-    const { kart } = runSoloBot(id, 'perfect', 1);
-    assert.equal(kart.finished, true, `${id}: perfect bot did not finish`);
-    assert.ok(kart.bestLapTime > 15, `${id}: lap suspiciously fast ${kart.bestLapTime}`);
-    assert.ok(kart.bestLapTime < 45, `${id}: lap suspiciously slow ${kart.bestLapTime}`);
+test('perfect bot laps every creative track in 35 to 60 seconds', () => {
+  for (const track of tracks) {
+    const { kart } = runSoloBot(track.id, 'perfect', 2);
+    assert.equal(kart.finished, true, `${track.id}: perfect bot did not finish`);
+    assert.ok(kart.bestLapTime >= 35, `${track.id}: lap too fast ${kart.bestLapTime}`);
+    assert.ok(kart.bestLapTime <= 60, `${track.id}: lap too slow ${kart.bestLapTime}`);
   }
 });
 
-test('difficulty ordering on meadow-loop: easy slowest, hard near perfect', () => {
+test('difficulty ordering on backyard-rally: easy slowest, hard near perfect', () => {
   const times = {};
   for (const difficulty of ['easy', 'normal', 'hard', 'perfect']) {
-    const { kart } = runSoloBot('meadow-loop', difficulty, 2);
+    const { kart } = runSoloBot('backyard-rally', difficulty, 2);
     assert.equal(kart.finished, true, `${difficulty} did not finish`);
     times[difficulty] = kart.bestLapTime;
   }
@@ -538,8 +565,8 @@ test('difficulty ordering on meadow-loop: easy slowest, hard near perfect', () =
   assert.ok(times.easy > times.perfect * 1.12, `easy should be beatable: ${times.easy} vs ${times.perfect}`);
 });
 
-test('perfect bot earns level 2 or 3 drift boosts on meadow-loop', () => {
-  const { boostEvents } = runSoloBot('meadow-loop', 'perfect', 2);
+test('perfect bot earns level 2 or 3 drift boosts on backyard-rally', () => {
+  const { boostEvents } = runSoloBot('backyard-rally', 'perfect', 2);
   const driftBoosts = boostEvents.filter((data) => !data.padId && data.level >= 2);
   assert.ok(driftBoosts.length >= 1, `expected a big drift boost, got ${JSON.stringify(boostEvents)}`);
 });
@@ -563,14 +590,14 @@ test('racing line stays on the road and profiles stay in range', () => {
 });
 
 test('elevated bands give a raised level on bridge sections only', () => {
-  const track = getTrack('magma-canyon');
+  const track = getTrack('neon-city');
   assert.ok(track.elevatedBands.length >= 1, 'need a bridge band');
   const band = track.elevatedBands[0];
   const inside = (band.start + band.span / 2) % track.length;
   const outside = (band.start + band.span + 600) % track.length;
   assert.equal(levelAtDistance(track, inside), band.level);
   assert.equal(levelAtDistance(track, outside), 0);
-  assert.equal(levelAtDistance(getTrack('meadow-loop'), 1000), 0);
+  assert.equal(levelAtDistance(getTrack('backyard-rally'), 1000), 0);
 });
 
 test('karts on different levels never collide with each other', () => {
@@ -602,7 +629,7 @@ test('karts on different levels never collide with each other', () => {
 });
 
 test('a gate on the raised level is not crossed from the ground level', () => {
-  const track = getTrack('magma-canyon');
+  const track = getTrack('neon-city');
   const raisedIndex = track.checkpoints.findIndex((gate) => gate.level === 1);
   if (raisedIndex < 0) return;
   const gate = track.checkpoints[raisedIndex];
@@ -660,13 +687,18 @@ test('every track has optimized bot data beating its baseline', () => {
       `${track.id} optimum ${entry.lapTime} not faster than baseline ${entry.baselineLapTime}`);
     assert.ok(entry.driving.cornerScale > 0, `${track.id} driving missing`);
     assert.ok(entry.line.limit > 0, `${track.id} line missing`);
+    assert.ok(entry.candidates >= 300, `${track.id} search was ${entry.candidates} candidates`);
+    assert.ok(entry.boundLapTime > 20 && entry.boundGapPct > -30,
+      `${track.id} bound gap was ${entry.boundGapPct}%`);
+    assert.ok(entry.lapTime >= 35 && entry.lapTime <= 60,
+      `${track.id} optimized lap ${entry.lapTime} outside the 35-60 s band`);
   }
 });
 
 test('hard bot follows the optimum and normal stays clearly slower', () => {
-  const hard = runSoloBot('meadow-loop', 'hard', 2).kart;
-  const normal = runSoloBot('meadow-loop', 'normal', 2).kart;
-  const entry = BOT_OPTIMUM['meadow-loop'];
+  const hard = runSoloBot('backyard-rally', 'hard', 2).kart;
+  const normal = runSoloBot('backyard-rally', 'normal', 2).kart;
+  const entry = BOT_OPTIMUM['backyard-rally'];
   assert.equal(hard.finished, true);
   assert.ok(hard.bestLapTime < entry.baselineLapTime * 1.02,
     `hard ${hard.bestLapTime} should be at the old perfect pace or better`);
@@ -714,7 +746,7 @@ function recordingCtx() {
 }
 
 test('tile decor is identical from both neighbouring tiles (no seams)', () => {
-  const track = getTrack('meadow-loop');
+  const track = getTrack('backyard-rally');
   const theme = themeForTrack(track);
   const collect = (tile) => {
     const { ctx, calls } = recordingCtx();
@@ -736,9 +768,89 @@ test('tile decor is identical from both neighbouring tiles (no seams)', () => {
     'decor crossing the tile boundary must paint identically in both tiles');
 });
 
+test('a kart in the air passes over a grounded kart', () => {
+  const sim = makeSim(2);
+  const [a, b] = sim.state.karts;
+  for (const kart of [a, b]) {
+    kart.x = 1500;
+    kart.y = 1500;
+    kart.vx = 0;
+    kart.vy = 0;
+    kart.hopTime = 0;
+  }
+  a.hopTime = 0.4;
+  sim.step({ p1: makeInput({}), p2: makeInput({}) });
+  sim.drainEvents();
+  assert.equal(Math.hypot(b.x - a.x, b.y - a.y), 0,
+    'airborne kart must not be pushed by the grounded kart under it');
+});
+
+test('a jump pad launches a long flight over the hazard behind it', () => {
+  const sim = makeSim(1, { settings: { track: 'backyard-rally', laps: 2 } });
+  const track = getTrack('backyard-rally');
+  const jump = track.jumps[0];
+  const kart = sim.state.karts[0];
+  const nearSample = track.samples.reduce((best, sample) => {
+    const gap = Math.hypot(sample.x - jump.x, sample.y - jump.y);
+    return !best || gap < best.gap ? { gap, dist: sample.dist } : best;
+  }, null);
+  const near = sampleAtDistance(track, nearSample.dist);
+  kart.x = near.x - near.tx * 60;
+  kart.y = near.y - near.ty * 60;
+  kart.vx = near.tx * 420;
+  kart.vy = near.ty * 420;
+  kart.angle = Math.atan2(near.ty, near.tx);
+  kart.sampleIndex = near.index;
+  kart.distAlong = near.distAlong;
+  kart.jumpCd = 0;
+  sim.step({ p1: makeInput({ move: { x: 0, y: -1 } }) });
+  sim.drainEvents();
+  assert.ok(kart.hopTime > 0.5, `jump pad hop was only ${kart.hopTime}s`);
+});
+
+test('driving into the neon-city subway portal exits at its partner', () => {
+  const sim = makeSim(1, { settings: { track: 'neon-city', laps: 2 } });
+  const track = getTrack('neon-city');
+  const entry = track.propDefs.find((prop) => prop.type === 'teleporter' && prop.entry);
+  const exit = track.propDefs.find((prop) => prop.type === 'teleporter' && !prop.entry);
+  const near = sampleAtDistance(track, track.samples.reduce((best, sample) => {
+    const gap = Math.hypot(sample.x - entry.x, sample.y - entry.y);
+    return !best || gap < best.gap ? { gap, dist: sample.dist } : best;
+  }, null).dist);
+  const kart = sim.state.karts[0];
+  kart.x = entry.x - near.tx * 70;
+  kart.y = entry.y - near.ty * 70;
+  kart.vx = near.tx * 430;
+  kart.vy = near.ty * 430;
+  kart.angle = Math.atan2(near.ty, near.tx);
+  kart.sampleIndex = near.index;
+  kart.distAlong = near.distAlong;
+  let teleported = false;
+  for (let tick = 0; tick < 40; tick += 1) {
+    sim.step({ p1: makeInput({ move: { x: 0, y: -1 } }) });
+    for (const event of sim.drainEvents()) {
+      if (event.type === 'teleport') teleported = true;
+    }
+    if (teleported) break;
+  }
+  assert.equal(teleported, true, 'entry portal should teleport the kart');
+  assert.ok(Math.hypot(kart.x - exit.x, kart.y - exit.y) < 260,
+    `kart ended at ${Math.round(kart.x)},${Math.round(kart.y)}, exit at ${exit.x},${exit.y}`);
+});
+
+test('props surface zones change the kart surface', async () => {
+  const { propSurfaceAt } = await import('../games/racing/track-query.js');
+  const sim = makeSim(1);
+  const ice = sim.state.props.find((prop) => prop.type === 'ice');
+  assert.ok(ice, 'backyard-rally needs an ice patch');
+  const found = propSurfaceAt(sim.state.props, ice.x, ice.y);
+  assert.equal(found.surface, 'ice');
+  assert.ok(found.props.grip < SURFACES.road.grip, 'ice should be slipperier than road');
+});
+
 test('shortcut entry emits the feed line', () => {
   const sim = makeSim(1);
-  const track = getTrack('meadow-loop');
+  const track = getTrack('backyard-rally');
   const shortcut = track.shortcuts[0];
   const kart = sim.state.karts[0];
   const mid = shortcut.points[1];

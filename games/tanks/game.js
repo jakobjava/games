@@ -1,9 +1,21 @@
 import { round1, round2 } from '../../src/engine/math.js';
-import { wallsFromCode } from './maze.js';
-import { applyMovement, resolveTankPairs, resolveTankWalls } from './movement.js';
+import {
+  createProps, propsAtPoint, propsView, stepProps, surfaceAt, takePedestal,
+} from '../../src/props/index.js';
+import { buildArena } from './arenas.js';
+import {
+  applyMovement, resolveTankPairs, resolveTankShapes,
+} from './movement.js';
 import { advanceShells, handleActions } from './shells.js';
-import { mineCountFor, MINE_ARM_SECONDS, updateMineTouches } from './combat.js';
-import { createMatchState, ROUND_TIME_LIMIT, updateRoundPhase } from './rounds.js';
+import {
+  mineCountFor, MINE_ARM_SECONDS, processPropEvents, updateMineTouches,
+} from './combat.js';
+import {
+  createMatchState, ROUND_TIME_LIMIT, safeRectAt, updateRoundPhase, updateShrink,
+} from './rounds.js';
+import {
+  applyPowerUp, isPowerup, MISSILE_LOCK_SECONDS, powerSpeedMul, powerTimers,
+} from './powerups.js';
 import { buildResults } from './results.js';
 import { botInput } from './bot.js';
 import { renderTanks } from './render/draw.js';
@@ -11,24 +23,57 @@ import { onTanksEvent } from './render/effects.js';
 
 const ROUND_SECONDS = 180;
 
-let cachedPredictCode = null;
-let cachedPredictWalls = [];
+let cachedPredictKey = null;
+let cachedPredictLayout = null;
 
 /**
- * Wall rectangles for prediction, cached per wall code.
+ * Arena layout for prediction, rebuilt and cached per snapshot arena key.
  * @param {object} view - The latest snapshot.
- * @returns {Array<object>} Wall rectangles, possibly empty.
+ * @returns {object} The layout {walls, lowWalls, diagWalls, circleWalls, props}.
  */
-function predictWalls(view) {
-  const code = view && typeof view.walls === 'string' ? view.walls : null;
-  if (code === null) {
-    return [];
+function predictLayout(view) {
+  const arena = view && Array.isArray(view.arena) ? view.arena : null;
+  const key = arena ? arena.join(':') : 'crossroads:0:0';
+  if (key !== cachedPredictKey || !cachedPredictLayout) {
+    const layout = buildArena(
+      arena ? arena[0] : 'crossroads',
+      arena ? arena[1] : 0,
+      arena ? Boolean(arena[2]) : false,
+    );
+    cachedPredictKey = key;
+    cachedPredictLayout = {
+      walls: layout.walls,
+      lowWalls: layout.lowWalls,
+      diagWalls: layout.diagWalls,
+      circleWalls: layout.circleWalls,
+      props: createProps(layout.propDefs, { dimension: '2d' }),
+    };
   }
-  if (code !== cachedPredictCode) {
-    cachedPredictCode = code;
-    cachedPredictWalls = wallsFromCode(code);
+  return cachedPredictLayout;
+}
+
+/**
+ * Belt velocity at a point from any conveyor props under it, as ground
+ * drift added to the drive desire (the library's own velocity blend in
+ * stepProps then reinforces the same direction).
+ * @param {Array<object>} props - The arena props.
+ * @param {number} x - Point x.
+ * @param {number} y - Point y.
+ * @returns {{x: number, y: number}} The drift velocity.
+ */
+function beltDriftAt(props, x, y) {
+  let driftX = 0;
+  let driftY = 0;
+  for (const prop of propsAtPoint(props, x, y, { dimension: '2d' })) {
+    if (prop.type !== 'conveyor') {
+      continue;
+    }
+    const angle = prop.angle || 0;
+    const speed = prop.speed || 0;
+    driftX += Math.cos(angle) * speed;
+    driftY += Math.sin(angle) * speed;
   }
-  return cachedPredictWalls;
+  return { x: driftX, y: driftY };
 }
 
 /**
@@ -66,6 +111,9 @@ export default {
   ],
   showdown: true,
   ownTimer: true,
+  // No lobby settings yet: games/registry.js mirrors this metadata and
+  // its entry is out of this task's scope. Rounds already honour a
+  // ctx.settings.arena when one is offered (see rounds.js).
   settings: [],
   onLeave: 'bot',
   entities: ['tanks', 'shells'],
@@ -98,22 +146,59 @@ export default {
     state.roundTime += ctx.dt;
     state.roundTick += 1;
 
+    const tankRects = (state.walls || []).concat(state.lowWalls || []);
     for (const tank of state.tanks) {
       if (!tank.alive) {
         continue;
       }
-      applyMovement(tank, inputs[tank.id], ctx.dt, state.walls);
+      const surface = surfaceAt(state.props, tank.x, tank.y, { dimension: '2d' });
+      const mul = powerSpeedMul(tank, state.roundTime) * (surface ? surface.speedMul : 1);
+      const drift = beltDriftAt(state.props, tank.x, tank.y);
+      applyMovement(tank, inputs[tank.id], ctx.dt, tankRects, mul, drift);
     }
     resolveTankPairs(state.tanks);
     for (const tank of state.tanks) {
       if (tank.alive) {
-        resolveTankWalls(tank, state.walls);
+        resolveTankShapes(tank, state);
       }
     }
 
     handleActions(state, inputs, ctx);
     advanceShells(state, ctx);
+
+    // Props after movement and shells: conveyors, teleporters, switches,
+    // bumpers and solid props (crates, barrels, gates, mirrors) act on
+    // the tanks, and barrel fuses run out here.
+    const bodies = state.tanks.filter((tank) => tank.alive);
+    const propEvents = stepProps(state.props, ctx, bodies, { dimension: '2d' });
+    processPropEvents(state, propEvents, ctx);
+    for (const tank of state.tanks) {
+      if (tank.alive) {
+        resolveTankShapes(tank, state);
+      }
+    }
+
+    // Pickup pedestals: driving over a ready pedestal takes its item.
+    for (const tank of state.tanks) {
+      if (!tank.alive) {
+        continue;
+      }
+      for (const prop of state.props || []) {
+        if (prop.type !== 'pedestal' || !prop.ready) {
+          continue;
+        }
+        const reach = (tank.r || 26) + (prop.r || 44) * 0.55;
+        if (Math.hypot(tank.x - prop.x, tank.y - prop.y) <= reach) {
+          const item = takePedestal(state.props, ctx, prop, { bodyId: tank.id });
+          if (item && isPowerup(item)) {
+            applyPowerUp(state, tank, item, ctx);
+          }
+        }
+      }
+    }
+
     updateMineTouches(state, ctx);
+    updateShrink(state, ctx);
     updateRoundPhase(state, ctx);
   },
 
@@ -150,7 +235,8 @@ export default {
   },
 
   /**
-   * Make a compact snapshot: wall code, tanks, shells, mines and scores.
+   * Make a compact snapshot: arena key, prop rows, tanks, shells, mines
+   * and scores. Clients rebuild the static arena from the key.
    * @param {object} state - The game state.
    * @returns {object} The snapshot for clients.
    */
@@ -159,32 +245,60 @@ export default {
     for (const tank of state.tanks) {
       scores[tank.id] = scoreFor(state, tank);
     }
+    const zoneRect = state.shrinkStarted ? safeRectAt(state, state.roundTime) : null;
     const view = {
       phase: state.phase,
       round: state.round,
       timeLeft: round1(Math.max(0, state.phase === 'play'
         ? ROUND_TIME_LIMIT - state.roundTime
         : state.phaseLeft)),
-      walls: state.wallCode,
+      arena: [state.arenaId, state.arenaVariant || 0, state.arenaFlip ? 1 : 0],
+      props: propsView(state.props),
+      zone: zoneRect
+        ? [round1(zoneRect.x), round1(zoneRect.y), round1(zoneRect.w), round1(zoneRect.h)]
+        : null,
+      sudden: Boolean(state.shrinkWarned),
       scores,
       winners: (state.winners || []).slice(),
-      tanks: state.tanks.map((tank) => ({
-        id: tank.id,
-        x: round1(tank.x),
-        y: round1(tank.y),
-        vx: round1(tank.vx),
-        vy: round1(tank.vy),
-        hull: round2(tank.hull),
-        turret: round2(tank.turret),
-        out: !tank.alive,
-        cd: round2(tank.fireCd || 0),
-        mines: mineCountFor(state, tank.id),
-      })),
-      shells: state.shells.map((shell) => ({
-        id: shell.id,
-        x: round1(shell.x),
-        y: round1(shell.y),
-      })),
+      tanks: state.tanks.map((tank) => {
+        const timers = powerTimers(tank, state.roundTime || 0);
+        const entry = {
+          id: tank.id,
+          x: round1(tank.x),
+          y: round1(tank.y),
+          vx: round1(tank.vx),
+          vy: round1(tank.vy),
+          hull: round2(tank.hull),
+          turret: round2(tank.turret),
+          out: !tank.alive,
+          cd: round2(tank.fireCd || 0),
+          mines: mineCountFor(state, tank.id),
+        };
+        // Power timers ride along only while active, under short names
+        // (sh shield, tr triple, bo speed boost, hm homing charge,
+        // sp speed multiplier for prediction) to hold the view budget.
+        if (timers.shield > 0) entry.sh = timers.shield;
+        if (timers.triple > 0) entry.tr = timers.triple;
+        if (timers.boost > 0) entry.bo = timers.boost;
+        if (timers.homing) entry.hm = 1;
+        const spd = powerSpeedMul(tank, state.roundTime || 0);
+        if (spd !== 1) entry.sp = round2(spd);
+        return entry;
+      }),
+      shells: state.shells.map((shell) => {
+        const entry = {
+          id: shell.id,
+          x: round1(shell.x),
+          y: round1(shell.y),
+        };
+        if (shell.kind === 'missile') {
+          const age = (state.roundTime || 0) - (shell.bornAt || 0);
+          entry.missile = 1;
+          entry.targetId = shell.targetId || null;
+          entry.lock = round2(Math.max(0, Math.min(1, age / MISSILE_LOCK_SECONDS)));
+        }
+        return entry;
+      }),
       mines: state.mines.map((mine) => ({
         id: mine.id,
         x: round1(mine.x),
@@ -247,6 +361,10 @@ export default {
     if (me.out) {
       me.alive = false;
     }
-    applyMovement(me, input, dt, predictWalls(view));
+    const layout = predictLayout(view);
+    const surface = surfaceAt(layout.props, me.x, me.y, { dimension: '2d' });
+    const mul = (typeof me.sp === 'number' ? me.sp : 1) * (surface ? surface.speedMul : 1);
+    applyMovement(me, input, dt, layout.walls.concat(layout.lowWalls), mul, beltDriftAt(layout.props, me.x, me.y));
+    resolveTankShapes(me, layout);
   },
 };

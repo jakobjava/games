@@ -1,4 +1,4 @@
-import { MAIN_WEAPONS, WEAPONS } from './weapons.js';
+import { MAIN_WEAPONS, OVERCHARGE_DAMAGE_MUL, WEAPONS } from './weapons.js';
 
 export const MAX_HP = 100;
 export const REGEN_DELAY = 4;
@@ -115,6 +115,7 @@ export function knockOut(state, victim, attacker, ctx, weaponId, isHead = false)
   victim.charging = false;
   victim.chargeTime = 0;
   victim.reloadTimer = 0;
+  victim.overcharge = 0;
   victim.deaths += 1;
   victim.streak = 0;
 
@@ -129,6 +130,16 @@ export function knockOut(state, victim, attacker, ctx, weaponId, isHead = false)
     }
   }
 
+  // Remembered for the finale kill cam (see game.js).
+  state.lastKo = {
+    victimId: victim.id,
+    attackerId: credited ? credited.id : null,
+    weapon: weaponId,
+    headshot: Boolean(isHead),
+    x: victim.pos.x,
+    y: victim.pos.y,
+    z: victim.pos.z,
+  };
   ctx.emit('ko', {
     playerId: victim.id,
     byId: credited ? credited.id : null,
@@ -146,7 +157,9 @@ export function knockOut(state, victim, attacker, ctx, weaponId, isHead = false)
   if (credited) {
     const attackerName = playerName(ctx, credited.id);
     const label = (WEAPONS[weaponId] && WEAPONS[weaponId].label) || 'a blaster';
-    if (label === 'Longshot' && isHead) {
+    if (weaponId === 'barrel') {
+      text = `${attackerName} popped ${victimName} with an explosive barrel.`;
+    } else if (label === 'Longshot' && isHead) {
       text = `${attackerName} popped ${victimName} with a Longshot headshot.`;
     } else {
       text = `${attackerName} popped ${victimName} with a ${label}.`;
@@ -178,6 +191,9 @@ export function applyDamage(state, victim, attacker, amount, ctx, weaponId, isHe
   }
   if (attacker && !isOpponent(attacker, victim, ctx)) {
     return false;
+  }
+  if (attacker && (attacker.overcharge || 0) > 0) {
+    amount *= OVERCHARGE_DAMAGE_MUL;
   }
   victim.hp = Math.max(0, victim.hp - amount);
   victim.lastDamageAt = ctx.time;
@@ -272,6 +288,7 @@ export function updateRespawns(state, ctx, map, resetWeaponsFn) {
     player.slideTime = 0;
     player.slideJump = false;
     player.sprinting = false;
+    player.overcharge = 0;
     player.padCooldown = 0;
     const dx = 0 - spawn.x;
     const dz = 0 - spawn.z;
@@ -295,12 +312,15 @@ export function updateHealth(state, ctx) {
     if ((player.protection || 0) > 0) {
       player.protection = Math.max(0, player.protection - ctx.dt);
     }
+    if ((player.overcharge || 0) > 0) {
+      player.overcharge = Math.max(0, player.overcharge - ctx.dt);
+    }
     if (!player.alive) continue;
     if (player.hp < MAX_HP && ctx.time - (player.lastDamageAt ?? -100) >= REGEN_DELAY) {
       player.hp = Math.min(MAX_HP, player.hp + REGEN_RATE * ctx.dt);
     }
   }
-  for (const pack of state.packs) {
+  for (const pack of state.packs || []) {
     if (pack.active) continue;
     pack.timer = Math.max(0, pack.timer - ctx.dt);
     if (pack.timer <= 0) {
@@ -323,7 +343,7 @@ export function updateHealth(state, ctx) {
 export function updatePacks(state, ctx) {
   for (const player of state.players) {
     if (!player.alive || player.hp >= MAX_HP) continue;
-    for (const pack of state.packs) {
+    for (const pack of state.packs || []) {
       if (!pack.active) continue;
       const dx = player.pos.x - pack.x;
       const dz = player.pos.z - pack.z;

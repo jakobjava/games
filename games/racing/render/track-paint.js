@@ -5,12 +5,14 @@
 // track-cache.js calls it per tile.
 
 import { createRng } from '../../../src/engine/rng.js';
-import { palette, shade } from '../../../src/gfx/palette.js';
+import { mix, palette, shade, tint } from '../../../src/gfx/palette.js';
 import {
   ellipseShape, fillCircle, fillPoints, segmentLine, strokePoints, tracePath,
 } from './paint.js';
 import { surfaceColor, themeForTrack } from './track.js';
 import { drawDecor, drawRoadTexture, nearTile } from './track-decor.js';
+
+const CURB_STROKE = 36;
 
 /**
  * The dashed centre line of the road.
@@ -49,24 +51,30 @@ function drawCenterDashes(ctx, track, theme) {
  * @returns {void}
  */
 function drawCurbs(ctx, track, extras, theme, tile) {
+  // Alternating curb blocks drawn as overlapping segment strokes
+  // centred on the curb band: unlike filled quads they cannot fold
+  // away to nothing on the inside of a tight bend.
   const samples = track.samples;
-  const sides = [
-    [extras.roadLeft, extras.curbOuterLeft],
-    [extras.roadRight, extras.curbOuterRight],
-  ];
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
   for (let index = 0; index < samples.length; index += 1) {
     const sample = samples[index];
-    const midX = sample.x;
-    const midY = sample.y;
-    if (!nearTile(tile, midX, midY, 120)) continue;
+    if (!nearTile(tile, sample.x, sample.y, 140)) continue;
     const nextIndex = (index + 1) % samples.length;
-    const fill = Math.floor(sample.dist / 58) % 2 === 0 ? theme.curbA : theme.curbB;
-    for (const [inner, outer] of sides) {
-      const quad = [inner[index], inner[nextIndex], outer[nextIndex], outer[index]];
-      fillPoints(ctx, quad, fill);
-      strokePoints(ctx, quad, 2.5, palette.ink, { close: true, alpha: 0.22 });
+    const next = samples[nextIndex];
+    ctx.strokeStyle = Math.floor(sample.dist / 58) % 2 === 0 ? theme.curbA : theme.curbB;
+    ctx.lineWidth = CURB_STROKE;
+    for (const side of [-1, 1]) {
+      const off = (sample.w + CURB_STROKE / 2);
+      const offNext = (next.w + CURB_STROKE / 2);
+      ctx.beginPath();
+      ctx.moveTo(sample.x + sample.nx * side * off, sample.y + sample.ny * side * off);
+      ctx.lineTo(next.x + next.nx * side * offNext, next.y + next.ny * side * offNext);
+      ctx.stroke();
     }
   }
+  ctx.restore();
 }
 
 /**
@@ -194,11 +202,71 @@ function drawStartLine(ctx, extras) {
 }
 
 /**
- * Raised segments drawn as layered road over whatever passes beneath:
- * a soft shadow, parapet band, road surface and edge lines. This is
- * what sells bridges, flyovers and crests over the flat ribbon. It is
- * painted every frame between the ground and raised karts (never into
- * the static tiles), so a kart under a bridge is hidden by it.
+ * Stroke a deck layer as overlapping thick segments: each pair of
+ * neighbouring points gets its own round-capped line whose width
+ * follows the road width there. Segment strokes (unlike one ribbon
+ * polygon) cannot fold into a diagonal sliver on a bend and never
+ * leave a hard cap seam where the deck meets the flat road.
+ * @param {object} ctx - The 2D context to draw with.
+ * @param {Array<object>} points - Deck centerline points.
+ * @param {object} mode - {extra, taper, offsetX, offsetY, lat}: width
+ *   beyond the road half width, end taper amount, a screen offset for
+ *   the drop shadow, and a lateral offset for side lines.
+ * @param {string} color - The layer color.
+ * @param {number} alphaValue - Opacity from 0 to 1.
+ * @returns {void}
+ */
+function deckStroke(ctx, points, mode, color, alphaValue) {
+  const last = points.length - 1;
+  ctx.save();
+  ctx.globalAlpha = alphaValue;
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const pointAt = (point, index) => {
+    const endness = Math.min(index, last - index, 5) / 5;
+    const half = (point.w || 160) + (mode.extra || 0) * endness;
+    const lat = (mode.lat || 0) * endness + (mode.latFixed || 0);
+    return {
+      x: point.x + point.nx * (lat || 0) + (mode.offsetX || 0),
+      y: point.y + point.ny * (lat || 0) + (mode.offsetY || 0),
+    };
+  };
+  const mapped = points.map(pointAt);
+  const widthAt = (index) => {
+    const endness = Math.min(index, last - index, 5) / 5;
+    const half = ((points[index].w || 160) + (mode.extra || 0) * endness);
+    const fixed = mode.halfWidth ? mode.halfWidth * endness : 0;
+    return Math.max(2, (half + fixed - Math.abs(mode.lat || 0)) * 2);
+  };
+  for (let index = 0; index < last; index += 1) {
+    ctx.lineWidth = mode.lineWidth
+      ? mode.lineWidth * Math.min(1, Math.min(index, last - index) / 2 + 0.35)
+      : widthAt(index);
+    // Fade the layer out at both ends (colour toward `fadeTo` and/or
+    // alpha down) so the deck melts into the flat road instead of
+    // ending in a transverse seam line.
+    if (mode.fadeSteps) {
+      const endness = Math.min(1, (Math.min(index, last - 1 - index) + 1) / mode.fadeSteps);
+      ctx.globalAlpha = alphaValue * (0.06 + 0.94 * endness);
+      ctx.strokeStyle = mode.fadeTo ? mix(mode.fadeTo, color, endness) : color;
+    }
+    ctx.beginPath();
+    ctx.moveTo(mapped[index].x, mapped[index].y);
+    ctx.lineTo(mapped[index + 1].x, mapped[index + 1].y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Raised segments drawn as a layered deck over whatever passes
+ * beneath: a soft drop shadow darkening the road below, darker
+ * support pillars, parapet side walls with railings, and a lighter
+ * deck than the flat road. This is what sells bridges and flyovers
+ * over the flat ribbon. It is painted every frame between the ground
+ * and raised karts (never into the static tiles), so a kart under a
+ * bridge is hidden by it.
  * @param {object} ctx - The 2D context to draw with.
  * @param {object} extras - The track extras.
  * @param {object} theme - The track theme.
@@ -207,37 +275,79 @@ function drawStartLine(ctx, extras) {
  */
 export function drawElevated(ctx, extras, theme, tile) {
   for (const segment of extras.elevatedSegments || []) {
-    if (!nearTile(tile, segment.midX, segment.midY, 700)) continue;
+    if (!nearTile(tile, segment.midX, segment.midY, 800)) continue;
     const points = segment.points;
     const last = points.length - 1;
-    // Ribbon polygon whose extra parapet width tapers to zero at the
-    // ends, so the raised stretch merges into the flat road like a
-    // ramp instead of ending in a hard cap mid-leg.
-    const ribbon = (pts, extra) => {
-      const side = (sign) => pts.map((point, index) => {
-        const endness = Math.min(index, last - index, 3) / 3;
-        const half = point.w + extra * endness;
-        return { x: point.x + point.nx * sign * half, y: point.y + point.ny * sign * half };
+    const deck = tint(theme.road, 0.16);
+    // Soft drop shadow on the road below: two wide, faint, offset
+    // passes, plus a darker underpass strip right under the deck.
+    deckStroke(ctx, points, { extra: 46, offsetX: 20, offsetY: 30, fadeSteps: 7 }, palette.ink, 0.14);
+    deckStroke(ctx, points, { extra: 34, offsetX: 12, offsetY: 20, fadeSteps: 7 }, palette.ink, 0.2);
+    deckStroke(ctx, points, { extra: 6, fadeSteps: 7 }, shade(theme.road, 0.42), 0.55);
+    // Darker support pillars standing on the ground road.
+    for (let index = 3; index < last - 2; index += 4) {
+      const point = points[index];
+      for (const side of [-1, 1]) {
+        const px = point.x + point.nx * side * (point.w || 160) * 0.55;
+        const py = point.y + point.ny * side * (point.w || 160) * 0.55;
+        fillCircle(ctx, px + 4, py + 7, 27, palette.ink, null, 0, 0.35);
+        fillCircle(ctx, px, py, 27, shade(theme.wall, 0.38), palette.ink, 4);
+        fillCircle(ctx, px, py, 11, shade(theme.wall, 0.2), null, 0);
+      }
+    }
+    // Parapet side walls: dark outer face, wall band, lighter top.
+    // Every layer fades to the flat road colour at the ends, where its
+    // width has already tapered back to the road width.
+    deckStroke(ctx, points, { extra: 34, fadeSteps: 6, fadeTo: theme.road }, theme.wallDark, 1);
+    deckStroke(ctx, points, { extra: 20, fadeSteps: 6, fadeTo: theme.road }, theme.wall, 1);
+    deckStroke(ctx, points, { extra: 8, fadeSteps: 6, fadeTo: theme.road }, tint(theme.wall, 0.08), 1);
+    // The deck itself, lighter than the flat road so it reads raised.
+    deckStroke(ctx, points, { extra: 0, fadeSteps: 7, fadeTo: theme.road }, deck, 1);
+    deckStroke(ctx, points, { extra: -26, fadeSteps: 7, fadeTo: theme.road }, tint(deck, 0.14), 0.55);
+    // Side faces and railings along both parapets.
+    for (const side of [-1, 1]) {
+      const rail = points.map((point, index) => {
+        const endness = Math.min(index, last - index, 5) / 5;
+        const at = (point.w || 160) + 24 * endness;
+        return {
+          x: point.x + point.nx * side * at,
+          y: point.y + point.ny * side * at,
+        };
       });
-      return [...side(1), ...side(-1).reverse()];
-    };
-    const shadowPoints = points.map((point) => ({
-      ...point, x: point.x + 14, y: point.y + 22,
-    }));
-    fillPoints(ctx, ribbon(shadowPoints, 34), palette.ink, 0.28);
-    fillPoints(ctx, ribbon(points, 30), theme.wallDark);
-    fillPoints(ctx, ribbon(points, 16), theme.wall);
-    fillPoints(ctx, ribbon(points, 0), theme.road);
-    const mid = points.slice(2, last - 1);
-    const edge = (side) => mid.map((point) => ({
-      x: point.x + point.nx * side * (point.w - 8),
-      y: point.y + point.ny * side * (point.w - 8),
-    }));
-    strokePoints(ctx, edge(1), 7, theme.edgeLine, { alpha: theme.edgeAlpha + 0.2 });
-    strokePoints(ctx, edge(-1), 7, theme.edgeLine, { alpha: theme.edgeAlpha + 0.2 });
-    strokePoints(ctx, mid.map((point) => ({ x: point.x, y: point.y })), 9, theme.center, {
-      alpha: theme.centerAlpha,
-    });
+      const railMid = rail.slice(2, last - 1);
+      strokePoints(ctx, railMid, 20, shade(theme.wall, 0.22), { alpha: 0.85 });
+      strokePoints(ctx, railMid, 7, palette.ink);
+      strokePoints(ctx, railMid, 3.5, theme.wallLight, { alpha: 0.9 });
+      // Railing posts ticking down from the rail into the parapet.
+      ctx.save();
+      ctx.strokeStyle = palette.ink;
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      for (let index = 2; index < rail.length - 1; index += 2) {
+        const point = points[index];
+        const outer = rail[index];
+        const innerAt = (point.w || 160) + 6;
+        ctx.beginPath();
+        ctx.moveTo(outer.x, outer.y);
+        ctx.lineTo(point.x + point.nx * side * innerAt, point.y + point.ny * side * innerAt);
+        ctx.stroke();
+      }
+      ctx.restore();
+      // Edge line just inside the deck.
+      const edgeLine = points.slice(2, last - 1).map((point) => ({
+        x: point.x + point.nx * side * ((point.w || 160) - 10),
+        y: point.y + point.ny * side * ((point.w || 160) - 10),
+      }));
+      strokePoints(ctx, edgeLine, 7, theme.edgeLine, { alpha: theme.edgeAlpha + 0.2 });
+    }
+    // Dashed centre line on the deck.
+    strokePoints(
+      ctx,
+      points.slice(2, last - 1).map((point) => ({ x: point.x, y: point.y })),
+      9,
+      theme.center,
+      { alpha: theme.centerAlpha, dash: [42, 34] },
+    );
   }
 }
 

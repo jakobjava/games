@@ -6,8 +6,17 @@ import {
 import { resolveShot, snapshotPositions } from './combat.js';
 import {
   isRoundOver, limitsFor, updateFalls,
-  updateHealth, updateLoadout, updatePacks, updateRespawns, MAX_HP,
+  updateHealth, updateLoadout, updateRespawns, MAX_HP,
 } from './rules.js';
+import {
+  applyPropsTick, createMapProps, propRowsForView,
+} from './props-step.js';
+import {
+  platformsForTick, platformsFromView, predictMapProps,
+} from './prop-platforms.js';
+import {
+  FINALE_TOTAL_SECONDS, startFinale, stepFinale,
+} from './finale-sim.js';
 import { buildResults } from './results.js';
 import { getMapWorld, mapById, pickMap } from './maps/index.js';
 import { botInput } from './bot.js';
@@ -25,6 +34,7 @@ const SETTINGS = [
       { value: 'rooftops', label: 'Rooftops' },
       { value: 'toy-factory', label: 'Toy Factory' },
       { value: 'frost-yard', label: 'Frost Yard' },
+      { value: 'pocket-yard', label: 'Pocket Yard (2-4 players)' },
     ],
   },
 ];
@@ -73,6 +83,8 @@ function createPlayer(info, spawn) {
     zooming: false,
     abilityCd: 0,
     crouch: false,
+    radius: 0.4,
+    overcharge: 0,
     sliding: false,
     slideTime: 0,
     slideCooldown: 0,
@@ -109,6 +121,7 @@ export default {
   dimension: '3d',
   camera: 'follow',
   firstPerson: true,
+  finale: true,
   netRate: 30,
   lagCompensation: true,
   ownTimer: true,
@@ -135,7 +148,7 @@ export default {
    * @returns {object} The initial state.
    */
   setup(ctx) {
-    const map = pickMap(ctx.settings || {}, ctx.rng);
+    const map = pickMap(ctx.settings || {}, ctx.rng, (ctx.players || []).length);
     const limits = limitsFor(ctx);
     return {
       mapId: map.id,
@@ -145,9 +158,10 @@ export default {
       players: ctx.players.map((info, index) => createPlayer(
         info, map.spawns[index % map.spawns.length],
       )),
-      packs: map.healthPacks.map((pack, index) => ({
-        id: index, x: pack.x, y: pack.y, z: pack.z, active: true, timer: 0,
-      })),
+      props: createMapProps(map),
+      propAttackers: {},
+      finale: null,
+      lastKo: null,
       pads: [],
       projectiles: [],
       nextPadId: 1,
@@ -176,6 +190,11 @@ export default {
     const map = mapById(state.mapId);
     const world = getMapWorld(map);
 
+    if (state.finale) {
+      stepFinale(state, ctx, map, world);
+      return;
+    }
+
     for (const player of state.players) {
       if (!player.alive) {
         updateLoadout(player, inputs[player.id]);
@@ -187,13 +206,16 @@ export default {
     updateRespawns(state, ctx, map, resetWeapons);
 
     updateProjectiles(state, ctx, world);
-    const pads = map.jumpPads.concat(state.pads.map((pad) => ({
+    // Map jump pads are library props stepped after movement; only
+    // thrown bounce pads launch inside applyMovement.
+    const pads = state.pads.map((pad) => ({
       x: pad.x, y: pad.y, z: pad.z, yaw: pad.yaw, id: pad.id,
-    })));
+    }));
+    const platforms = platformsForTick(state, ctx.time);
 
     for (const player of state.players) {
       if (!player.alive) continue;
-      const outcome = applyMovement(player, inputs[player.id], world, ctx.dt, pads);
+      const outcome = applyMovement(player, inputs[player.id], world, ctx.dt, pads, platforms);
       if (outcome.launchedPad) {
         ctx.emit('padLaunch', {
           playerId: player.id,
@@ -209,13 +231,17 @@ export default {
       if (!player.alive) continue;
       const shots = updateWeapons(state, player, inputs[player.id], ctx);
       for (const shot of shots) {
-        resolveShot(state, player, shot, inputs[player.id], ctx, world);
+        resolveShot(state, player, shot, inputs[player.id], ctx, world, state.props);
       }
     }
 
     updateHealth(state, ctx);
-    updatePacks(state, ctx);
+    applyPropsTick(state, ctx);
     updateFalls(state, ctx, map.killY);
+
+    if (isRoundOver(state, ctx)) {
+      startFinale(state, ctx);
+    }
   },
 
   /**
@@ -230,12 +256,17 @@ export default {
   },
 
   /**
-   * The round ends at a score limit or the time limit.
+   * The round ends at a score limit or the time limit, then plays its
+   * own finale; over only when the finale is done.
    * @param {object} state - The game state.
    * @param {object} ctx - The simulation context.
    * @returns {boolean} True when the round is over.
    */
   isOver(state, ctx) {
+    if (state.finale) {
+      const now = ctx && typeof ctx.time === 'number' ? ctx.time : (state.time || 0);
+      return now - state.finale.startTime >= FINALE_TOTAL_SECONDS;
+    }
     return isRoundOver(state, ctx);
   },
 
@@ -251,7 +282,8 @@ export default {
 
   /**
    * Make a compact snapshot: rounded positions, per-player blaster state,
-   * pack flags and placed bounce pads. Sparse fields appear only when set.
+   * prop rows and placed bounce pads, plus the finale phase while the
+   * ending plays. Sparse fields appear only when set.
    * @param {object} state - The game state.
    * @returns {object} The snapshot for clients.
    */
@@ -290,18 +322,40 @@ export default {
       if (player.sliding) entry.slide = true;
       if ((player.slideTime || 0) > 0) entry.slideT = wire(player.slideTime);
       if ((player.protection || 0) > 0) entry.prot = true;
+      if ((player.overcharge || 0) > 0) entry.over = round1(player.overcharge);
       if ((player.abilityCd || 0) > 0) entry.ability = round1(player.abilityCd);
       return entry;
     });
-    return {
+    const snapshot = {
       map: state.mapId,
       timeLeft: round1(Math.max(0, (state.timeLimit || 0) - (state.time || 0))),
       target: state.scoreLimit || 0,
       scores,
       players,
-      packs: state.packs.map((pack) => (pack.active ? 1 : 0)),
+      props: propRowsForView(state.props),
       pads: state.pads.map((pad) => [wire(pad.x), wire(pad.y), wire(pad.z), wire(pad.yaw || 0, 'angle')]),
     };
+    if (state.finale) {
+      const finale = state.finale;
+      snapshot.finale = {
+        phase: finale.phase,
+        t: wire(Math.max(0, (state.time || 0) - finale.startTime)),
+        start: finale.startTick,
+        variant: finale.variant,
+        ko: finale.ko ? {
+          victim: finale.ko.victimId,
+          attacker: finale.ko.attackerId,
+          weapon: finale.ko.weapon,
+          head: Boolean(finale.ko.headshot),
+          x: wire(finale.ko.x),
+          y: wire(finale.ko.y),
+          z: wire(finale.ko.z),
+        } : null,
+        ranking: finale.ranking,
+        teamRanking: finale.teamRanking,
+      };
+    }
+    return snapshot;
   },
 
   /**
@@ -357,6 +411,8 @@ export default {
    */
   predictSelf(me, input, dt, view) {
     if (!me || !me.alive) return;
+    // The finale ignores inputs; the snapshot alone carries the settle.
+    if (view && view.finale && view.finale.phase !== 'done') return;
     const map = mapById(view && view.map ? view.map : 'rooftops');
     const temp = {
       pos: { x: me.x || 0, y: me.y || 0, z: me.z || 0 },
@@ -373,11 +429,13 @@ export default {
       slideDz: me.slideDz || 0,
       currentWeapon: me.weapon || 'zapper',
       zooming: Boolean(me.zoom),
+      overcharge: me.over || 0,
     };
-    const pads = map.jumpPads.concat(
-      ((view && view.pads) || []).map((pad) => ({ x: pad[0], y: pad[1], z: pad[2], yaw: pad[3] || 0 })),
-    );
-    applyMovement(temp, input, getMapWorld(map), dt, pads);
+    const pads = ((view && view.pads) || []).map((pad) => ({
+      x: pad[0], y: pad[1], z: pad[2], yaw: pad[3] || 0,
+    }));
+    applyMovement(temp, input, getMapWorld(map), dt, pads, platformsFromView(view, map));
+    predictMapProps(map.propDefs, temp);
     me.x = temp.pos.x;
     me.y = temp.pos.y;
     me.z = temp.pos.z;

@@ -23,6 +23,12 @@ const SIGNS = {
     'Warm socks by the fountain',
     'Snowball fights are fine',
   ],
+  'pocket-yard': [
+    'Small yard, big feelings',
+    'Centre deck this way',
+    'Mind the ferry',
+    'No camping. Seriously.',
+  ],
 };
 
 /**
@@ -124,11 +130,15 @@ export function addMapDecals(three, map, theme, disposables) {
     group.add(holder);
   }
 
-  for (const pad of map.jumpPads) {
-    floorDecal('arrow', theme.pad, pad.x, pad.z, pad.y, 3.6, pad.yaw || 0);
-  }
-  for (const pack of map.healthPacks) {
-    floorDecal('ring', 'success', pack.x, pack.z, pack.y, 2.8, 0);
+  for (const def of map.propDefs || []) {
+    if (def.type === 'jumpPad') {
+      const angle = def.angle || 0;
+      const yaw = Math.atan2(-Math.cos(angle), -Math.sin(angle));
+      floorDecal('arrow', theme.pad, def.x, def.z || 0, def.y, 3.6, yaw);
+    } else if (def.type === 'pedestal') {
+      const token = def.item === 'overcharge' ? 'accent' : 'success';
+      floorDecal('ring', token, def.x, def.z || 0, def.y, 2.8, 0);
+    }
   }
 
   const lines = SIGNS[map.id] || SIGNS.rooftops;

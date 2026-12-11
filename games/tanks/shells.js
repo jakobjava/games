@@ -1,9 +1,22 @@
 // Shell firing and flight. Shells fly straight, bounce off walls up to
 // three times under the shared path-cast code, and destroy each other.
+// The cast also carries arena props: crates soak shells and break,
+// barrels light their fuse, switches toggle, bumpers and mirror walls
+// reflect, closed gates bounce, and teleporters warp shots to their exit.
+// A tank with triple shot fires three shells in a spread; a homing charge
+// turns the next shot into a missile that steers at its locked target
+// (only with a clear shot, and walls still stop it).
 
-import { castShellPath, closestBetweenPaths, rayWalls } from './path.js';
-import { TANK_RADIUS } from './movement.js';
+import { damageProp, teleporterExit } from '../../src/props/index.js';
+import { castShellPath, closestBetweenPaths } from './path.js';
+import { rayShellBlockers } from './raycast.js';
+import { TANK_RADIUS, turnToward } from './movement.js';
 import { detonateMines, knockOutTank, MINE_RADIUS, layMine } from './combat.js';
+import {
+  grantDrop, MISSILE_MAX_AGE, MISSILE_RANGE, MISSILE_SPEED, MISSILE_TURN_HOMING,
+  MISSILE_TURN_LOCK, MISSILE_LOCK_SECONDS, TRIPLE_SPREAD,
+} from './powerups.js';
+import { playerName } from './results.js';
 
 export const SHELL_SPEED = 520;
 export const SHELL_RADIUS = 7;
@@ -12,6 +25,49 @@ export const FIRE_COOLDOWN = 0.25;
 export const MAX_SHELLS_PER_PLAYER = 4;
 export const SHELL_MAX_AGE = 6;
 const SPAWN_OFFSET = TANK_RADIUS + SHELL_RADIUS + 6;
+
+/**
+ * Teleporter entries for the shell cast, each with its paired exit.
+ * @param {Array<object>} props - The arena props.
+ * @returns {Array<object>} Portal cast entries.
+ */
+function portalEntries(props) {
+  const entries = [];
+  for (const prop of props || []) {
+    if (prop.type !== 'teleporter' || prop.hidden) {
+      continue;
+    }
+    const exit = teleporterExit(props, prop.id);
+    if (exit) {
+      entries.push({
+        id: prop.id, x: prop.x, y: prop.y, r: prop.r || 54,
+        exitId: exit.id, exitX: exit.x, exitY: exit.y,
+      });
+    }
+  }
+  return entries;
+}
+
+/**
+ * Cast options carrying every arena shape a shell interacts with.
+ * @param {object} state - The game state.
+ * @param {object} [castOpts] - {maxBounces, maxDistance} for the cast.
+ * @param {object} [extra] - {noPortals} to cast a plain straight line.
+ * @returns {object} Options for castShellPath.
+ */
+export function shellCastOptions(state, castOpts = {}, extra = {}) {
+  const props = (state && state.props) || [];
+  return {
+    maxBounces: typeof castOpts.maxBounces === 'number' ? castOpts.maxBounces : 3,
+    maxDistance: typeof castOpts.maxDistance === 'number' ? castOpts.maxDistance : 2600,
+    shellRadius: SHELL_RADIUS,
+    diagWalls: ((state && state.diagWalls) || []).filter((diag) => !diag.low),
+    circleWalls: (state && state.circleWalls) || [],
+    mirrors: props.filter((prop) => prop.type === 'mirror' && !prop.hidden),
+    gates: props.filter((prop) => prop.type === 'gate' && !prop.hidden && (prop.open01 || 0) < 0.8),
+    portals: extra.noPortals ? [] : portalEntries(props),
+  };
+}
 
 /**
  * Build the obstacle circles a shell can hit from the current state.
@@ -31,6 +87,27 @@ export function buildObstacles(state) {
     obstacles.push({
       kind: 'mine', id: mine.id, ownerId: mine.ownerId, x: mine.x, y: mine.y, radius: MINE_RADIUS,
     });
+  }
+  for (const prop of state.props || []) {
+    if (prop.hidden) {
+      continue;
+    }
+    if (prop.type === 'crate' || prop.type === 'glass') {
+      obstacles.push({
+        kind: prop.type,
+        id: prop.id,
+        shape: 'rect',
+        x: prop.x,
+        y: prop.y,
+        w: prop.w,
+        h: prop.h,
+        angle: prop.angle || 0,
+      });
+    } else if (prop.type === 'barrel' || prop.type === 'bumper' || prop.type === 'switch') {
+      obstacles.push({
+        kind: prop.type, id: prop.id, x: prop.x, y: prop.y, radius: prop.r || 40,
+      });
+    }
   }
   return obstacles;
 }
@@ -64,8 +141,65 @@ export function muzzlePoint(tank) {
 }
 
 /**
+ * Whether a straight shot from a point to a target point is shell-clear
+ * (no wall, diagonal, pillar, mirror or closed gate in the way).
+ * @param {object} state - The game state.
+ * @param {{x: number, y: number}} from - Start point.
+ * @param {{x: number, y: number}} to - Target point.
+ * @returns {boolean} True when nothing blocks the line.
+ */
+export function hasClearLine(state, from, to) {
+  const dist = Math.hypot(to.x - from.x, to.y - from.y);
+  if (dist < 1) {
+    return true;
+  }
+  const cast = castShellPath(
+    from.x,
+    from.y,
+    Math.atan2(to.y - from.y, to.x - from.x),
+    state.walls,
+    [],
+    shellCastOptions(state, { maxBounces: 0, maxDistance: dist }, { noPortals: true }),
+  );
+  return !cast.hit || cast.hit.dist >= dist - TANK_RADIUS;
+}
+
+/**
+ * Pick the homing target for a missile: the nearest enemy with a clear
+ * shot from the muzzle, inside missile range. Null when nobody qualifies.
+ * @param {object} state - The game state.
+ * @param {object} tank - The firing tank.
+ * @param {object} ctx - The simulation context.
+ * @param {{x: number, y: number}} spawn - The muzzle point.
+ * @returns {?string} The target player id, or null.
+ */
+function homingTargetId(state, tank, ctx, spawn) {
+  let best = null;
+  let bestDist = MISSILE_RANGE;
+  for (const other of state.tanks || []) {
+    if (!other.alive || other.id === tank.id) {
+      continue;
+    }
+    if (ctx && ctx.mode === 'teams' && other.team === tank.team) {
+      continue;
+    }
+    const dist = Math.hypot(other.x - tank.x, other.y - tank.y);
+    if (dist >= bestDist) {
+      continue;
+    }
+    if (hasClearLine(state, spawn, other)) {
+      best = other.id;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+/**
  * Fire one shell from a tank when cooldown and shell cap allow it.
  * A muzzle buried in a wall fires nothing instead of spawning inside it.
+ * Triple shot fires three shells in a spread; a homing charge is spent
+ * on a single missile locked onto the nearest enemy in clear sight.
  * @param {object} state - The game state.
  * @param {object} tank - The firing tank.
  * @param {object} ctx - The simulation context.
@@ -78,34 +212,72 @@ export function fireShell(state, tank, ctx) {
   if (shellCountFor(state, tank.id) >= MAX_SHELLS_PER_PLAYER) {
     return false;
   }
-  const spawn = muzzlePoint(tank);
-  const buried = rayWalls(
-    spawn.x - Math.cos(tank.turret) * 1,
-    spawn.y - Math.sin(tank.turret) * 1,
-    Math.cos(tank.turret),
-    Math.sin(tank.turret),
-    state.walls,
-    SHELL_RADIUS,
-  );
-  if (buried && buried.dist < 1) {
+  const now = state.roundTime || 0;
+  const isMissile = Boolean(tank.homing);
+  const triple = !isMissile && (tank.tripleUntil || 0) > now;
+  const angles = triple
+    ? [tank.turret - TRIPLE_SPREAD, tank.turret, tank.turret + TRIPLE_SPREAD]
+    : [tank.turret];
+  const blocks = shellCastOptions(state, {});
+  const muzzle = muzzlePoint(tank);
+  const targetId = isMissile ? homingTargetId(state, tank, ctx, muzzle) : null;
+
+  let fired = false;
+  let firstShellId = null;
+  for (const angle of angles) {
+    if (shellCountFor(state, tank.id) >= MAX_SHELLS_PER_PLAYER) {
+      break;
+    }
+    const spawn = muzzlePoint({ x: tank.x, y: tank.y, turret: angle });
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    const buried = rayShellBlockers(spawn.x - ux, spawn.y - uy, ux, uy, blocks, SHELL_RADIUS);
+    if (buried && buried.dist < 1) {
+      continue;
+    }
+    const shell = {
+      id: state.nextShellId,
+      ownerId: tank.id,
+      x: spawn.x,
+      y: spawn.y,
+      vx: ux * (isMissile ? MISSILE_SPEED : SHELL_SPEED),
+      vy: uy * (isMissile ? MISSILE_SPEED : SHELL_SPEED),
+      bouncesLeft: isMissile ? 0 : SHELL_MAX_BOUNCES,
+      age: 0,
+      kind: isMissile ? 'missile' : 'shell',
+      speed: isMissile ? MISSILE_SPEED : SHELL_SPEED,
+      maxAge: isMissile ? MISSILE_MAX_AGE : SHELL_MAX_AGE,
+      targetId: isMissile ? targetId : null,
+      bornAt: now,
+    };
+    state.nextShellId += 1;
+    state.shells.push(shell);
+    if (firstShellId === null) {
+      firstShellId = shell.id;
+    }
+    fired = true;
+  }
+  if (!fired) {
     return false;
   }
-  const shell = {
-    id: state.nextShellId,
-    ownerId: tank.id,
-    x: spawn.x,
-    y: spawn.y,
-    vx: Math.cos(tank.turret) * SHELL_SPEED,
-    vy: Math.sin(tank.turret) * SHELL_SPEED,
-    bouncesLeft: SHELL_MAX_BOUNCES,
-    age: 0,
-  };
-  state.nextShellId += 1;
-  state.shells.push(shell);
   tank.fireCd = FIRE_COOLDOWN;
+  if (isMissile) {
+    tank.homing = false;
+  }
   ctx.emit('fire', {
-    playerId: tank.id, shellId: shell.id, x: spawn.x, y: spawn.y, angle: tank.turret,
+    playerId: tank.id,
+    shellId: firstShellId,
+    x: muzzle.x,
+    y: muzzle.y,
+    angle: tank.turret,
+    missile: isMissile,
+    targetId: isMissile ? targetId : null,
   });
+  if (isMissile && targetId) {
+    ctx.emit('feed', {
+      text: `${playerName(ctx, tank.id)} fired a homing missile at ${playerName(ctx, targetId)}. Move!`,
+    });
+  }
   return true;
 }
 
@@ -135,8 +307,43 @@ export function handleActions(state, inputs, ctx) {
 }
 
 /**
+ * Steer a homing missile one tick toward its locked target, when the way
+ * is clear. Turn rate is gentle during the lock warning, then firm.
+ * @param {object} state - The game state.
+ * @param {object} shell - The missile.
+ * @param {object} ctx - The simulation context.
+ * @returns {void}
+ */
+function steerMissile(state, shell, ctx) {
+  if (shell.kind !== 'missile' || !shell.targetId) {
+    return;
+  }
+  const target = (state.tanks || []).find((tank) => tank.id === shell.targetId);
+  if (!target || !target.alive) {
+    return;
+  }
+  const speed = shell.speed || MISSILE_SPEED;
+  const dist = Math.hypot(target.x - shell.x, target.y - shell.y);
+  const flight = dist / speed;
+  const predicted = {
+    x: target.x + (target.vx || 0) * flight * 0.8,
+    y: target.y + (target.vy || 0) * flight * 0.8,
+  };
+  if (!hasClearLine(state, shell, predicted)) {
+    return;
+  }
+  const age = (state.roundTime || 0) - (shell.bornAt || 0);
+  const rate = age < MISSILE_LOCK_SECONDS ? MISSILE_TURN_LOCK : MISSILE_TURN_HOMING;
+  const current = Math.atan2(shell.vy, shell.vx);
+  const desired = Math.atan2(predicted.y - shell.y, predicted.x - shell.x);
+  const next = turnToward(current, desired, rate * ctx.dt);
+  shell.vx = Math.cos(next) * speed;
+  shell.vy = Math.sin(next) * speed;
+}
+
+/**
  * Advance every shell one tick through the shared path cast, resolving
- * tank hits, mine hits, wall fizzles and shell-on-shell clashes.
+ * tank hits, mine hits, prop hits, wall fizzles and shell-on-shell clashes.
  * @param {object} state - The game state.
  * @param {object} ctx - The simulation context.
  * @returns {void}
@@ -149,24 +356,33 @@ export function advanceShells(state, ctx) {
 
   for (const shell of state.shells.slice()) {
     shell.age += dt;
-    if (shell.age > SHELL_MAX_AGE) {
+    if (shell.age > (shell.maxAge || SHELL_MAX_AGE)) {
       ctx.emit('fizzle', { playerId: shell.ownerId, shellId: shell.id, x: shell.x, y: shell.y });
       deadShellIds.add(shell.id);
       trajectories.set(shell.id, [{ x: shell.x, y: shell.y }]);
       continue;
     }
+    steerMissile(state, shell, ctx);
+    const speed = shell.speed || SHELL_SPEED;
     const angle = Math.atan2(shell.vy, shell.vx);
     // Rebuilt per shell so a tank knocked out or a mine blown by an
     // earlier shell this tick no longer blocks the ones behind it.
     const obstacles = buildObstacles(state);
-    const cast = castShellPath(shell.x, shell.y, angle, state.walls, obstacles, {
+    const cast = castShellPath(shell.x, shell.y, angle, state.walls, obstacles, shellCastOptions(state, {
       maxBounces: shell.bouncesLeft,
-      maxDistance: SHELL_SPEED * dt,
-      shellRadius: SHELL_RADIUS,
-    });
+      maxDistance: speed * dt,
+    }));
     trajectories.set(shell.id, cast.points);
 
+    for (const warp of cast.warps || []) {
+      ctx.emit('teleport', {
+        playerId: shell.ownerId, shellId: shell.id, ...warp,
+      });
+    }
     for (let index = 1; index < cast.points.length - 1; index += 1) {
+      if (cast.points[index].warp) {
+        continue;
+      }
       ctx.emit('bounce', {
         playerId: shell.ownerId,
         shellId: shell.id,
@@ -182,20 +398,26 @@ export function advanceShells(state, ctx) {
       const end = cast.points[cast.points.length - 1];
       shell.x = end.x;
       shell.y = end.y;
-      shell.vx = cast.endDir.x * SHELL_SPEED;
-      shell.vy = cast.endDir.y * SHELL_SPEED;
+      shell.vx = cast.endDir.x * speed;
+      shell.vy = cast.endDir.y * speed;
       continue;
     }
 
     deadShellIds.add(shell.id);
     shell.x = hit.x;
     shell.y = hit.y;
-    if (hit.kind === 'wall') {
-      ctx.emit('fizzle', { playerId: shell.ownerId, shellId: shell.id, x: hit.x, y: hit.y });
+    if (hit.kind === 'wall' || hit.kind === 'gate') {
+      ctx.emit('fizzle', {
+        playerId: shell.ownerId, shellId: shell.id, x: hit.x, y: hit.y, propId: hit.propId || null,
+      });
+    } else if (hit.kind === 'bumper') {
+      ctx.emit('bounce', {
+        playerId: shell.ownerId, shellId: shell.id, x: hit.x, y: hit.y, bouncesLeft: 0,
+      });
     } else if (hit.kind === 'tank') {
       const victim = state.tanks.find((tank) => tank.id === hit.id);
       if (victim && victim.alive) {
-        knockOutTank(state, victim, shell.ownerId, 'shell', hit.x, hit.y, ctx);
+        knockOutTank(state, victim, shell.ownerId, shell.kind === 'missile' ? 'missile' : 'shell', hit.x, hit.y, ctx);
       }
     } else if (hit.kind === 'mine') {
       const mine = (state.mines || []).find((entry) => entry.id === hit.id);
@@ -203,6 +425,23 @@ export function advanceShells(state, ctx) {
         deadMineIds.add(mine.id);
         detonateMines(state, [mine], ctx);
       }
+    } else if (hit.kind === 'crate' || hit.kind === 'glass') {
+      const events = damageProp(state.props, ctx, hit.id, 1, {
+        bodyId: shell.ownerId, kind: hit.kind,
+      });
+      for (const event of events) {
+        if (event.type === 'break' && event.drop) {
+          grantDrop(state, event.drop, event.x, event.y, ctx);
+        }
+      }
+    } else if (hit.kind === 'barrel') {
+      if (!state.barrelLitBy) {
+        state.barrelLitBy = {};
+      }
+      damageProp(state.props, ctx, hit.id, 1, { bodyId: shell.ownerId, kind: 'barrel' });
+      state.barrelLitBy[hit.id] = shell.ownerId;
+    } else if (hit.kind === 'switch') {
+      damageProp(state.props, ctx, hit.id, 1, { bodyId: shell.ownerId, kind: 'switch' });
     }
   }
 
@@ -214,6 +453,14 @@ export function advanceShells(state, ctx) {
     }
     for (let second = first + 1; second < live.length; second += 1) {
       if (deadShellIds.has(live[second].id)) {
+        continue;
+      }
+      // One volley (triple shot) spawns together and must not clash at
+      // the muzzle question: shells fired in the same instant by the
+      // same tank diverge from one point by design.
+      if (live[first].ownerId === live[second].ownerId
+        && live[first].bornAt !== undefined
+        && live[first].bornAt === live[second].bornAt) {
         continue;
       }
       const pathA = trajectories.get(live[first].id) || [{ x: live[first].x, y: live[first].y }];

@@ -135,6 +135,10 @@ export const games = [
           {
             value: 'frost-yard',
             label: 'Frost Yard'
+          },
+          {
+            value: 'pocket-yard',
+            label: 'Pocket Yard (2-4 players)'
           }
         ]
       }
@@ -158,7 +162,7 @@ export const games = [
       min: 2,
       max: 4
     },
-    roundSeconds: 150,
+    roundSeconds: 200,
     kind: 'skill',
     dimension: '2d',
     ownTimer: true,
@@ -173,28 +177,28 @@ export const games = [
             label: 'Random'
           },
           {
-            value: 'meadow-loop',
-            label: 'Meadow Loop'
+            value: 'backyard-rally',
+            label: 'Backyard Rally'
           },
           {
-            value: 'dune-run',
-            label: 'Dune Run'
+            value: 'construction-site',
+            label: 'Construction Site'
           },
           {
-            value: 'ice-rink',
-            label: 'Ice Rink'
+            value: 'neon-city',
+            label: 'Neon City'
           },
           {
-            value: 'magma-canyon',
-            label: 'Magma Canyon'
+            value: 'glacier-pass',
+            label: 'Glacier Pass'
           },
           {
-            value: 'city-night',
-            label: 'City Night GP'
+            value: 'lava-foundry',
+            label: 'Lava Foundry'
           },
           {
-            value: 'frozen-summit',
-            label: 'Frozen Summit'
+            value: 'pinball-park',
+            label: 'Pinball Park'
           }
         ]
       },
@@ -353,6 +357,54 @@ export const games = [
     thumb: () => import('./marble/thumb.js'),
     hidden: true,
     load: () => import('./marble/game.js'),
+  },
+  {
+    id: 'football',
+    title: 'Bean Football',
+    tagline: 'Dribble, pass and bend shots into the corner.',
+    modes: [
+      'teams'
+    ],
+    players: {
+      min: 4,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 2
+    },
+    roundSeconds: 180,
+    kind: 'skill',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [
+      {
+        key: 'pitch',
+        label: 'Pitch',
+        default: 'random',
+        options: [
+          {
+            value: 'random',
+            label: 'Random'
+          },
+          {
+            value: 'classic',
+            label: 'Classic'
+          },
+          {
+            value: 'bumper',
+            label: 'Bumper Park'
+          },
+          {
+            value: 'ice',
+            label: 'Ice Rink'
+          }
+        ]
+      }
+    ],
+    load: () => import('./football/game.js'),
+    thumb: () => import('./football/thumb.js'),
+    hidden: true,
   },
 ];
 

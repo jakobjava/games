@@ -10,6 +10,7 @@
 // zero noise, used by the lap-time bench.
 
 import { clamp, wrapAngle } from '../../src/engine/math.js';
+import { movingBlockPosition } from '../../src/props/index.js';
 import { TOP_SPEED } from './kart.js';
 import { getTrack } from './tracks/index.js';
 import { settingsFor, settingsWithOverride } from './bot-settings.js';
@@ -74,6 +75,140 @@ function activeShortcut(me, pack, memory, settings, myDist) {
 }
 
 /**
+ * The teleporter plan this bot is committed to, if any: entered when
+ * the entry portal is close ahead and the cut beats the main road,
+ * cleared (used or missed) once the kart is past the exit.
+ * @param {object} me - The bot kart.
+ * @param {object} pack - The line pack.
+ * @param {object} memory - The bot memory.
+ * @param {object} settings - The difficulty settings.
+ * @param {number} myDist - My pack distance.
+ * @returns {?object} The teleporter plan to aim at, or null.
+ */
+function activeTeleporter(me, pack, memory, settings, myDist) {
+  if (!settings.teleportMaxRatio || settings.teleportMaxRatio <= 0) return null;
+  if (!memory.teleportDoneAt) memory.teleportDoneAt = {};
+  let plan = (pack.teleporters || []).find((candidate) => candidate.id === memory.teleportId) || null;
+  if (!plan) {
+    for (const candidate of pack.teleporters || []) {
+      if (candidate.ratio >= settings.teleportMaxRatio) continue;
+      if (me.totalProgress < (memory.teleportDoneAt[candidate.id] || 0)) continue;
+      if (packForwardDistance(pack, myDist, candidate.entryPackDist) < 700) {
+        plan = candidate;
+        memory.teleportId = candidate.id;
+        break;
+      }
+    }
+    if (!plan) return null;
+  }
+  const pastExit = packForwardDistance(pack, plan.exitPackDist, myDist);
+  const passedEntry = packForwardDistance(pack, plan.entryPackDist, myDist);
+  const used = pastExit < 600 && passedEntry > plan.mainLength * 0.5;
+  const missed = passedEntry > 300 && passedEntry < plan.mainLength && pastExit > 600;
+  if (used || missed) {
+    memory.teleportDoneAt[plan.id] = me.totalProgress + pack.length * 0.85;
+    memory.teleportId = null;
+    return null;
+  }
+  return plan;
+}
+
+/**
+ * Steer around solid moving hazards (wrecking balls, traffic blocks,
+ * spinners, bumpers, barrels and crates) by shifting the pursuit
+ * target to the roomy side of the hazard and capping speed when it
+ * fills the road ahead. Moving blocks are predicted half a second
+ * ahead because they are pure functions of time.
+ * @param {object} state - The game state.
+ * @param {object} me - The bot kart.
+ * @param {object} track - The runtime track.
+ * @param {object} pack - The line pack.
+ * @param {object} ctx - The simulation context.
+ * @param {object} settings - The difficulty settings.
+ * @returns {void}
+ */
+function applyHazards(state, me, track, pack, ctx, settings) {
+  memoryResetHazard(ctx);
+  const props = (state && state.props) || [];
+  if (props.length === 0) return;
+  const memory = ctx.memory;
+  const range = settings.hazardRange || 420;
+  const myDist = toPackDistance(pack, me.distAlong);
+  const here = lineAtDistance(track, pack, myDist);
+  const myLat = (me.x - here.x) * here.nx + (me.y - here.y) * here.ny;
+  const speed = Math.hypot(me.vx, me.vy);
+  const dirX = speed > 80 ? me.vx / speed : Math.cos(me.angle);
+  const dirY = speed > 80 ? me.vy / speed : Math.sin(me.angle);
+  for (const prop of props) {
+    if (prop.hidden) continue;
+    let hx = prop.x;
+    let hy = prop.y;
+    let radius = 60;
+    let slowCap = TOP_SPEED * 0.8;
+    if (prop.type === 'movingBlock') {
+      const soon = movingBlockPosition(prop, (ctx.time || 0) + 0.45);
+      hx = soon.x;
+      hy = soon.y;
+      radius = Math.hypot(prop.w || 180, prop.h || 180) / 2;
+      slowCap = TOP_SPEED * (settings.hazardSlow || 0.55);
+    } else if (prop.type === 'spinner') {
+      radius = (prop.w || 290) / 2;
+      slowCap = TOP_SPEED * (settings.hazardSlow || 0.55);
+    } else if (prop.type === 'bumper') {
+      radius = prop.r || 56;
+    } else if (prop.type === 'barrel') {
+      radius = prop.r || 46;
+    } else if (prop.type === 'crate' || prop.type === 'glass') {
+      radius = Math.hypot(prop.w || 110, prop.h || 110) / 2;
+    } else if (prop.type === 'conveyor') {
+      // An opposing belt is a treadmill a slow kart may never beat:
+      // steer around its end instead of crawling through it. A belt
+      // pushing with travel is ignored (free speed).
+      const beltDot = Math.cos(prop.angle || 0) * dirX + Math.sin(prop.angle || 0) * dirY;
+      if (beltDot > -0.25) continue;
+      radius = Math.hypot(prop.w || 300, prop.h || 190) / 2;
+      slowCap = TOP_SPEED;
+    } else if (prop.type === 'teleporter') {
+      // Portals not currently being entered are hazards: driving
+      // through the exit portal would teleport the kart backwards.
+      if (memory.teleportMode) continue;
+      radius = prop.r || 62;
+      slowCap = TOP_SPEED;
+    } else {
+      continue;
+    }
+    const dx = hx - me.x;
+    const dy = hy - me.y;
+    const dist = Math.hypot(dx, dy);
+    const reach = range + radius;
+    if (dist >= reach) continue;
+    const dot = dist > 1 ? (dx * dirX + dy * dirY) / dist : 1;
+    if (dist > 190 && dot < 0.18) continue;
+    const strength = clamp(1 - dist / reach, 0, 1);
+    if (strength <= 0) continue;
+    const hazardLat = (hx - here.x) * here.nx + (hy - here.y) * here.ny;
+    const side = hazardLat >= myLat ? -1 : 1;
+    const push = side * strength * (200 + radius * 0.9);
+    if (typeof memory.targetX === 'number') {
+      memory.targetX += here.nx * push;
+      memory.targetY += here.ny * push;
+    }
+    if (dist < radius + 230) {
+      memory.hazardCap = Math.min(memory.hazardCap || Infinity, slowCap);
+    }
+  }
+}
+
+/**
+ * Clear the per-think hazard speed cap.
+ * @param {object} ctx - The simulation context, with per-bot memory.
+ * @returns {void}
+ */
+function memoryResetHazard(ctx) {
+  if (ctx.memory) ctx.memory.hazardCap = null;
+}
+
+/**
  * Choose target point, target speed and drift intent at a think tick.
  * @param {object} state - The game state.
  * @param {object} me - The bot kart.
@@ -89,6 +224,8 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
   const speed = Math.hypot(me.vx, me.vy);
   const myDist = toPackDistance(pack, me.distAlong);
   memory.shortcutMode = false;
+  memory.teleportMode = false;
+  memory.hazardCap = null;
   memory.driftPlan = null;
 
   // Stuck detection: barely progressed since the last think at speed.
@@ -117,6 +254,23 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
     accel: settings.accel,
   });
 
+  // Teleporter entry wins over everything while committed: aim at
+  // the entry portal at racing speed and let the props library move
+  // the kart (keeping its velocity) to the exit.
+  const teleporter = activeTeleporter(me, pack, memory, settings, myDist);
+  if (teleporter) {
+    memory.shortcutMode = true;
+    memory.teleportMode = true;
+    memory.targetX = teleporter.entry.x;
+    memory.targetY = teleporter.entry.y;
+    memory.targetSpeed = speedAtDistance(track, pack, profile, myDist + 180);
+    applyHazards(state, me, track, pack, ctx, settings);
+    if (memory.hazardCap) {
+      memory.targetSpeed = Math.min(memory.targetSpeed, memory.hazardCap);
+    }
+    return;
+  }
+
   // Shortcut mode wins over the main line while it is active.
   const plan = activeShortcut(me, pack, memory, settings, myDist);
   if (plan) {
@@ -139,6 +293,10 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
         memory.targetY = ahead.y;
       }
       memory.targetSpeed = plan.capSpeed * settings.shortcutSpeedScale;
+    }
+    applyHazards(state, me, track, pack, ctx, settings);
+    if (memory.hazardCap) {
+      memory.targetSpeed = Math.min(memory.targetSpeed, memory.hazardCap);
     }
     return;
   }
@@ -233,11 +391,18 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
     memory.targetY = padTarget.y;
   }
 
+  // Solid hazards on or near the line (moving blocks, spinners,
+  // bumpers, barrels, crates) shift the target aside and cap speed
+  // when they fill the road; this is what lets bots time a wrecking
+  // ball or thread pinball bumpers instead of blundering into them.
+  applyHazards(state, me, track, pack, ctx, settings);
+
   // Speed from the difficulty profile, with reaction lead and caps for
   // recovery, following a blocker too closely, and facing backwards.
   const lead = speed * (settings.delayTicks / 60) * 0.55;
   let targetSpeed = speedAtDistance(track, pack, profile, myDist + lead);
   if (me.finished) targetSpeed *= 0.88;
+  if (memory.hazardCap) targetSpeed = Math.min(targetSpeed, memory.hazardCap);
   if (ctx.tick < (memory.recoverUntilTick || 0)) targetSpeed *= (settings.recoverSlow || 0.74);
   if (followSpeed !== null) targetSpeed = Math.min(targetSpeed, followSpeed);
   const headingDiff = Math.abs(wrapAngle(
@@ -279,11 +444,17 @@ function decide(state, me, track, pack, ctx, settings, difficulty) {
           duration = Math.max(0.64, 0.64 * scale);
         }
         if (level > 0) {
+          // Per-corner tuning from the offline optimum: this corner's
+          // own drift start and release multipliers, when searched.
+          const tuningKey = `${Math.round(corner.entryDist / 50)}`;
+          const tuning = settings.driftCorners ? settings.driftCorners[tuningKey] : null;
+          const tunedDuration = duration * (tuning && tuning.dur ? tuning.dur : 1);
           memory.driftPlan = {
             sign: corner.sign,
             entryDist: corner.entryDist,
-            durationTicks: Math.round(duration * 60),
+            durationTicks: Math.round(tunedDuration * 60),
             level,
+            startScaleMul: tuning && tuning.start ? tuning.start : 1,
           };
         }
       }
@@ -411,7 +582,8 @@ export function botInputWith(state, playerId, ctx, override) {
       const myDist = toPackDistance(pack, me.distAlong);
       let toEntry = packForwardDistance(pack, myDist, plan.entryDist);
       if (toEntry > pack.length / 2) toEntry -= pack.length;
-      const startWindow = clamp(speed * 0.3, 110, 360) * settings.driftStartScale;
+      const startWindow = clamp(speed * 0.3, 110, 360) * settings.driftStartScale
+        * (plan.startScaleMul || 1);
       if (toEntry < -450) {
         memory.driftPlan = null;
       } else if (

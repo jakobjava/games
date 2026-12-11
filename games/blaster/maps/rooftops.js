@@ -112,16 +112,47 @@ export const rooftops = {
     { x: -26, y: 0, z: 10 },
     { x: 26, y: 0, z: -10 },
   ],
-  healthPacks: [
-    { x: 0, y: 3, z: 0 },
-    { x: -24, y: 2.5, z: -24 },
-    { x: 25.5, y: 2.5, z: 18.5 },
-    { x: 0, y: 0, z: 20 },
-  ],
-  jumpPads: [
-    { x: 22, y: 0, z: 0, yaw: Math.PI / 2 },
-    { x: -11, y: 0, z: 22, yaw: Math.PI / 2 },
-    { x: -20.5, y: 0, z: -7.5, yaw: 0 },
+  propDefs: [
+    // Overcharge sits exposed in the middle of the skybridge; health
+    // holds the NW and SE roofs and the south ground lane.
+    { type: 'pedestal', id: 'overcharge', x: 0, y: 3, z: 0, item: 'overcharge', respawn: 16 },
+    { type: 'pedestal', id: 'healthNw', x: -24, y: 2.5, z: -24, item: 'health', respawn: 12 },
+    { type: 'pedestal', id: 'healthSe', x: 25.5, y: 2.5, z: 18.5, item: 'health', respawn: 12 },
+    { type: 'pedestal', id: 'healthSouth', x: 0, y: 0, z: 20, item: 'health', respawn: 12 },
+    // Jump pads flight onto high ground: skybridge, NW roof, SW roof.
+    {
+      type: 'jumpPad', id: 'padSky', x: 19, y: 0, z: 0, angle: Math.PI,
+      power: 6, vy: 14, land: { x: 12, y: 3, z: 0 },
+    },
+    {
+      type: 'jumpPad', id: 'padNwRoof', x: -20, y: 0, z: -11, angle: -Math.PI / 2,
+      power: 6, vy: 13, land: { x: -20, y: 2.5, z: -18 },
+    },
+    {
+      type: 'jumpPad', id: 'padSwRoof', x: -11, y: 0, z: 22, angle: Math.PI,
+      power: 6, vy: 14, land: { x: -19, y: 1.5, z: 22 },
+    },
+    // Portals join the west and east ground lanes.
+    { type: 'teleporter', id: 'tpWest', x: -21, y: 0, z: -2, link: 'roofPair' },
+    { type: 'teleporter', id: 'tpEast', x: 21, y: 0, z: 10, link: 'roofPair' },
+    // Barrels at the skybridge approach, the centre lane and the east
+    // divider crossing: choke points with cover beside them.
+    { type: 'barrel', id: 'barrelBridge', x: -16, y: 0, z: 5, blastRadius: 4.4, push: 10, respawn: 8 },
+    { type: 'barrel', id: 'barrelCenter', x: -2.5, y: 0, z: -16, blastRadius: 4.4, push: 10, respawn: 8 },
+    { type: 'barrel', id: 'barrelDivider', x: 14.5, y: 0, z: -5, blastRadius: 4.4, push: 10, respawn: 8 },
+    // Breakable crates for lane cover that can be shot away.
+    { type: 'crate', id: 'crateCenter', x: -6, y: 0, z: -14, w: 2.2, h: 1.15, d: 2.2, hp: 3, respawn: 8 },
+    { type: 'crate', id: 'crateEast', x: 18, y: 0, z: 14, w: 2.2, h: 1.15, d: 2.2, hp: 3, respawn: 8 },
+    // The NW roof switch opens the gate closing the north end of the
+    // west divider, a flank shortcut while it lasts.
+    { type: 'switch', id: 'switchGate', x: -19, y: 2.5, z: -19, link: 'roofGate', reset: 7 },
+    { type: 'gate', id: 'gateNwEnd', x: -12.5, y: 0, z: -28, angle: Math.PI / 2, w: 3.2, link: 'roofGate' },
+    // A rooftop ferry rides from the skybridge north edge to the NW
+    // roof south edge, over the west lane.
+    {
+      type: 'movingBlock', id: 'ferryRoof', x: -16.5, y: 2.1, z: -4.5,
+      x2: -18, y2: 1.6, z2: -15.8, w: 3, h: 0.9, d: 2.4, period: 9,
+    },
   ],
   highPoints: [
     { x: 0, y: 3, z: 0 },

@@ -50,6 +50,135 @@ export function resolveTankWalls(tank, walls) {
 }
 
 /**
+ * Push a tank out of rotated wall rectangles (diagonals) and cancel
+ * velocity pointing into a contacted wall, sliding along it instead.
+ * @param {object} tank - The tank-like object to mutate (x, y, vx, vy).
+ * @param {Array<object>} diagonals - Rotated rects {cx, cy, w, h, angle}.
+ * @returns {void}
+ */
+export function resolveTankDiagonals(tank, diagonals) {
+  if (!tank) {
+    return;
+  }
+  for (const diag of diagonals || []) {
+    const angle = diag.angle || 0;
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    const vx2 = -uy;
+    const vy2 = ux;
+    const relX = tank.x - diag.cx;
+    const relY = tank.y - diag.cy;
+    const lx = relX * ux + relY * uy;
+    const ly = relX * vx2 + relY * vy2;
+    const halfW = diag.w / 2;
+    const halfH = diag.h / 2;
+    const qx = clamp(lx, -halfW, halfW);
+    const qy = clamp(ly, -halfH, halfH);
+    let lnx;
+    let lny;
+    let depth;
+    if (qx === lx && qy === ly) {
+      // Centre inside: leave by the nearest edge, plus the radius.
+      let nearest = halfW - lx;
+      lnx = 1;
+      lny = 0;
+      if (lx + halfW < nearest) {
+        nearest = lx + halfW;
+        lnx = -1;
+        lny = 0;
+      }
+      if (halfH - ly < nearest) {
+        nearest = halfH - ly;
+        lnx = 0;
+        lny = -1;
+      }
+      if (ly + halfH < nearest) {
+        nearest = ly + halfH;
+        lnx = 0;
+        lny = 1;
+      }
+      depth = nearest + TANK_RADIUS;
+    } else {
+      const ddx = lx - qx;
+      const ddy = ly - qy;
+      const distSq = ddx * ddx + ddy * ddy;
+      if (distSq > TANK_RADIUS * TANK_RADIUS) {
+        continue;
+      }
+      const dist = Math.sqrt(distSq);
+      if (dist < 1e-9) {
+        continue;
+      }
+      lnx = ddx / dist;
+      lny = ddy / dist;
+      depth = TANK_RADIUS - dist;
+    }
+    const nx = lnx * ux + lny * vx2;
+    const ny = lnx * uy + lny * vy2;
+    tank.x += nx * depth;
+    tank.y += ny * depth;
+    const intoWall = tank.vx * nx + tank.vy * ny;
+    if (intoWall < 0) {
+      tank.vx -= intoWall * nx;
+      tank.vy -= intoWall * ny;
+    }
+  }
+}
+
+/**
+ * Push a tank out of round pillar walls and cancel into-wall velocity.
+ * @param {object} tank - The tank-like object to mutate (x, y, vx, vy).
+ * @param {Array<object>} circles - Pillar circles {x, y, r} (centre form).
+ * @returns {void}
+ */
+export function resolveTankCircles(tank, circles) {
+  if (!tank) {
+    return;
+  }
+  for (const circle of circles || []) {
+    const cx = typeof circle.cx === 'number' ? circle.cx : circle.x;
+    const cy = typeof circle.cy === 'number' ? circle.cy : circle.y;
+    const dx = tank.x - cx;
+    const dy = tank.y - cy;
+    const minDist = circle.r + TANK_RADIUS;
+    const distSq = dx * dx + dy * dy;
+    if (distSq >= minDist * minDist) {
+      continue;
+    }
+    const dist = Math.sqrt(distSq);
+    const nx = dist > 1e-9 ? dx / dist : 1;
+    const ny = dist > 1e-9 ? dy / dist : 0;
+    const depth = minDist - dist;
+    tank.x += nx * depth;
+    tank.y += ny * depth;
+    const intoWall = tank.vx * nx + tank.vy * ny;
+    if (intoWall < 0) {
+      tank.vx -= intoWall * nx;
+      tank.vy -= intoWall * ny;
+    }
+  }
+}
+
+/**
+ * Resolve a tank against every tank-blocking arena shape in one call:
+ * axis rectangles (including low walls), diagonals and pillars.
+ * @param {object} tank - The tank-like object to mutate.
+ * @param {object} shapes - {walls, lowWalls, diagWalls, circleWalls}.
+ * @returns {void}
+ */
+export function resolveTankShapes(tank, shapes) {
+  if (!tank || !shapes) {
+    return;
+  }
+  resolveTankWalls(tank, shapes.walls || []);
+  if (shapes.lowWalls && shapes.lowWalls.length > 0) {
+    resolveTankWalls(tank, shapes.lowWalls);
+  }
+  resolveTankDiagonals(tank, shapes.diagWalls || []);
+  resolveTankCircles(tank, shapes.circleWalls || []);
+}
+
+/**
  * Apply one tick of driving to a tank-like object.
  *
  * Shared by the host step and by client-side predictSelf so prediction
@@ -60,9 +189,11 @@ export function resolveTankWalls(tank, walls) {
  * @param {object} input - A full or partial input for this tick.
  * @param {number} dt - Tick length in seconds.
  * @param {Array<object>} [walls] - Optional wall rectangles to collide with.
+ * @param {number} [speedMul] - Drive speed multiplier (power-ups, mud).
+ * @param {{x: number, y: number}} [drift] - Extra ground velocity (conveyor belts).
  * @returns {void}
  */
-export function applyMovement(tank, input, dt, walls) {
+export function applyMovement(tank, input, dt, walls, speedMul = 1, drift = null) {
   if (!tank || tank.out || tank.alive === false) {
     return;
   }
@@ -100,8 +231,9 @@ export function applyMovement(tank, input, dt, walls) {
     }
   }
 
-  const desireX = moveX * TANK_SPEED;
-  const desireY = moveY * TANK_SPEED;
+  const mul = typeof speedMul === 'number' && speedMul > 0 ? speedMul : 1;
+  const desireX = moveX * TANK_SPEED * mul + (drift && typeof drift.x === 'number' ? drift.x : 0);
+  const desireY = moveY * TANK_SPEED * mul + (drift && typeof drift.y === 'number' ? drift.y : 0);
   const maxDelta = (moveLen > 0.01 ? ACCELERATION : STOP_ACCELERATION) * dt;
   const diffX = desireX - tank.vx;
   const diffY = desireY - tank.vy;
