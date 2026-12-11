@@ -128,6 +128,22 @@ function validateMetadata(game, id) {
       if (!isPlainObject(control) || !isNonEmptyString(control.input) || !isNonEmptyString(control.label)) errors.push('metadata: each control needs non-empty input and label strings');
     }
   }
+  if (game.dimension !== undefined && game.dimension !== '2d' && game.dimension !== '3d') {
+    errors.push('metadata: dimension must be "2d" or "3d" when present');
+  }
+  if (game.firstPerson !== undefined && typeof game.firstPerson !== 'boolean') {
+    errors.push('metadata: firstPerson must be a boolean when present');
+  }
+  if (game.netRate !== undefined
+    && (typeof game.netRate !== 'number' || !Number.isFinite(game.netRate)
+      || game.netRate < 20 || game.netRate > 30)) {
+    errors.push('metadata: netRate must be between 20 and 30 when present');
+  }
+  if (game.lagCompensation !== undefined && typeof game.lagCompensation !== 'boolean') {
+    errors.push('metadata: lagCompensation must be a boolean when present');
+  } else if (game.lagCompensation === true && typeof game.history !== 'function') {
+    errors.push('metadata: history must be a function when lagCompensation is true');
+  }
   if (typeof game.showdown !== 'boolean') errors.push('metadata: showdown must be a boolean');
   if (game.onLeave !== 'bot' && game.onLeave !== 'remove') errors.push('metadata: onLeave must be "bot" or "remove"');
   if (!Array.isArray(game.entities) || game.entities.some((name) => !isNonEmptyString(name))) {
@@ -136,7 +152,7 @@ function validateMetadata(game, id) {
   for (const name of ['setup', 'step', 'bot', 'isOver', 'results', 'render']) {
     if (typeof game[name] !== 'function') errors.push(`metadata: ${name} must be a function`);
   }
-  for (const name of ['view', 'onEvent', 'predictSelf']) {
+  for (const name of ['view', 'onEvent', 'predictSelf', 'history', 'setup3d', 'dispose3d']) {
     if (game[name] !== undefined && typeof game[name] !== 'function') {
       errors.push(`metadata: ${name} must be a function when present`);
     }

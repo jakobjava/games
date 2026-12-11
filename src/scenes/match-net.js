@@ -7,7 +7,7 @@ import { createHostSync, createClientSync } from '../net/sync.js';
 import { createRng } from '../engine/rng.js';
 import { emptyInput } from '../engine/input-state.js';
 import { COUNTDOWN_SECONDS } from '../match/cards.js';
-import { playSound, resultSound } from './match-helpers.js';
+import { playSound, releasePointerLock, resultSound } from './match-helpers.js';
 
 /** Seconds a client shows the host-left card before returning to the lobby. */
 export const HOST_LEFT_SECONDS = 2;
@@ -262,6 +262,8 @@ export function receiveResults(session, results) {
   session.resultsData = results;
   session.phase = 'results';
   session.phaseTime = 0;
+  // Free the mouse for the results card; this unlock must not pause.
+  releasePointerLock(session);
   if (!session.resultsSoundPlayed) {
     session.resultsSoundPlayed = true;
     const sound = resultSound(session, session.resultsData);

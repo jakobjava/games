@@ -38,8 +38,8 @@ function stableKey(value) {
  * @param {string} options.myId - The local player's id.
  * @param {string} [options.hostId] - The host's player id (input target).
  * @param {Function} [options.now] - Local clock in ms, overriding `clock`.
- * @returns {{sendInput: Function, getView: Function, drainEvents: Function,
- *   onResults: Function, destroy: Function}} Client sync.
+ * @returns {{sendInput: Function, getView: Function, getViewTick: Function,
+ *   drainEvents: Function, onResults: Function, destroy: Function}} Client sync.
  */
 export function createClientSync({ room, clock = null, game = null, myId, hostId = null, now } = {}) {
   const nowMs = now ?? clock?.hostNow ?? defaultNow;
@@ -119,9 +119,46 @@ export function createClientSync({ room, clock = null, game = null, myId, hostId
   }
 
   /**
+   * The simulation tick being rendered at the interpolation time
+   * (`hostNow() - 100 ms`), interpolated between the surrounding
+   * snapshots by their host-clock times. Null before the first snapshot
+   * with a tick arrives; the host then treats the input as current.
+   * @returns {number|null} The render tick, or null when unknown.
+   */
+  function renderTick() {
+    const usable = snapshots.filter((snap) => finiteNumber(snap.tick));
+    if (usable.length === 0) {
+      return null;
+    }
+    const renderTime = nowMs() - RENDER_DELAY_MS;
+    const first = usable[0];
+    const last = usable[usable.length - 1];
+    if (!finiteNumber(renderTime) || renderTime <= first.sentAt) {
+      return first.tick;
+    }
+    if (renderTime >= last.sentAt) {
+      return last.tick;
+    }
+    for (let index = 0; index < usable.length - 1; index += 1) {
+      const older = usable[index];
+      const newer = usable[index + 1];
+      if (renderTime >= older.sentAt && renderTime < newer.sentAt) {
+        const span = newer.sentAt - older.sentAt;
+        if (span <= 0) {
+          return newer.tick;
+        }
+        const fraction = (renderTime - older.sentAt) / span;
+        return Math.round(older.tick + (newer.tick - older.tick) * fraction);
+      }
+    }
+    return last.tick;
+  }
+
+  /**
    * Sample the local raw input. Sends an `in` message when the input
    * changed or 50 ms have passed since the last send, and records a tick
-   * input for prediction.
+   * input for prediction. The message carries the look angles and the
+   * interpolation render tick (`viewTick`) for lag compensation.
    * @param {object} rawInput - Raw input from `input.read()`.
    * @returns {number} The last sent sequence number.
    */
@@ -129,11 +166,15 @@ export function createClientSync({ room, clock = null, game = null, myId, hostId
     if (destroyed) return seq;
     const converted = rawToTickInput(rawInput, lastPresses ?? undefined);
     lastPresses = converted.presses;
+    const viewTick = renderTick();
+    converted.input.viewTick = viewTick;
     const raw = {
       move: converted.input.move,
       aim: converted.input.aim,
+      look: converted.input.look,
       buttons: converted.input.down,
       presses: converted.presses,
+      viewTick,
     };
     const sample = { seq: null, input: converted.input };
     pendingInputs.push(sample);
@@ -141,7 +182,11 @@ export function createClientSync({ room, clock = null, game = null, myId, hostId
       pendingInputs = pendingInputs.slice(pendingInputs.length - MAX_PENDING);
     }
     const at = nowMs();
-    const key = stableKey(raw);
+    // The view tick advances with every snapshot; leaving it out of the
+    // change key keeps the 50 ms heartbeat instead of sending per snapshot.
+    // It still rides along on every send the other fields trigger.
+    const { viewTick: sentViewTick, ...keySource } = raw;
+    const key = stableKey(keySource);
     const due = lastSentAt === null || at - lastSentAt >= HEARTBEAT_MS;
     if (key !== lastSentKey || due) {
       seq += 1;
@@ -257,6 +302,7 @@ export function createClientSync({ room, clock = null, game = null, myId, hostId
   return {
     sendInput,
     getView,
+    getViewTick: renderTick,
     drainEvents,
     onResults,
     get results() {
