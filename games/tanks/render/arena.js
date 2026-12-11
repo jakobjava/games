@@ -8,9 +8,7 @@
 import { alpha, palette, shade, tint } from '../../../src/gfx/palette.js';
 import { createRng } from '../../../src/engine/rng.js';
 import { applyPropsView, createProps, propsView } from '../../../src/props/index.js';
-import {
-  ARENA_X, ARENA_Y, MAZE_HEIGHT, MAZE_WIDTH, buildArena,
-} from '../arenas.js';
+import { arenaBounds, buildArena } from '../arenas.js';
 
 /**
  * The visible logical rectangle (`r.view`), falling back to the safe area
@@ -67,6 +65,7 @@ function layoutFor(view) {
       arena ? arena[0] : 'crossroads',
       arena ? arena[1] : 0,
       arena ? Boolean(arena[2]) : false,
+      arena && typeof arena[3] === 'number' ? arena[3] : 1,
     );
     cachedFullProps = propsView(
       createProps(cachedLayout.propDefs, { dimension: '2d' }),
@@ -89,17 +88,19 @@ export function propsForView(view) {
 }
 
 /**
- * Quiet floor dots on a loose tile grid, built once with a seeded rng so
- * a frame only draws them and never invents decoration mid-round.
+ * Quiet floor dots on a loose tile grid, built once per arena size with
+ * a seeded rng so a frame only draws them and never invents decoration
+ * mid-round.
+ * @param {{x: number, y: number, w: number, h: number}} bounds - Playfield.
  * @returns {Array<{x: number, y: number, r: number, light: boolean}>} The dots.
  */
-function buildFloorDots() {
+function buildFloorDots(bounds) {
   const rng = createRng('tanks-floor-decor');
   const dots = [];
   const tileW = 148;
   const tileH = 112;
-  for (let y = ARENA_Y; y < ARENA_Y + MAZE_HEIGHT; y += tileH) {
-    for (let x = ARENA_X; x < ARENA_X + MAZE_WIDTH; x += tileW) {
+  for (let y = bounds.y; y < bounds.y + bounds.h; y += tileH) {
+    for (let x = bounds.x; x < bounds.x + bounds.w; x += tileW) {
       const count = rng.int(0, 2);
       for (let index = 0; index < count; index += 1) {
         dots.push({
@@ -114,7 +115,22 @@ function buildFloorDots() {
   return dots;
 }
 
-const FLOOR_DOTS = buildFloorDots();
+const floorDotsCache = new Map();
+
+/**
+ * Cached floor dots for a playfield size.
+ * @param {{x: number, y: number, w: number, h: number}} bounds - Playfield.
+ * @returns {Array<{x: number, y: number, r: number, light: boolean}>} The dots.
+ */
+function floorDotsFor(bounds) {
+  const key = `${bounds.x}:${bounds.y}:${bounds.w}:${bounds.h}`;
+  let dots = floorDotsCache.get(key);
+  if (!dots) {
+    dots = buildFloorDots(bounds);
+    floorDotsCache.set(key, dots);
+  }
+  return dots;
+}
 
 /**
  * Draw one full-height toy wall block.
@@ -238,18 +254,19 @@ function drawPillar(r, circle) {
  * @param {object} r - The renderer drawing kit.
  * @param {Array<number>} zone - Safe rect [x, y, w, h].
  * @param {number} time - The render time in seconds.
+ * @param {{x: number, y: number, w: number, h: number}} bounds - Playfield.
  * @returns {void}
  */
-function drawZone(r, zone, time) {
+function drawZone(r, zone, time, bounds) {
   const [zx, zy, zw, zh] = zone;
   const pulse = 0.1 + 0.045 * Math.sin(time * 3.2);
   const tintOpts = { fill: alpha(palette.danger, pulse), outline: null, width: 0 };
-  const x0 = ARENA_X;
-  const y0 = ARENA_Y;
-  const x1 = ARENA_X + MAZE_WIDTH;
-  const y1 = ARENA_Y + MAZE_HEIGHT;
-  if (zy > y0) r.shape.rect(x0, y0, MAZE_WIDTH, zy - y0, tintOpts);
-  if (zy + zh < y1) r.shape.rect(x0, zy + zh, MAZE_WIDTH, y1 - (zy + zh), tintOpts);
+  const x0 = bounds.x;
+  const y0 = bounds.y;
+  const x1 = bounds.x + bounds.w;
+  const y1 = bounds.y + bounds.h;
+  if (zy > y0) r.shape.rect(x0, y0, bounds.w, zy - y0, tintOpts);
+  if (zy + zh < y1) r.shape.rect(x0, zy + zh, bounds.w, y1 - (zy + zh), tintOpts);
   if (zx > x0) r.shape.rect(x0, zy, zx - x0, zh, tintOpts);
   if (zx + zw < x1) r.shape.rect(zx + zw, zy, x1 - (zx + zw), zh, tintOpts);
   r.shape.roundRect(zx, zy, zw, zh, 10, {
@@ -269,6 +286,7 @@ export function drawArena(r, view, time = 0) {
     return;
   }
   const layout = layoutFor(view);
+  const bounds = layout.bounds || arenaBounds(layout.scale || 1);
   // The night backdrop covers the whole view; the floor panel stays
   // centred in the safe area between the HUD bands.
   const rect = visibleRect(r);
@@ -277,10 +295,10 @@ export function drawArena(r, view, time = 0) {
   });
   const panelPad = 18;
   r.shape.roundRect(
-    ARENA_X - panelPad,
-    ARENA_Y - panelPad,
-    MAZE_WIDTH + panelPad * 2,
-    MAZE_HEIGHT + panelPad * 2,
+    bounds.x - panelPad,
+    bounds.y - panelPad,
+    bounds.w + panelPad * 2,
+    bounds.h + panelPad * 2,
     26,
     { fill: PANEL_FILL, outline: null, width: 0 },
   );
@@ -288,16 +306,16 @@ export function drawArena(r, view, time = 0) {
   const tileW = 148;
   const tileH = 112;
   let tileRow = 0;
-  for (let y = ARENA_Y; y < ARENA_Y + MAZE_HEIGHT; y += tileH, tileRow += 1) {
+  for (let y = bounds.y; y < bounds.y + bounds.h; y += tileH, tileRow += 1) {
     let tileCol = 0;
-    for (let x = ARENA_X; x < ARENA_X + MAZE_WIDTH; x += tileW, tileCol += 1) {
-      r.shape.rect(x, y, Math.min(tileW, ARENA_X + MAZE_WIDTH - x), Math.min(tileH, ARENA_Y + MAZE_HEIGHT - y), {
+    for (let x = bounds.x; x < bounds.x + bounds.w; x += tileW, tileCol += 1) {
+      r.shape.rect(x, y, Math.min(tileW, bounds.x + bounds.w - x), Math.min(tileH, bounds.y + bounds.h - y), {
         fill: (tileCol + tileRow) % 2 === 0 ? FLOOR_A : FLOOR_B, outline: null, width: 0,
       });
     }
   }
 
-  for (const dot of FLOOR_DOTS) {
+  for (const dot of floorDotsFor(bounds)) {
     r.shape.circle(dot.x, dot.y, dot.r, {
       fill: dot.light ? DOT_LIGHT : DOT_FILL,
       outline: null,
@@ -319,6 +337,6 @@ export function drawArena(r, view, time = 0) {
   }
 
   if (view && Array.isArray(view.zone) && view.zone.length === 4) {
-    drawZone(r, view.zone, time);
+    drawZone(r, view.zone, time, bounds);
   }
 }

@@ -35,6 +35,9 @@ function createMatrixContext() {
       const sin = Math.sin(angle);
       matrix = multiplyMatrix(matrix, { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 });
     },
+    scale(x, y) {
+      matrix = multiplyMatrix(matrix, { a: x, b: 0, c: 0, d: y, e: 0, f: 0 });
+    },
     transformPoint(x, y) {
       return {
         x: matrix.a * x + matrix.c * y + matrix.e,
@@ -127,6 +130,7 @@ test('toWorld inverts the full apply transform, shake included', () => {
   camera.update(0.5);
   camera.shake(0.7);
   camera.update(0.05);
+  camera.setZoom(0.6);
   const ctx = createMatrixContext();
   camera.apply(ctx);
   for (const point of [[0, 0], [960, 540], [1919, 1079], [300, 700]]) {

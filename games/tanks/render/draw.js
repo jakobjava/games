@@ -1,13 +1,57 @@
 // Scene assembly: arena and mines on the floor, tanks and shells above
 // them, then the HUD and announcements in screen space so panels stay
-// steady while the world shakes.
+// steady while the world shakes. The fixed camera zooms to fit the
+// round's arena size (compact, authored or roomier) inside the visible
+// rectangle with the HUD bands clear; at the authored size the camera
+// is left exactly as it was, 1:1.
 
 import { drawProps } from '../../../src/gfx/props/index.js';
+import { arenaBounds } from '../arenas.js';
 import { drawArena, propsForView } from './arena.js';
 import { drawMines, drawShells } from './projectiles.js';
 import { drawTanks } from './tanks.js';
 import { drawAnnouncements, drawHud } from './hud.js';
 import { noteView } from './state.js';
+
+// Screen margins the fitted arena keeps clear of the HUD bands:
+// left/right edges, the top round pill, and the bottom status bar.
+const FIT_EDGE = 20;
+const FIT_TOP = 140;
+const FIT_BOTTOM = 75;
+// World height whose centre is the arena centre (590) for zoomed fits.
+const FIT_BOUNDS_HEIGHT = 1180;
+
+/**
+ * Zoom and bounds fitting the round's arena in the visible rectangle.
+ * The authored size keeps the identity camera (zoom 1, default bounds).
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} view - The interpolated snapshot.
+ * @returns {void}
+ */
+function fitCamera(r, view) {
+  if (!r.camera || typeof r.camera.setZoom !== 'function'
+    || typeof r.camera.setBounds !== 'function') {
+    return;
+  }
+  const arena = view && Array.isArray(view.arena) ? view.arena : null;
+  const scale = arena && typeof arena[3] === 'number' && arena[3] > 0 ? arena[3] : 1;
+  if (scale === 1) {
+    r.camera.setBounds(1920, 1080);
+    r.camera.setZoom(1);
+    return;
+  }
+  const bounds = arenaBounds(scale);
+  const rect = r.view && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)
+    ? r.view
+    : { w: 1920, h: 1080 };
+  const zoom = Math.min(
+    (rect.w / 2 - FIT_EDGE) / (bounds.w / 2),
+    (rect.h / 2 - FIT_TOP) / (bounds.h / 2),
+    (rect.h / 2 - FIT_BOTTOM) / (bounds.h / 2),
+  );
+  r.camera.setBounds(1920, FIT_BOUNDS_HEIGHT);
+  r.camera.setZoom(zoom > 0 ? zoom : 1);
+}
 
 /**
  * Draw one tanks frame.
@@ -22,6 +66,7 @@ export function renderTanks(r, view, ctx) {
   }
   const time = ctx && typeof ctx.time === 'number' && Number.isFinite(ctx.time) ? ctx.time : 0;
   noteView(view, time);
+  fitCamera(r, view);
   drawArena(r, view, time);
   drawProps(r, propsForView(view), { time });
   drawMines(r, view, time);

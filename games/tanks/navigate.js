@@ -4,27 +4,37 @@
 // Bots only use what a player can see: current gate and crate state.
 
 import { blockersAt, dangerAt, travelLinks } from '../../src/props/index.js';
-import {
-  ARENA_X, ARENA_Y, MAZE_HEIGHT, MAZE_WIDTH,
-} from './arenas.js';
+import { arenaBounds } from './arenas.js';
 import { TANK_RADIUS } from './movement.js';
 
 const NAV_COLS = 20;
 const NAV_ROWS = 9;
-const STEP_X = MAZE_WIDTH / NAV_COLS;
-const STEP_Y = MAZE_HEIGHT / NAV_ROWS;
 
 /**
- * Grid node centre point.
+ * Grid node centre point at a layout scale, so the nav grid always
+ * covers the playfield the round is actually using.
  * @param {number} col - Column index.
  * @param {number} row - Row index.
+ * @param {number} [scale] - Layout scale (1 is the authored size).
  * @returns {{x: number, y: number}} The node centre.
  */
-export function navNodePoint(col, row) {
+export function navNodePoint(col, row, scale = 1) {
+  const b = arenaBounds(scale);
   return {
-    x: ARENA_X + (col + 0.5) * STEP_X,
-    y: ARENA_Y + (row + 0.5) * STEP_Y,
+    x: b.x + (col + 0.5) * (b.w / NAV_COLS),
+    y: b.y + (row + 0.5) * (b.h / NAV_ROWS),
   };
+}
+
+/**
+ * Layout scale carried by a game state, 1 for authored-size states.
+ * @param {object} state - The game state.
+ * @returns {number} The scale.
+ */
+function stateScale(state) {
+  return state && typeof state.arenaScale === 'number' && state.arenaScale > 0
+    ? state.arenaScale
+    : 1;
 }
 
 /**
@@ -96,7 +106,7 @@ export function segmentClearForTank(state, a, b, pad = TANK_RADIUS - 8) {
  * @param {{x: number, y: number}} point - The point.
  * @returns {number} Flat node index, or -1.
  */
-function nearestPassableNode(passable, point) {
+function nearestPassableNode(passable, point, scale = 1) {
   let best = -1;
   let bestDist = Infinity;
   for (let row = 0; row < NAV_ROWS; row += 1) {
@@ -105,7 +115,7 @@ function nearestPassableNode(passable, point) {
       if (!passable[index]) {
         continue;
       }
-      const node = navNodePoint(col, row);
+      const node = navNodePoint(col, row, scale);
       const dist = Math.hypot(node.x - point.x, node.y - point.y);
       if (dist < bestDist) {
         bestDist = dist;
@@ -129,21 +139,22 @@ function nearestPassableNode(passable, point) {
  */
 export function findNavPath(state, from, to, opts = {}) {
   const dangerWeight = typeof opts.dangerWeight === 'number' ? opts.dangerWeight : 0;
+  const scale = stateScale(state);
   const count = NAV_COLS * NAV_ROWS;
   const passable = new Array(count).fill(false);
   const nodeCost = new Array(count).fill(1);
   for (let row = 0; row < NAV_ROWS; row += 1) {
     for (let col = 0; col < NAV_COLS; col += 1) {
       const index = row * NAV_COLS + col;
-      const node = navNodePoint(col, row);
+      const node = navNodePoint(col, row, scale);
       passable[index] = !pointBlockedForTank(state, node.x, node.y);
       if (passable[index] && dangerWeight > 0) {
         nodeCost[index] += dangerAt(state.props, node.x, node.y).level * dangerWeight;
       }
     }
   }
-  const start = nearestPassableNode(passable, from);
-  const goal = nearestPassableNode(passable, to);
+  const start = nearestPassableNode(passable, from, scale);
+  const goal = nearestPassableNode(passable, to, scale);
   if (start < 0 || goal < 0) {
     return [];
   }
@@ -151,8 +162,8 @@ export function findNavPath(state, from, to, opts = {}) {
   // Teleporter shortcut edges between the nodes nearest each portal end.
   const portalEdges = new Map();
   for (const link of travelLinks(state.props)) {
-    const a = nearestPassableNode(passable, link.from);
-    const b = nearestPassableNode(passable, link.to);
+    const a = nearestPassableNode(passable, link.from, scale);
+    const b = nearestPassableNode(passable, link.to, scale);
     if (a >= 0 && b >= 0 && a !== b) {
       if (!portalEdges.has(a)) portalEdges.set(a, []);
       if (!portalEdges.has(b)) portalEdges.set(b, []);
@@ -183,7 +194,7 @@ export function findNavPath(state, from, to, opts = {}) {
     }
     const col = current % NAV_COLS;
     const row = Math.floor(current / NAV_COLS);
-    const here = navNodePoint(col, row);
+    const here = navNodePoint(col, row, scale);
     const neighbours = [];
     for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nc = col + dc;
@@ -195,7 +206,7 @@ export function findNavPath(state, from, to, opts = {}) {
       if (!passable[next]) {
         continue;
       }
-      const there = navNodePoint(nc, nr);
+      const there = navNodePoint(nc, nr, scale);
       const mid = { x: (here.x + there.x) / 2, y: (here.y + there.y) / 2 };
       if (pointBlockedForTank(state, mid.x, mid.y)) {
         continue;
@@ -222,7 +233,7 @@ export function findNavPath(state, from, to, opts = {}) {
   while (cursor !== -1 && cursor !== start) {
     const col = cursor % NAV_COLS;
     const row = Math.floor(cursor / NAV_COLS);
-    nodes.unshift(navNodePoint(col, row));
+    nodes.unshift(navNodePoint(col, row, scale));
     cursor = prev[cursor];
   }
   nodes.push({ x: to.x, y: to.y });

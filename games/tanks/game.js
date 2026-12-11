@@ -40,6 +40,7 @@ function predictLayout(view) {
       arena ? arena[0] : 'crossroads',
       arena ? arena[1] : 0,
       arena ? Boolean(arena[2]) : false,
+      arena && typeof arena[3] === 'number' ? arena[3] : 1,
     );
     cachedPredictKey = key;
     cachedPredictLayout = {
@@ -253,7 +254,8 @@ export default {
       timeLeft: round1(Math.max(0, state.phase === 'play'
         ? ROUND_TIME_LIMIT - state.roundTime
         : state.phaseLeft)),
-      arena: [state.arenaId, state.arenaVariant || 0, state.arenaFlip ? 1 : 0],
+      arena: [state.arenaId, state.arenaVariant || 0, state.arenaFlip ? 1 : 0,
+        typeof state.arenaScale === 'number' ? state.arenaScale : 1],
       props: propsView(state.props),
       zone: zoneRect
         ? [round1(zoneRect.x), round1(zoneRect.y), round1(zoneRect.w), round1(zoneRect.h)]

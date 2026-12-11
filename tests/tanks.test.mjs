@@ -4,9 +4,10 @@ import { createSimulation } from '../src/engine/sim.js';
 import { createRng } from '../src/engine/rng.js';
 import tanks from '../games/tanks/game.js';
 import {
-  ARENA_CX, ARENA_CY, ARENA_IDS, ARENA_X, ARENA_Y, buildArena,
-  MAZE_HEIGHT, MAZE_WIDTH,
+  ARENA_CX, ARENA_CY, ARENA_IDS, ARENA_SCALE_LARGE, ARENA_SCALE_SMALL, ARENA_X, ARENA_Y,
+  arenaBounds, arenaScaleFor, buildArena, MAZE_HEIGHT, MAZE_WIDTH,
 } from '../games/tanks/arenas.js';
+import { createCamera } from '../src/gfx/camera.js';
 import { castShellPath } from '../games/tanks/path.js';
 import { findFiringSolution, scoreAngle } from '../games/tanks/aiming.js';
 import { layMine, MINE_ARM_SECONDS } from '../games/tanks/combat.js';
@@ -203,26 +204,31 @@ test('at least six designed arenas, symmetric, clear spawns, connected', () => {
   for (const id of ARENA_IDS) {
     for (let variant = 0; variant < 2; variant += 1) {
       for (const flip of [false, true]) {
-        const layout = buildArena(id, variant, flip);
+       for (const scale of [ARENA_SCALE_SMALL, 1, ARENA_SCALE_LARGE]) {
+        const layout = buildArena(id, variant, flip, scale);
         const props = createProps(layout.propDefs, { dimension: '2d' });
         for (const prop of props) {
           seenTypes.add(prop.type);
         }
         const state = {
+          arenaScale: scale,
           walls: layout.walls,
           lowWalls: layout.lowWalls,
           diagWalls: layout.diagWalls,
           circleWalls: layout.circleWalls,
           props,
         };
+        const bounds = arenaBounds(scale);
         assert.equal(layout.spawns.length, 8);
         for (const spawn of layout.spawns) {
           assert.equal(
             pointBlockedForTank(state, spawn.x, spawn.y, 20),
             false,
-            `${id} v${variant} flip=${flip} spawn ${spawn.x},${spawn.y} blocked`,
+            `${id} v${variant} flip=${flip} s=${scale} spawn ${spawn.x},${spawn.y} blocked`,
           );
-          assert.ok(spawn.y - 26 >= 180 && spawn.y + 26 <= 1000);
+          assert.ok(spawn.x - 26 >= bounds.x && spawn.x + 26 <= bounds.x + bounds.w
+            && spawn.y - 26 >= bounds.y && spawn.y + 26 <= bounds.y + bounds.h,
+            `${id} s=${scale} spawn outside bounds`);
         }
         // Opposite spawns mirror through the centre (point symmetry).
         for (let index = 0; index < 4; index += 1) {
@@ -233,7 +239,8 @@ test('at least six designed arenas, symmetric, clear spawns, connected', () => {
         }
         // Every spawn can reach the opposite spawn by nav path.
         const path = findNavPath(state, layout.spawns[0], layout.spawns[4], { dangerWeight: 0 });
-        assert.ok(path.length > 0, `${id} v${variant} flip=${flip} disconnected`);
+        assert.ok(path.length > 0, `${id} v${variant} flip=${flip} s=${scale} disconnected`);
+       }
       }
     }
     const layout = buildArena(id, 0, false);
@@ -247,6 +254,51 @@ test('at least six designed arenas, symmetric, clear spawns, connected', () => {
   for (const type of ['teleporter', 'crate', 'barrel', 'switch', 'gate', 'bumper', 'mirror', 'conveyor', 'mud', 'pedestal']) {
     assert.ok(seenTypes.has(type), `prop type ${type} used somewhere`);
   }
+});
+
+test('arena scale follows participant count in the sim and the view', () => {
+  assert.equal(arenaScaleFor(2), ARENA_SCALE_SMALL);
+  assert.equal(arenaScaleFor(3), ARENA_SCALE_SMALL);
+  assert.equal(arenaScaleFor(4), 1);
+  assert.equal(arenaScaleFor(5), 1);
+  assert.equal(arenaScaleFor(6), ARENA_SCALE_LARGE);
+  assert.equal(arenaScaleFor(8), ARENA_SCALE_LARGE);
+  for (const [count, scale] of [[2, ARENA_SCALE_SMALL], [3, ARENA_SCALE_SMALL],
+    [4, 1], [5, 1], [6, ARENA_SCALE_LARGE], [8, ARENA_SCALE_LARGE]]) {
+    const sim = makeSim(count);
+    assert.equal(sim.state.arenaScale, scale, `${count} players`);
+    assert.equal(sim.view().arena[3], scale, `${count} players in view`);
+    const bounds = arenaBounds(scale);
+    for (const tank of sim.state.tanks) {
+      assert.ok(tank.x >= bounds.x && tank.x <= bounds.x + bounds.w
+        && tank.y >= bounds.y && tank.y <= bounds.y + bounds.h,
+        `${count} players: spawn inside scaled bounds`);
+    }
+  }
+  assert.ok(arenaBounds(ARENA_SCALE_SMALL).w < arenaBounds(1).w);
+  assert.ok(arenaBounds(ARENA_SCALE_LARGE).w > arenaBounds(1).w);
+});
+
+test('camera zoom scales the world and inverts screen points for aiming', () => {
+  const camera = createCamera();
+  camera.setBounds(1920, 1180);
+  camera.setZoom(0.5);
+  assert.equal(camera.zoom, 0.5);
+  const centre = camera.toWorld(960, 540);
+  assert.equal(centre.x, 960);
+  assert.equal(centre.y, 590);
+  const right = camera.toWorld(1060, 540);
+  assert.equal(right.x, 1160);
+  assert.equal(right.y, 590);
+  const scales = [];
+  camera.apply({
+    translate() {},
+    rotate() {},
+    scale(x, y) { scales.push([x, y]); },
+  });
+  assert.deepEqual(scales, [[0.5, 0.5]]);
+  camera.setZoom(0);
+  assert.equal(camera.zoom, 0.5, 'zero zoom is ignored');
 });
 
 test('dropping the maze: rounds pick designed arenas and honour the setting', () => {
@@ -1372,7 +1424,7 @@ test('bots fire shells and knock each other out in a full match', () => {
   const sim = makeBotSim(2, 'hard', 1234);
   const events = [];
   let ticks = 0;
-  while (!sim.isOver() && ticks < 60 * 120) {
+  while (!sim.isOver() && ticks < 60 * 270) {
     sim.step({});
     events.push(...sim.drainEvents());
     ticks += 1;

@@ -3,8 +3,7 @@
 
 import { createProps } from '../../src/props/index.js';
 import {
-  ARENA_CX, ARENA_CY, ARENA_IDS, ARENA_X, ARENA_Y, arenaDef, buildArena,
-  MAZE_HEIGHT, MAZE_WIDTH,
+  ARENA_CX, ARENA_CY, ARENA_IDS, arenaBounds, arenaDef, arenaScaleFor, buildArena,
 } from './arenas.js';
 import { playerName, statsFor } from './results.js';
 import { knockOutTank, SPAWN_SHIELD_SECONDS } from './combat.js';
@@ -62,21 +61,22 @@ function createTank(info, spawn) {
 /**
  * The safe rectangle at a round time: the whole arena until sudden
  * death, shrinking toward the centre afterwards.
- * @param {object} state - The game state (unused, kept for callers).
+ * @param {object} state - The game state (its arena scale sets the bounds).
  * @param {number} time - Round time in seconds.
  * @returns {{x: number, y: number, w: number, h: number}} The safe rect.
  */
 export function safeRectAt(state, time) {
-  void state;
+  const scale = state && typeof state.arenaScale === 'number' ? state.arenaScale : 1;
+  const bounds = arenaBounds(scale);
   const frac = Math.max(0, Math.min(1,
     (time - SHRINK_START) / Math.max(1, SHRINK_END - SHRINK_START)));
-  const insetX = MAZE_WIDTH * SHRINK_INSET_FRAC * frac;
-  const insetY = MAZE_HEIGHT * SHRINK_INSET_FRAC * frac;
+  const insetX = bounds.w * SHRINK_INSET_FRAC * frac;
+  const insetY = bounds.h * SHRINK_INSET_FRAC * frac;
   return {
-    x: ARENA_X + insetX,
-    y: ARENA_Y + insetY,
-    w: MAZE_WIDTH - insetX * 2,
-    h: MAZE_HEIGHT - insetY * 2,
+    x: bounds.x + insetX,
+    y: bounds.y + insetY,
+    w: bounds.w - insetX * 2,
+    h: bounds.h - insetY * 2,
   };
 }
 
@@ -121,6 +121,7 @@ export function createMatchState(ctx) {
     arenaId: ARENA_IDS[0],
     arenaVariant: 0,
     arenaFlip: false,
+    arenaScale: 1,
     lastArenaId: null,
     walls: [],
     lowWalls: [],
@@ -172,10 +173,12 @@ export function startRound(state, ctx, round) {
   const variantCount = (arenaDef(arenaId).propSets || [[]]).length;
   const variant = variantCount > 1 ? ctx.rng.int(0, variantCount - 1) : 0;
   const flip = ctx.rng.chance(0.5);
-  const layout = buildArena(arenaId, variant, flip);
+  const scale = arenaScaleFor((ctx.players || []).length);
+  const layout = buildArena(arenaId, variant, flip, scale);
   state.arenaId = layout.id;
   state.arenaVariant = layout.variant;
   state.arenaFlip = layout.flip;
+  state.arenaScale = layout.scale;
   state.walls = layout.walls;
   state.lowWalls = layout.lowWalls;
   state.diagWalls = layout.diagWalls;

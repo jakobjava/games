@@ -259,7 +259,7 @@ function barrelFleePoint(state, me, settings) {
   }
   const awayX = dist > 1 ? (me.x - barrel.x) / dist : 1;
   const awayY = dist > 1 ? (me.y - barrel.y) / dist : 0;
-  return clampToArena(me.x + awayX * 300, me.y + awayY * 300);
+  return clampToArena(me.x + awayX * 300, me.y + awayY * 300, 34, state.arenaScale || 1);
 }
 
 /**
@@ -403,10 +403,15 @@ function think(state, me, ctx, settings, memory) {
 
   if (target && !destSet) {
     const dist = Math.hypot(target.x - me.x, target.y - me.y);
+    // Preferred ranges follow the arena scale, so engagement
+    // distances stay proportional at every arena size.
+    const arenaScale = state.arenaScale || 1;
+    const prefMin = settings.preferredMin * arenaScale;
+    const prefMax = settings.preferredMax * arenaScale;
     dest = { x: target.x, y: target.y };
-    if (directLos && dist > settings.preferredMax) {
+    if (directLos && dist > prefMax) {
       dest = { x: target.x, y: target.y };
-    } else if (directLos && dist < settings.preferredMin) {
+    } else if (directLos && dist < prefMin) {
       const awayX = (me.x - target.x) / (dist || 1);
       const awayY = (me.y - target.y) / (dist || 1);
       dest = {
@@ -416,9 +421,10 @@ function think(state, me, ctx, settings, memory) {
     } else if (directLos) {
       const dirX = (target.x - me.x) / (dist || 1);
       const dirY = (target.y - me.y) / (dist || 1);
+      const centreDist = 320 * arenaScale;
       dest = {
-        x: me.x - dirY * memory.strafeDir * 150 + dirX * (dist - 320) * 0.3,
-        y: me.y + dirX * memory.strafeDir * 150 + dirY * (dist - 320) * 0.3,
+        x: me.x - dirY * memory.strafeDir * 150 + dirX * (dist - centreDist) * 0.3,
+        y: me.y + dirX * memory.strafeDir * 150 + dirY * (dist - centreDist) * 0.3,
       };
     } else {
       waypoints = picked.path.slice();
@@ -468,7 +474,7 @@ function think(state, me, ctx, settings, memory) {
   if (waypoints.length === 0 && !segmentClearForTank(state, me, dest)) {
     waypoints = findNavPath(state, me, dest, { dangerWeight: settings.dangerWeight });
   }
-  const clamped = clampToArena(dest.x, dest.y);
+  const clamped = clampToArena(dest.x, dest.y, 34, state.arenaScale || 1);
   memory.destX = clamped.x;
   memory.destY = clamped.y;
   memory.waypoints = waypoints;
