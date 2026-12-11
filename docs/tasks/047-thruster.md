@@ -2,7 +2,7 @@
 
 Build the complete game from `docs/games/thruster.md` in two parts: part A
 (simulation, bots, tests, placeholder render) and then part B (graphics, effects,
-sounds, HUD, goal celebration, finale) when the orchestrator asks for it.
+sounds, HUD, finale) when the orchestrator asks for it.
 
 Read first: `AGENTS.md`, `docs/games/thruster.md` (follow it), `docs/game-contract.md`
 (all, including "Ending: settle and finale"), `docs/style-guide.md` (all, especially
