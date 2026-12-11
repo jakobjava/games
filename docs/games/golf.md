@@ -24,10 +24,12 @@ the shot.
 
 ## Rules
 
-1. All balls start on the tee. They do not collide during the first second, so they
-   can spread out.
+1. All balls start in a row on the tee, spaced apart. Until its owner's first shot a
+   ball is a ghost: drawn slightly transparent, other balls pass through it, and it
+   can't be knocked. It becomes solid after its first shot.
 2. A ball drops into the cup when it is inside the cup's radius and slower than the
-   sink speed. Faster balls "lip out": the cup edge deflects them.
+   sink speed, from every direction. Faster balls lip out once; a ball that slows
+   down while over the cup drops in. No wall comes within 140 px of a cup.
 3. Water or out of bounds: the ball goes back to where the shot started, +1 stroke.
 4. At most 8 strokes per hole. Reaching the limit without sinking scores 10 for that
    hole.
@@ -73,6 +75,11 @@ the shot.
 | conveyor | a strip that pushes the ball along it |
 
 ## Holes
+
+Since the first playtest, each hole is a chain of rooms joined by gates, so the way
+to the cup runs through every room, and each room's feature sits on that way. The
+current holes are listed in `games/golf/README.md`; the table below is the original
+plan.
 
 Holes are data in `games/golf/holes/*.js`: name, par, tee, cup, outline polygon and
 a list of elements. Everything is in logical 1920x1080 coordinates, with room left
