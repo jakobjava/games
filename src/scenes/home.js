@@ -1,5 +1,10 @@
+import { startHomeBackdrop } from './home-backdrop.js';
+
 const NAME_STORAGE_KEY = 'game-night:name';
 const CODE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+let stopBackdrop = null;
+let backdropCanvas = null;
 
 /**
  * Read the remembered player name, when storage is available.
@@ -114,6 +119,8 @@ export default {
       });
       return;
     }
+    backdropCanvas = app && app.canvas ? app.canvas : null;
+    stopBackdrop = startHomeBackdrop(backdropCanvas);
     const hashCode = window.location.hash.slice(1).toUpperCase();
     const inviteCode = /^[A-Z]{4}$/.test(hashCode) ? hashCode : '';
 
@@ -272,5 +279,18 @@ export default {
       event.preventDefault();
       joinButton.click();
     });
+  },
+
+  /**
+   * Stop the backdrop animation and clear its last frame.
+   * @returns {void}
+   */
+  exit() {
+    if (stopBackdrop) {
+      stopBackdrop();
+      stopBackdrop = null;
+    }
+    clearCanvas(backdropCanvas);
+    backdropCanvas = null;
   },
 };
