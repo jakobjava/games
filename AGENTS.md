@@ -39,7 +39,9 @@ Read these before every task:
 
 1. 2-space indent, single quotes, semicolons, `const` by default, `let` when needed,
    never `var`.
-2. Files stay under about 400 lines. Split by responsibility when they grow.
+2. Files stay under about 400 lines. Split by responsibility when they grow. If the
+   task's file list leaves no room to split, you may add helper files in the same
+   folder as the file that grew. List them in your report.
 3. Exported functions get a short JSDoc comment (what it does, params, return value).
    Comments explain why, not what. No commented-out code.
 4. Descriptive names. No abbreviations except the common ones (`x`, `y`, `dt`, `id`,

@@ -1,6 +1,7 @@
 import { palette, shade, tint, mix, alpha } from './palette.js';
 import { createShapes } from './shapes.js';
 import { createText } from './text.js';
+import { avatar as drawAvatar } from './avatar.js';
 
 const LOGICAL_WIDTH = 1920;
 const LOGICAL_HEIGHT = 1080;
@@ -182,6 +183,7 @@ export function createRenderer(canvas) {
     begin,
     end,
     destroy,
+    avatar: (x, y, opts) => drawAvatar(ctx, x, y, opts),
     shape: createShapes(ctx),
     text: createText(ctx),
   };

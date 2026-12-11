@@ -24,6 +24,10 @@ export default {
     { input: 'dash', label: 'Dash' },
   ],
   showdown: false,                   // true if it works as a 1v1 duel for the Olympiad final
+  settings: [                        // optional lobby options, passed as ctx.settings
+    { key: 'course', label: 'Course', default: 'random',
+      options: [{ value: 'random', label: 'Random' }, { value: 'meadow', label: 'Meadow' }] },
+  ],
   onLeave: 'bot',                    // 'bot' (a bot takes over) or 'remove'
   entities: ['players', 'projectiles'], // view arrays of {id, ...} that get interpolated
 
