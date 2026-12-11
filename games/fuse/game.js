@@ -1,6 +1,6 @@
 import { round1, round2 } from '../../src/engine/math.js';
 import {
-  CENTER_X, CENTER_Y, clampToArena, getObstacles, layouts,
+  CENTER_X, CENTER_Y, arenaForCount, arenaOf, clampToArena, getObstacles, layouts,
 } from './arena.js';
 import {
   applyMovement, separatePlayers, PLAYER_RADIUS,
@@ -12,19 +12,20 @@ import { renderFuse } from './render/draw.js';
 import { onFuseEvent } from './render/effects.js';
 
 const ROUND_SECONDS = 120;
-const SPAWN_RADIUS = 340;
 
 /**
  * Create a fresh player state at a spawn point around the center.
  * @param {object} info - The participant info from the simulation context.
  * @param {number} index - The participant index.
  * @param {number} count - The participant count.
+ * @param {object} arena - The arena rectangle for this round.
  * @returns {object} The player state.
  */
-function createPlayer(info, index, count) {
+function createPlayer(info, index, count, arena) {
   const angle = -Math.PI / 2 + (index * Math.PI * 2) / Math.max(1, count);
-  const x = CENTER_X + Math.cos(angle) * SPAWN_RADIUS;
-  const y = CENTER_Y + Math.sin(angle) * SPAWN_RADIUS;
+  const spawnRadius = Math.min(340, arena.width * 0.36, arena.height * 0.36);
+  const x = CENTER_X + Math.cos(angle) * spawnRadius;
+  const y = CENTER_Y + Math.sin(angle) * spawnRadius;
   return {
     id: info.id,
     team: null,
@@ -72,10 +73,11 @@ export default {
    */
   setup(ctx) {
     const layout = ctx.rng.int(0, layouts().length - 1);
-    const obstacles = getObstacles(layout);
+    const arena = arenaForCount(ctx.players.length);
+    const obstacles = getObstacles(layout, arena);
     const players = ctx.players.map((info, index) => {
-      const player = createPlayer(info, index, ctx.players.length);
-      const point = clampToArena(player.x, player.y, PLAYER_RADIUS);
+      const player = createPlayer(info, index, ctx.players.length, arena);
+      const point = clampToArena(player.x, player.y, PLAYER_RADIUS, arena);
       player.x = point.x;
       player.y = point.y;
       for (const obstacle of obstacles) {
@@ -90,7 +92,9 @@ export default {
       }
       return player;
     });
-    const state = { time: 0, layout, players, bombs: [] };
+    const state = {
+      time: 0, layout, arena, players, bombs: [],
+    };
     state.bombs = createBombs(state, ctx);
     return state;
   },
@@ -104,19 +108,20 @@ export default {
    */
   step(state, inputs, ctx) {
     state.time = ctx.time;
-    const obstacles = getObstacles(state.layout);
+    const arena = arenaOf(state.arena);
+    const obstacles = getObstacles(state.layout, arena);
     for (const player of state.players) {
       if (player.out) {
         continue;
       }
-      const outcome = applyMovement(player, inputs[player.id], ctx.dt, obstacles);
+      const outcome = applyMovement(player, inputs[player.id], ctx.dt, obstacles, arena);
       if (outcome.startedDash) {
         ctx.emit('dash', {
           playerId: player.id, x: player.x, y: player.y, facing: player.facing,
         });
       }
     }
-    separatePlayers(state, obstacles);
+    separatePlayers(state, obstacles, arena);
     updateBombs(state, ctx);
   },
 
@@ -164,6 +169,7 @@ export default {
     return {
       timeLeft: round1(Math.max(0, ROUND_SECONDS - state.time)),
       layout: state.layout,
+      arena: arenaOf(state.arena),
       bombs: state.bombs.map((bomb) => (bomb.carrierId ? {
         id: bomb.id,
         carrierId: bomb.carrierId,
@@ -238,7 +244,8 @@ export default {
     if (typeof me.carrier !== 'boolean' && view && Array.isArray(view.bombs)) {
       me.carrier = view.bombs.some((bomb) => bomb.carrierId === me.id);
     }
-    const obstacles = getObstacles(view ? view.layout : 0);
-    applyMovement(me, input, dt, obstacles);
+    const arena = arenaOf(view && view.arena);
+    const obstacles = getObstacles(view ? view.layout : 0, arena);
+    applyMovement(me, input, dt, obstacles, arena);
   },
 };

@@ -26,11 +26,11 @@ then stays a draw.
   for 0.4 s. A dash that hits a player without the ball, or whiffs
   entirely, stuns the tackler for 0.6 s — no free fouls. Dash
   cooldown is 2 s.
-- **Pitch**: about 1700 × 900 with rounded corners and solid walls.
-  Goals are 240 wide with posts that bounce the ball (spin-free) and
-  a net that catches it. Kickoff after a goal: both teams reset to
-  their halves, about 1.2 s of goal celebration, then a 0.8 s
-  kickoff freeze.
+- **Pitch**: sized by team size (see Arena scaling), with rounded
+  corners and solid walls. Goals have posts that bounce the ball
+  (spin-free) and a net that catches it. Kickoff after a goal: both
+  teams reset to their halves, about 1.2 s of goal celebration, then
+  a 0.8 s kickoff freeze.
 - **Time**: 3 minutes, plus the goal/kickoff pauses. At the whistle,
   play enters a settle of at most 2 s (inputs ignored, ball still
   live). Level scores go to golden goal for up to 60 s; a settle goal
@@ -53,6 +53,37 @@ Random (the default).
   toward the centre. Bumpers bounce players and ball alike.
 - **Ice Rink** — an ice surface over the whole pitch (shared ice
   prop): players slide with little grip and the ball runs far.
+
+## Arena scaling and camera
+
+A fixed 1700 × 900 pitch gave 765k px² per player at 2 players but
+only 191k at 8. The pitch now grows with the team size, centred on
+the canvas, with goals scaled to match:
+
+| Team size | Pitch | Goal width | Area per player |
+|---|---|---|---|
+| 1-2 a side | 1420 × 780 (compact) | 210 | 554k (2 players), 277k (2v2) |
+| 3 a side | 1760 × 940 (medium) | 262 | 276k |
+| 4 a side | 2200 × 1120 (large) | 312 | 308k |
+
+Kickoff formations, Bumper Park props and the Ice Rink surface scale
+from the centre into the pitch, and bot shot ranges scale with the
+pitch width. The camera fits the pitch plus its nets and a margin
+into the visible rectangle (`r.view`) with a zoom of at most 1.3.
+Avatars are about 89 px tall at zoom 1 (drawn at scale 1.06) and the
+camera never zooms out below the point where they would be under
+80 px on screen at 1920 × 1080 (zoom 0.899). On the large 4v4 pitch
+fitting everything would need zoom 0.81, so there the camera instead
+follows gently at zoom 0.899, centred between the ball and your
+player and clamped to the pitch, cropping at most about 65 px at
+each end. Compact (zoom about 1.19, avatars about 106 px) and medium
+pitches are shown whole.
+
+Measured with all-bot matches (8 seeds each, Classic pitch): matches
+last the full 3 minutes plus the finale at every size (about 187 s),
+with goals averaging 7.3 at 2 players, 4.3 at 2v2, 2.0 at 3v3 and
+1.9 at 4v4 — scoring naturally thins as teams gain defenders, and
+the wider goals on bigger pitches keep it from collapsing.
 
 ## Controls
 
@@ -100,13 +131,16 @@ difficulty, and clear defensively when pressed near their own goal.
 | hard | 0.15 s | ±2.5° | 500 px | Full speed, far-corner shots, curved follow-through. |
 
 Bots re-plan on their reaction timer and act on that snapshot in
-between, so the delay is real. They only use what is visible on the
-fixed-camera pitch.
+between, so the delay is real. They only use what is visible in the
+match view. Shot ranges in the table are on the original pitch; they
+scale with the pitch width at the other sizes.
 
 ## Implementation notes
 
-- `pitch.js`: pitch geometry, posts, nets, the three pitch variants
-  as shared-props map data, and kickoff formations.
+- `pitch.js`: pitch geometry per team size (compact, medium, large),
+  posts, nets, the three pitch variants as shared-props map data
+  scaled into the size, and kickoff formations scaled likewise. The
+  round's geometry is plain data in the state and the view.
 - `movement.js`: running, dash and stun movement plus pitch
   clamping, shared by `step` and `predictSelf`.
 - `ball.js`: ball rolling drag (low on ice), sub-stepped wall, post
@@ -121,6 +155,7 @@ fixed-camera pitch.
   (pressing, support, keeper play, pass and shot choices, tackles)
   and aim/target helpers.
 - `results.js`: ranking, bonuses and highlights.
+- `pitch-camera.js`: the fit-or-follow camera framing per pitch size.
 - `render.js` and `pitch-render.js`: striped pitch with hatched,
   bulging nets; avatars
   with stud-shadows, movement squash and the you-marker; a big

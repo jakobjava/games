@@ -12,10 +12,14 @@ A round is 3, 6 or 9 holes on the Meadow, Desert or Glacier courses
 
 ## Rules
 
-- All balls start in a row on the tee, 96 px apart (three ball diameters
-  of clear gap). A ball that has not been shot yet on the hole is a ghost:
-  it is drawn slightly transparent, other balls pass straight through it,
-  and it becomes solid after its owner's first shot.
+- Balls start on the tee 96 px apart (three ball diameters of clear
+  gap). Up to four balls stand in one centred row; with 5 or more
+  players the tee widens into two columns 96 px apart, each column
+  centred on the tee, so 8 balls span 288 px along the row instead of
+  672 and the end balls are no longer against the bay walls. A ball
+  that has not been shot yet on the hole is a ghost: it is drawn
+  slightly transparent, other balls pass straight through it, and it
+  becomes solid after its owner's first shot.
 - Shoot only while your ball is resting. Pull back like a slingshot and
   release; right-click while pulling cancels the shot. A pull under
   15 px counts as a cancel, not a shot.
@@ -69,6 +73,17 @@ sits on the line between its entry gate and its exit (or the cup):
 
 No wall comes within 140 px of a cup, so every cup is open to a slow
 ball from all sides.
+
+Measured for crowding: every hole's course area is about 1.53M px²
+(192k per player at 8), the narrowest gate opening (wall tip to the
+outline) is 210 px — nearly nine ball diameters (balls are 24 px) —
+and cup clearance is at least 140 px from any wall. Gates, corridors
+and cups are therefore not crowded at 8 balls and are unchanged; the
+only tight spot was the eight-ball tee row, which is the part widened
+above. All-bot rounds on the Meadow (3 holes) take about 75-80 s
+with similar average strokes at 2, 4 and 8 players (16.0, 15.5 and
+15.0 total strokes per player on seed 12345), because holes played
+one ball at a time do not slow down as balls are added.
 
 ## Bots
 

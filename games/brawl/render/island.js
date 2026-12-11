@@ -6,7 +6,9 @@
 import { alpha, mix, palette, shade, tint } from '../../../src/gfx/palette.js';
 import { clamp } from '../../../src/engine/math.js';
 import { createRng } from '../../../src/engine/rng.js';
-import { TILE_SIZE, createTiles, tileCenter } from '../island.js';
+import {
+  TILE_SIZE, createTiles, tileCenter, tileCountForRing,
+} from '../island.js';
 import { tileFallProgress } from './state.js';
 import { drawBackdrop } from './backdrop.js';
 
@@ -108,11 +110,12 @@ function makeCrackBranch(rng) {
 /**
  * Build the cached island layout: tile geometry plus decoration, in the
  * same back-to-front order the tiles are created (rows from back to front).
+ * @param {number} ringRadius - The island ring radius for this round.
  * @returns {Array<object>} The tile layout.
  */
-function buildLayout() {
-  const rng = createRng('brawl-island-decor');
-  const source = createTiles();
+function buildLayout(ringRadius) {
+  const rng = createRng(ringRadius === 5 ? 'brawl-island-decor' : `brawl-island-decor-${ringRadius}`);
+  const source = createTiles(ringRadius);
   const keys = new Set(source.map((tile) => `${tile.q},${tile.r}`));
   return source.map((tile, index) => {
     const center = tileCenter(tile.q, tile.r);
@@ -162,7 +165,7 @@ function buildLayout() {
     const roll = rng.next();
     const top = tile.q === 0 && tile.r === 0
       ? TOP_LIGHT
-      : (ring === 5 ? TOP_DARK : (roll < 0.07 ? TOP_WARM : (roll < 0.36 ? TOP_LIGHT : (roll < 0.7 ? TOP_MID : TOP_DARK))));
+      : (ring === ringRadius ? TOP_DARK : (roll < 0.07 ? TOP_WARM : (roll < 0.36 ? TOP_LIGHT : (roll < 0.7 ? TOP_MID : TOP_DARK))));
 
     return {
       index,
@@ -186,7 +189,40 @@ function buildLayout() {
   });
 }
 
-const LAYOUT = buildLayout();
+const layoutCache = new Map();
+
+/**
+ * The tile layout for a ring radius, built once and cached. The view's
+ * tile string is in createTiles order for its ring, so the layout must
+ * match the ring the round is using.
+ * @param {number} ringRadius - The island ring radius.
+ * @returns {Array<object>} The tile layout.
+ */
+function layoutFor(ringRadius) {
+  const ring = Math.max(1, Math.round(ringRadius) || 5);
+  if (!layoutCache.has(ring)) {
+    layoutCache.set(ring, buildLayout(ring));
+  }
+  return layoutCache.get(ring);
+}
+
+/**
+ * The ring radius a view is using, from its explicit field or tile count.
+ * @param {object} view - The interpolated snapshot.
+ * @returns {number} The ring radius.
+ */
+function ringRadiusOf(view) {
+  if (view && typeof view.ringRadius === 'number' && view.ringRadius >= 1) {
+    return Math.round(view.ringRadius);
+  }
+  const length = view && typeof view.tiles === 'string' ? view.tiles.length : 0;
+  for (let ring = 1; ring <= 8; ring += 1) {
+    if (tileCountForRing(ring) === length) {
+      return ring;
+    }
+  }
+  return 5;
+}
 
 /**
  * Draw one tile's grass tufts, pebbles and flower in tile-local space.
@@ -272,8 +308,9 @@ export function drawIsland(r, view, time) {
   const ctx = r.ctx;
   drawBackdrop(r, time);
   const states = view && typeof view.tiles === 'string' ? view.tiles : '';
+  const layout = layoutFor(ringRadiusOf(view));
 
-  for (const tile of LAYOUT) {
+  for (const tile of layout) {
     const stateChar = states[tile.index] || 'i';
     if (stateChar === 'g') {
       continue;

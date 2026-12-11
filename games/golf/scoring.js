@@ -2,7 +2,7 @@
 // and the client snapshot built from the state.
 
 import { round1 } from '../../src/engine/math.js';
-import { REST_SPEED } from './physics.js';
+import { REST_SPEED, WIDE_TEE_MIN_PLAYERS } from './physics.js';
 
 /**
  * Find a player's display name.
@@ -146,6 +146,7 @@ export function makeView(state) {
     })),
     holeIndex: state.holeIndex,
     holeId: state.holeId,
+    wideTee: state.balls.length >= WIDE_TEE_MIN_PLAYERS,
     timeLeft: state.phase === 'play' && !state.finished
       ? round1(Math.max(0, state.timeLeft))
       : 0,

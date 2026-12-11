@@ -1,7 +1,6 @@
 import { clamp } from '../../src/engine/math.js';
 import {
-  ARENA_HEIGHT, ARENA_WIDTH, ARENA_X, ARENA_Y,
-  CENTER_X, CENTER_Y, clearPoint, clampToArena, getObstacles,
+  CENTER_X, CENTER_Y, arenaOf, clearPoint, clampToArena, getObstacles,
 } from './arena.js';
 import { carriesBomb, dangerLevel } from './bombs.js';
 import { PLAYER_RADIUS } from './movement.js';
@@ -28,14 +27,16 @@ const SETTINGS = {
  * Distance from a point to the nearest arena wall.
  * @param {number} x - The point x.
  * @param {number} y - The point y.
+ * @param {object} arena - The arena rectangle.
  * @returns {number} The wall distance in pixels.
  */
-function wallDistance(x, y) {
+function wallDistance(x, y, arena) {
+  const rect = arenaOf(arena);
   return Math.min(
-    x - ARENA_X,
-    ARENA_X + ARENA_WIDTH - x,
-    y - ARENA_Y,
-    ARENA_Y + ARENA_HEIGHT - y,
+    x - rect.x,
+    rect.x + rect.width - x,
+    y - rect.y,
+    rect.y + rect.height - y,
   );
 }
 
@@ -78,12 +79,14 @@ function predictedPoint(target, from, chaseSpeed, prediction) {
  * @returns {{x: number, y: number}} A clear point in the arena.
  */
 function calmPoint(state, ctx, obstacles) {
+  const arena = arenaOf(state.arena);
+  const maxRadius = Math.max(140, Math.min(arena.width, arena.height) * 0.55);
   for (let tries = 0; tries < 8; tries += 1) {
     const angle = ctx.rng.range(0, Math.PI * 2);
-    const radius = ctx.rng.range(60, 520);
+    const radius = ctx.rng.range(60, maxRadius);
     const rawX = CENTER_X + Math.cos(angle) * radius;
     const rawY = CENTER_Y + Math.sin(angle) * radius;
-    const point = clearPoint(obstacles, rawX, rawY, PLAYER_RADIUS, 30);
+    const point = clearPoint(obstacles, rawX, rawY, PLAYER_RADIUS, 30, arena);
     const inside = obstacles.some((obstacle) => {
       const reach = obstacle.r + PLAYER_RADIUS + 30;
       return Math.hypot(point.x - obstacle.x, point.y - obstacle.y) < reach;
@@ -92,7 +95,14 @@ function calmPoint(state, ctx, obstacles) {
       return point;
     }
   }
-  return clearPoint(obstacles, CENTER_X, CENTER_Y - 240, PLAYER_RADIUS, 30);
+  return clearPoint(
+    obstacles,
+    CENTER_X,
+    CENTER_Y - Math.min(240, arena.height * 0.27),
+    PLAYER_RADIUS,
+    30,
+    arena,
+  );
 }
 
 /**
@@ -109,6 +119,7 @@ function calmPoint(state, ctx, obstacles) {
  * @returns {{x: number, y: number}} The flee destination.
  */
 function fleeDestination(state, me, ctx, settings, memory, obstacles) {
+  const arena = arenaOf(state.arena);
   const threats = [];
   for (const bomb of state.bombs) {
     if (!bomb.carrierId) {
@@ -156,8 +167,8 @@ function fleeDestination(state, me, ctx, settings, memory, obstacles) {
   const toCenterLen = Math.hypot(toCenterX, toCenterY) || 1;
   // Near a wall or corner, the center pull grows so the bot turns away
   // from the edge instead of being chased along it.
-  const clamped = clampToArena(me.x, me.y, PLAYER_RADIUS);
-  const wallDist = wallDistance(clamped.x, clamped.y) - PLAYER_RADIUS;
+  const clamped = clampToArena(me.x, me.y, PLAYER_RADIUS, arena);
+  const wallDist = wallDistance(clamped.x, clamped.y, arena) - PLAYER_RADIUS;
   const centerPull = clamp(1 - wallDist / 320, 0, 1) * (nearest.danger >= 3 ? 0.9 : 0.55);
 
   /**
@@ -171,9 +182,10 @@ function fleeDestination(state, me, ctx, settings, memory, obstacles) {
     const fleeY = awayY + tangentY * sign * 0.45 * settings.tangent
       + (toCenterY / toCenterLen) * centerPull;
     const fleeLen = Math.hypot(fleeX, fleeY) || 1;
-    const rawX = me.x + (fleeX / fleeLen) * 440;
-    const rawY = me.y + (fleeY / fleeLen) * 440;
-    return clearPoint(obstacles, rawX, rawY, PLAYER_RADIUS, 24);
+    const fleeDist = 440 * (Math.min(arena.width, arena.height) / 900);
+    const rawX = me.x + (fleeX / fleeLen) * fleeDist;
+    const rawY = me.y + (fleeY / fleeLen) * fleeDist;
+    return clearPoint(obstacles, rawX, rawY, PLAYER_RADIUS, 24, arena);
   }
 
   const threatDist = Math.hypot(nearest.player.x - me.x, nearest.player.y - me.y);
@@ -192,7 +204,7 @@ function fleeDestination(state, me, ctx, settings, memory, obstacles) {
           Math.hypot(point.x - obstacle.x, point.y - obstacle.y) - obstacle.r,
         );
       }
-      return wallDistance(point.x, point.y) + clearance;
+      return wallDistance(point.x, point.y, arena) + clearance;
     };
     const left = buildDest(1);
     const right = buildDest(-1);
@@ -222,6 +234,7 @@ function fleeDestination(state, me, ctx, settings, memory, obstacles) {
  * @returns {void}
  */
 function decide(state, me, ctx, settings, memory, obstacles) {
+  const arena = arenaOf(state.arena);
   memory.dashNow = false;
   const myBomb = state.bombs.find((bomb) => bomb.carrierId === me.id);
   if (myBomb) {
@@ -240,7 +253,7 @@ function decide(state, me, ctx, settings, memory, obstacles) {
       const dist = Math.hypot(point.x - me.x, point.y - me.y);
       // A target near a wall has less room to escape, so it counts as
       // closer than its distance; hard bots corner their targets.
-      const targetWall = Math.max(0, wallDistance(player.x, player.y) - PLAYER_RADIUS);
+      const targetWall = Math.max(0, wallDistance(player.x, player.y, arena) - PLAYER_RADIUS);
       const corner = clamp(1 - targetWall / 300, 0, 1) * settings.cornerBonus;
       if (dist - corner < bestDist) {
         bestDist = dist - corner;
@@ -261,7 +274,7 @@ function decide(state, me, ctx, settings, memory, obstacles) {
     }
     // Everyone else is blocked or carrying: drift to the center.
     memory.targetId = null;
-    const center = clearPoint(obstacles, CENTER_X, CENTER_Y, PLAYER_RADIUS, 24);
+    const center = clearPoint(obstacles, CENTER_X, CENTER_Y, PLAYER_RADIUS, 24, arena);
     memory.destX = center.x;
     memory.destY = center.y;
     return;
@@ -337,7 +350,7 @@ export function botInput(state, playerId, ctx) {
   const settings = settingsFor(difficulty);
   const memory = ctx.memory || {};
   memory.difficulty = difficulty;
-  const obstacles = getObstacles(state.layout);
+  const obstacles = getObstacles(state.layout, state.arena);
 
   const storedAim = () => ({
     x: typeof memory.destX === 'number' ? memory.destX : me.x,

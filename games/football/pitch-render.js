@@ -8,24 +8,26 @@ import { clamp } from '../../src/engine/math.js';
 import { createProps, propsView, applyPropsView } from '../../src/props/index.js';
 import { drawProps } from '../../src/gfx/props/index.js';
 import {
-  CENTER_X, CENTER_Y, GOAL_BOTTOM, GOAL_DEPTH, GOAL_TOP, PITCH_BOTTOM,
-  PITCH_LEFT, PITCH_RIGHT, PITCH_TOP, POSTS, POST_RADIUS, CORNER_RADIUS,
-  buildPitch,
+  CENTER_X, CENTER_Y, POST_RADIUS, PITCH_HEIGHT, PITCH_WIDTH,
+  buildPitch, pitchGeomOf,
 } from './pitch.js';
 
-let cachedPitchId = null;
+let cachedPitchKey = null;
 let cachedFullProps = null;
 
 /**
- * Full static props for a pitch id, rebuilt when the pitch changes.
+ * Full static props for a pitch id at a pitch size, rebuilt when either
+ * changes (prop spots scale into each size).
  * @param {string} pitchId - The pitch id from the view.
+ * @param {object} geom - The pitch geometry from the view.
  * @returns {Array<object>} Full prop view objects.
  */
-function fullPropsFor(pitchId) {
-  if (cachedPitchId !== pitchId || !cachedFullProps) {
-    cachedPitchId = pitchId;
+function fullPropsFor(pitchId, geom) {
+  const key = `${pitchId}:${geom.width}x${geom.height}`;
+  if (cachedPitchKey !== key || !cachedFullProps) {
+    cachedPitchKey = key;
     cachedFullProps = propsView(
-      createProps(buildPitch(pitchId).propDefs, { dimension: '2d' }),
+      createProps(buildPitch(pitchId, geom).propDefs, { dimension: '2d' }),
       { full: true },
     );
   }
@@ -40,6 +42,9 @@ function fullPropsFor(pitchId) {
  * @returns {void}
  */
 export function drawPitch(r, view, time) {
+  const geom = pitchGeomOf(view && view.pitchGeom);
+  const scaleX = geom.width / PITCH_WIDTH;
+  const scaleY = geom.height / PITCH_HEIGHT;
   const base = view.pitch === 'ice' ? shade(palette.ice, 0.12) : palette.grass;
   const ctx2d = r.ctx;
   let clipped = false;
@@ -49,16 +54,16 @@ export function drawPitch(r, view, time) {
     && typeof ctx2d.clip === 'function') {
     ctx2d.save();
     ctx2d.beginPath();
-    ctx2d.roundRect(PITCH_LEFT, PITCH_TOP, PITCH_RIGHT - PITCH_LEFT,
-      PITCH_BOTTOM - PITCH_TOP, CORNER_RADIUS);
+    ctx2d.roundRect(geom.left, geom.top, geom.width,
+      geom.height, geom.cornerRadius);
     ctx2d.clip();
     clipped = true;
   }
   const bands = 10;
-  const bandW = (PITCH_RIGHT - PITCH_LEFT) / bands;
+  const bandW = geom.width / bands;
   for (let index = 0; index < bands; index += 1) {
-    r.shape.rect(PITCH_LEFT + index * bandW, PITCH_TOP, bandW + 1,
-      PITCH_BOTTOM - PITCH_TOP, {
+    r.shape.rect(geom.left + index * bandW, geom.top, bandW + 1,
+      geom.height, {
         fill: index % 2 === 0 ? tint(base, 0.05) : shade(base, 0.05),
         outline: null,
         width: 0,
@@ -68,50 +73,50 @@ export function drawPitch(r, view, time) {
     ctx2d.restore();
   }
 
-  const props = applyPropsView(fullPropsFor(view.pitch), view.props || []);
+  const props = applyPropsView(fullPropsFor(view.pitch, geom), view.props || []);
   drawProps(r, props, { time });
 
   const line = { fill: null, outline: palette.text, width: 5 };
-  r.shape.roundRect(PITCH_LEFT, PITCH_TOP, PITCH_RIGHT - PITCH_LEFT,
-    PITCH_BOTTOM - PITCH_TOP, CORNER_RADIUS, line);
+  r.shape.roundRect(geom.left, geom.top, geom.width,
+    geom.height, geom.cornerRadius, line);
   r.shape.line([
-    { x: CENTER_X, y: PITCH_TOP },
-    { x: CENTER_X, y: PITCH_BOTTOM },
+    { x: CENTER_X, y: geom.top },
+    { x: CENTER_X, y: geom.bottom },
   ], line);
-  r.shape.circle(CENTER_X, CENTER_Y, 110, line);
+  r.shape.circle(CENTER_X, CENTER_Y, 110 * ((scaleX + scaleY) / 2), line);
   r.shape.circle(CENTER_X, CENTER_Y, 7, {
     fill: palette.text, outline: null, width: 0,
   });
-  r.shape.rect(PITCH_LEFT, CENTER_Y - 210, 220, 420, line);
-  r.shape.rect(PITCH_RIGHT - 220, CENTER_Y - 210, 220, 420, line);
+  r.shape.rect(geom.left, CENTER_Y - 210 * scaleY, 220 * scaleX, 420 * scaleY, line);
+  r.shape.rect(geom.right - 220 * scaleX, CENTER_Y - 210 * scaleY, 220 * scaleX, 420 * scaleY, line);
 
   const ballNow = Array.isArray(view.ball) ? view.ball[0] : view.ball;
   for (const side of ['left', 'right']) {
     const isLeft = side === 'left';
-    const goalX = isLeft ? PITCH_LEFT : PITCH_RIGHT;
+    const goalX = isLeft ? geom.left : geom.right;
     const out = isLeft ? -1 : 1;
-    const backX = goalX + out * GOAL_DEPTH;
+    const backX = goalX + out * geom.goalDepth;
     const frameColor = teamColor(isLeft ? 0 : 1);
     let bulge = 0;
     if (view.phase === 'goal' && ballNow) {
       const penetration = isLeft
-        ? clamp((PITCH_LEFT - ballNow.x) / GOAL_DEPTH, 0, 1)
-        : clamp((ballNow.x - PITCH_RIGHT) / GOAL_DEPTH, 0, 1);
+        ? clamp((geom.left - ballNow.x) / geom.goalDepth, 0, 1)
+        : clamp((ballNow.x - geom.right) / geom.goalDepth, 0, 1);
       const decay = clamp(1 - (view.phaseTime || 0) / 1.4, 0, 1);
       bulge = penetration * (8 + 16 * decay);
     }
     const backPointAt = (frac) => ({
       x: backX + out * bulge * Math.pow(Math.sin(Math.PI * frac), 0.8),
-      y: GOAL_TOP + frac * (GOAL_BOTTOM - GOAL_TOP),
+      y: geom.goalTop + frac * (geom.goalBottom - geom.goalTop),
     });
     const netPoints = [
-      { x: goalX, y: GOAL_TOP },
+      { x: goalX, y: geom.goalTop },
       backPointAt(0),
       backPointAt(0.25),
       backPointAt(0.5),
       backPointAt(0.75),
       backPointAt(1),
-      { x: goalX, y: GOAL_BOTTOM },
+      { x: goalX, y: geom.goalBottom },
     ];
     r.shape.polygon(netPoints, {
       fill: alpha(palette.text, 0.14),
@@ -120,12 +125,12 @@ export function drawPitch(r, view, time) {
     });
     const hatch = { outline: alpha(palette.text, 0.4), width: 2 };
     for (const frac of [0.2, 0.4, 0.5, 0.6, 0.8]) {
-      const front = { x: goalX, y: GOAL_TOP + frac * (GOAL_BOTTOM - GOAL_TOP) };
+      const front = { x: goalX, y: geom.goalTop + frac * (geom.goalBottom - geom.goalTop) };
       r.shape.line([front, backPointAt(frac)], hatch);
     }
     r.shape.line([backPointAt(0.5), { x: goalX, y: CENTER_Y }], hatch);
   }
-  for (const post of POSTS) {
+  for (const post of geom.posts) {
     r.shape.circle(post.x, post.y, POST_RADIUS, {
       fill: palette.text, outline: palette.ink, width: 3,
     });

@@ -12,6 +12,62 @@ export const ARENA_WIDTH = 1700;
 export const ARENA_HEIGHT = 900;
 export const ARENA_CORNER = 140;
 
+// The original arena size: layout definitions are written against it and
+// scaled into each round's arena.
+export const DEFAULT_ARENA = {
+  x: ARENA_X, y: ARENA_Y, width: ARENA_WIDTH, height: ARENA_HEIGHT, corner: ARENA_CORNER,
+};
+
+/**
+ * The arena size for a participant count, centred on the canvas. The
+ * floor area per player stays near 245-390k px^2 from 2 to 8 players
+ * instead of dropping fourfold on the fixed 1700x900 arena.
+ * @param {number} count - The participant count.
+ * @returns {object} The arena rectangle {x, y, width, height, corner}.
+ */
+export function arenaForCount(count) {
+  const total = Math.max(1, Math.floor(count) || 1);
+  let width = 1920;
+  let height = 1020;
+  if (total <= 2) {
+    width = 1180;
+    height = 660;
+  } else if (total <= 4) {
+    width = 1440;
+    height = 780;
+  } else if (total <= 6) {
+    width = ARENA_WIDTH;
+    height = ARENA_HEIGHT;
+  }
+  return {
+    x: CENTER_X - width / 2,
+    y: CENTER_Y - height / 2,
+    width,
+    height,
+    corner: ARENA_CORNER,
+  };
+}
+
+/**
+ * Normalise an arena rectangle, falling back to the original size.
+ * @param {object} arena - The arena rectangle from state or a view.
+ * @returns {object} A complete arena rectangle.
+ */
+export function arenaOf(arena) {
+  if (arena && typeof arena.width === 'number' && arena.width > 0
+    && typeof arena.height === 'number' && arena.height > 0
+    && typeof arena.x === 'number' && typeof arena.y === 'number') {
+    return {
+      x: arena.x,
+      y: arena.y,
+      width: arena.width,
+      height: arena.height,
+      corner: typeof arena.corner === 'number' ? arena.corner : ARENA_CORNER,
+    };
+  }
+  return DEFAULT_ARENA;
+}
+
 const DEFINITIONS = [
   {
     name: 'pillars',
@@ -50,15 +106,45 @@ const DEFINITIONS = [
   },
 ];
 
+const scaledCache = new Map();
+
 /**
- * Get a layout definition by index, wrapping to a valid layout.
+ * Get a layout definition by index, wrapping to a valid layout. The base
+ * layouts are written on the original 1700x900 arena; for another arena
+ * size the obstacles are scaled from the centre into it (positions by
+ * the width and height ratios, radii by their geometric mean), which is
+ * the per-size layout variant every consumer shares.
  * @param {number} index - The layout index from the state or view.
+ * @param {object} [arena] - The arena rectangle (default the original).
  * @returns {object} The layout, with a name and its obstacles.
  */
-export function getLayout(index) {
+export function getLayout(index, arena) {
   const count = DEFINITIONS.length;
   const wanted = Number.isInteger(index) ? index : 0;
-  return DEFINITIONS[((wanted % count) + count) % count];
+  const base = DEFINITIONS[((wanted % count) + count) % count];
+  const rect = arenaOf(arena);
+  if (rect.width === ARENA_WIDTH && rect.height === ARENA_HEIGHT) {
+    return base;
+  }
+  const key = `${base.name}:${rect.width}x${rect.height}`;
+  const cached = scaledCache.get(key);
+  if (cached) {
+    return cached;
+  }
+  const scaleX = rect.width / ARENA_WIDTH;
+  const scaleY = rect.height / ARENA_HEIGHT;
+  const scaleR = Math.sqrt(scaleX * scaleY);
+  const layout = {
+    name: base.name,
+    obstacles: base.obstacles.map((obstacle) => ({
+      x: Math.round(CENTER_X + (obstacle.x - CENTER_X) * scaleX),
+      y: Math.round(CENTER_Y + (obstacle.y - CENTER_Y) * scaleY),
+      r: Math.round(obstacle.r * scaleR),
+      kind: obstacle.kind,
+    })),
+  };
+  scaledCache.set(key, layout);
+  return layout;
 }
 
 /**
@@ -72,10 +158,11 @@ export function layouts() {
 /**
  * Get the obstacles of a layout by index.
  * @param {number} index - The layout index.
+ * @param {object} [arena] - The arena rectangle (default the original).
  * @returns {Array<object>} The obstacle circles {x, y, r, kind}.
  */
-export function getObstacles(index) {
-  return getLayout(index).obstacles;
+export function getObstacles(index, arena) {
+  return getLayout(index, arena).obstacles;
 }
 
 /**
@@ -84,14 +171,16 @@ export function getObstacles(index) {
  * @param {number} x - The point x.
  * @param {number} y - The point y.
  * @param {number} radius - The moving circle radius.
+ * @param {object} [arena] - The arena rectangle (default the original).
  * @returns {{x: number, y: number}} The clamped point.
  */
-export function clampToArena(x, y, radius) {
-  const left = ARENA_X + radius;
-  const right = ARENA_X + ARENA_WIDTH - radius;
-  const top = ARENA_Y + radius;
-  const bottom = ARENA_Y + ARENA_HEIGHT - radius;
-  const corner = Math.max(0, ARENA_CORNER - radius);
+export function clampToArena(x, y, radius, arena) {
+  const rect = arenaOf(arena);
+  const left = rect.x + radius;
+  const right = rect.x + rect.width - radius;
+  const top = rect.y + radius;
+  const bottom = rect.y + rect.height - radius;
+  const corner = Math.max(0, rect.corner - radius);
   const innerLeft = left + corner;
   const innerRight = right - corner;
   const innerTop = top + corner;
@@ -134,9 +223,10 @@ export function isInsideObstacle(obstacle, x, y, margin = 0) {
  * @param {number} y - The point y.
  * @param {number} radius - The moving circle radius.
  * @param {number} margin - Extra clearance kept from obstacles.
+ * @param {object} [arena] - The arena rectangle (default the original).
  * @returns {{x: number, y: number}} The corrected point.
  */
-export function clearPoint(obstacles, x, y, radius, margin = 0) {
+export function clearPoint(obstacles, x, y, radius, margin = 0, arena) {
   let point = { x, y };
   for (const obstacle of obstacles || []) {
     const reach = obstacle.r + radius + margin;
@@ -156,5 +246,5 @@ export function clearPoint(obstacles, x, y, radius, margin = 0) {
       y: obstacle.y + (dy / dist) * reach,
     };
   }
-  return clampToArena(point.x, point.y, radius);
+  return clampToArena(point.x, point.y, radius, arena);
 }

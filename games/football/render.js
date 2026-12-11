@@ -9,6 +9,7 @@ import {
 import { clamp } from '../../src/engine/math.js';
 import { CENTER_X } from './pitch.js';
 import { drawPitch } from './pitch-render.js';
+import { pointCameraAtPitch } from './pitch-camera.js';
 import { PLAYER_R } from './movement.js';
 import { BALL_R } from './ball.js';
 import { noteLocalPosition } from './effects.js';
@@ -295,9 +296,10 @@ export function renderFootball(r, view, ctx) {
   }
   lastRenderPhase = view.phase;
   const displayView = slowMoView(view, time);
+  const geom = pointCameraAtPitch(r, view, context);
   drawStadium(r, view, time);
   drawPitch(r, displayView, time);
-  drawCornerFlags(r, time);
+  drawCornerFlags(r, time, geom);
 
   const players = (displayView.players || []).slice().sort((a, b) => a.y - b.y);
   const localEntry = players.find((entry) => entry.id === context.myId) || null;

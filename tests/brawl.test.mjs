@@ -5,7 +5,8 @@ import { createRng } from '../src/engine/rng.js';
 import brawl from '../games/brawl/game.js';
 import {
   createTiles, tileCenter, pixelToAxial, isPointOverGround, edgeTiles,
-  advanceTiles, findTile, CENTER_X, CENTER_Y,
+  advanceTiles, findTile, CENTER_X, CENTER_Y, ringRadiusForCount,
+  tileCountForRing, scheduleForRing, spawnRadiusForRing,
 } from '../games/brawl/island.js';
 import { applyMovement, DASH_SPEED } from '../games/brawl/movement.js';
 import { applyHit, knockbackFor, isInCone } from '../games/brawl/combat.js';
@@ -308,7 +309,7 @@ test('the center tile never falls, even in sudden death', () => {
 test('a knockout within 3 s of a hit is credited to the hitter', () => {
   const sim = makeSim(2);
   const [p1, p2] = sim.state.players;
-  const edge = tileCenter(5, 0);
+  const edge = tileCenter(sim.state.ringRadius, 0);
   p2.x = edge.x + 20;
   p2.y = edge.y;
   p2.facing = 0;
@@ -341,7 +342,7 @@ test('a knockout within 3 s of a hit is credited to the hitter', () => {
 test('a knockout more than 3 s after the last hit is not credited', () => {
   const sim = makeSim(2);
   const [p1, p2] = sim.state.players;
-  const edge = tileCenter(5, 0);
+  const edge = tileCenter(sim.state.ringRadius, 0);
   p2.x = edge.x + 20;
   p2.y = edge.y;
   p1.x = p2.x - 60;
@@ -416,10 +417,12 @@ test('predictSelf matches step movement for the same inputs', () => {
   p2.y = CENTER_Y + 250;
 
   const clone = JSON.parse(JSON.stringify(p1));
+  // Short phases keep the duel player on the ring-4 island (prediction
+  // does not model falling off the edge).
   const phases = [
-    { ticks: 30, move: { x: 1, y: 0 }, aimOffset: { x: 400, y: 0 } },
+    { ticks: 15, move: { x: 1, y: 0 }, aimOffset: { x: 400, y: 0 } },
     { ticks: 1, move: { x: 1, y: 0 }, aimOffset: { x: 400, y: 0 }, dash: true },
-    { ticks: 30, move: { x: 0, y: -1 }, aimOffset: { x: 0, y: -400 } },
+    { ticks: 15, move: { x: 0, y: -1 }, aimOffset: { x: 0, y: -400 } },
     { ticks: 20, move: { x: 0, y: 0 }, aimOffset: { x: 400, y: 0 } },
   ];
 
@@ -449,10 +452,39 @@ test('predictSelf matches step movement for the same inputs', () => {
   }
 });
 
-test('view carries a 91 character tile string and player state', () => {
+test('the island and its crack schedule scale with the player count', () => {
+  const expected = new Map([[2, 4], [4, 5], [8, 6]]);
+  for (const [count, ring] of expected) {
+    assert.equal(ringRadiusForCount(count), ring, `${count} players use ring ${ring}`);
+    const sim = makeSim(count);
+    assert.equal(sim.state.ringRadius, ring);
+    assert.equal(sim.state.tiles.length, tileCountForRing(ring));
+    assert.equal(sim.view().tiles.length, tileCountForRing(ring));
+    for (const player of sim.state.players) {
+      assert.equal(isPointOverGround(sim.state.tiles, player.x, player.y), true,
+        `${count} players: spawn on the island`);
+      const dist = Math.hypot(player.x - CENTER_X, player.y - CENTER_Y);
+      assert.ok(Math.abs(dist - spawnRadiusForRing(ring)) < 1e-9, 'spawn radius scales');
+    }
+  }
+  // Larger islands start cracking earlier and faster; smaller ones later.
+  assert.ok(scheduleForRing(6).suddenDeathAt < scheduleForRing(5).suddenDeathAt);
+  assert.ok(scheduleForRing(5).suddenDeathAt < scheduleForRing(4).suddenDeathAt);
+  assert.ok(scheduleForRing(6).crackInterval < scheduleForRing(4).crackInterval);
+  assert.deepEqual(scheduleForRing(5), {
+    firstCrackAt: 20,
+    fastCrackAt: 60,
+    suddenDeathAt: 80,
+    crackInterval: 4,
+    fastInterval: 1.5,
+    suddenInterval: 2,
+  });
+});
+
+test('view carries a tile string for the round ring and player state', () => {
   const sim = makeSim(2);
   const view = sim.view();
-  assert.equal(view.tiles.length, 91);
+  assert.equal(view.tiles.length, 61);
   assert.ok([...view.tiles].every((ch) => ch === 'i'));
   const player = view.players[0];
   for (const field of ['id', 'x', 'y', 'vx', 'vy', 'facing', 'damage', 'charging',

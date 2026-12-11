@@ -11,7 +11,7 @@ import {
   countUpTickIndex, drawConfetti, drawCountUp, drawFinaleBanner,
   drawSpotlight, drawWinnerBanner,
 } from '../../src/gfx/finale.js';
-import { CENTER_X } from './pitch.js';
+import { CENTER_X, CENTER_Y } from './pitch.js';
 
 /** Seconds into the finale when the winner is revealed. */
 export const FINALE_REVEAL_SECONDS = 2.4;
@@ -125,6 +125,27 @@ function updateFinaleSounds(view) {
     sfx.play('cheer', { volume: 0.65 });
   }
   prevFinaleTime = t;
+}
+
+/**
+ * Convert a world point to screen (logical) coordinates through the
+ * shared camera, for overlays drawn in screen space. The camera only
+ * translates, rotates by the shake angle and zooms; ignoring the shake
+ * offset and rotation is fine for a spotlight and a label.
+ * @param {object} r - The renderer drawing kit.
+ * @param {number} x - The world x.
+ * @param {number} y - The world y.
+ * @returns {{x: number, y: number}} The screen point.
+ */
+function screenPoint(r, x, y) {
+  const camera = r && r.camera;
+  if (!camera || typeof camera.centreX !== 'number' || typeof camera.zoom !== 'number') {
+    return { x, y };
+  }
+  return {
+    x: CENTER_X + (x - camera.centreX) * camera.zoom,
+    y: CENTER_Y + (y - camera.centreY) * camera.zoom,
+  };
 }
 
 /**
@@ -245,9 +266,10 @@ export function drawFinaleOverlay(r, view, ctx) {
   const motm = manOfMatch(view);
   const motmInfo = motm ? infoOf(ctx, motm.id) : null;
   if (motm) {
+    const spot = screenPoint(r, motm.x, motm.y - 10);
     drawSpotlight(r, {
-      x: motm.x,
-      y: motm.y - 10,
+      x: spot.x,
+      y: spot.y,
       radius: 198,
       elapsed: local,
     });
@@ -288,8 +310,12 @@ export function drawFinaleOverlay(r, view, ctx) {
   }
 
   if (motm) {
-    const labelX = clamp(motm.x, 240, 1680);
-    r.text(`${nameOf(ctx, motm.id)} · Man of the match`, labelX, motm.y + 76, {
+    const label = screenPoint(r, motm.x, motm.y + 76);
+    const rightEdge = r.view && Number.isFinite(r.view.w)
+      ? r.view.x + r.view.w - 240
+      : 1680;
+    const labelX = clamp(label.x, 240, rightEdge);
+    r.text(`${nameOf(ctx, motm.id)} · Man of the match`, labelX, label.y, {
       size: 26,
       weight: 800,
       align: 'center',

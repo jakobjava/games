@@ -134,6 +134,7 @@ function safePoint(state, me) {
  * @returns {void}
  */
 function decide(state, me, ctx, settings, memory) {
+  const ringScale = (typeof state.ringRadius === 'number' ? state.ringRadius : 5) / 5;
   const difficulty = memory.difficulty || 'normal';
   memory.edgeCareful = ctx.rng.chance(settings.edgeChance);
   memory.dashNow = false;
@@ -168,7 +169,7 @@ function decide(state, me, ctx, settings, memory) {
   const radialX = me.x - CENTER_X;
   const radialY = me.y - CENTER_Y;
   const radialLen = Math.hypot(radialX, radialY);
-  if (radialLen > 300 && radialLen > 0) {
+  if (radialLen > 300 * ringScale && radialLen > 0) {
     const outwardSpeed = (me.vx * radialX + me.vy * radialY) / radialLen;
     if (outwardSpeed > 170 && ctx.rng.chance(settings.dashChance)) {
       memory.intent = 'recover';
@@ -212,7 +213,7 @@ function decide(state, me, ctx, settings, memory) {
   if (dist <= ATTACK_RANGE + 15 && facingOk) {
     const targetTile = tileAtPoint(state.tiles, target.x, target.y);
     const nearEdge = isEdgeTile(state.tiles, targetTile)
-      || Math.hypot(target.x - CENTER_X, target.y - CENTER_Y) > 350;
+      || Math.hypot(target.x - CENTER_X, target.y - CENTER_Y) > 350 * ringScale;
     const wantSmash = target.stunTime > 0 || nearEdge
       || (difficulty === 'hard' && target.damage > 140 && ctx.rng.chance(0.5));
     if (wantSmash) {
@@ -243,6 +244,7 @@ function decide(state, me, ctx, settings, memory) {
  * @returns {{x: number, y: number}} The move vector.
  */
 function steer(state, me, memory, settings) {
+  const ringScale = (typeof state.ringRadius === 'number' ? state.ringRadius : 5) / 5;
   const destX = typeof memory.destX === 'number' ? memory.destX : CENTER_X;
   const destY = typeof memory.destY === 'number' ? memory.destY : CENTER_Y;
   let dx = destX - me.x;
@@ -258,9 +260,9 @@ function steer(state, me, memory, settings) {
   const radialX = me.x - CENTER_X;
   const radialY = me.y - CENTER_Y;
   const radialLen = Math.hypot(radialX, radialY);
-  const retreatRadius = settings.retreatRadius - (settings.retreatRadius >= 100000
-    ? 0
-    : Math.min(150, me.damage * 0.6));
+  const retreatRadius = settings.retreatRadius >= 100000
+    ? settings.retreatRadius
+    : settings.retreatRadius * ringScale - Math.min(150 * ringScale, me.damage * 0.6);
   if (radialLen > retreatRadius) {
     return {
       x: (-radialX / radialLen) * settings.speed,

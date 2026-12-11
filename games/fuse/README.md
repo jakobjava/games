@@ -35,14 +35,40 @@ the fuse keeps burning while the bomb changes hands.
 
 ## Arena
 
-A rounded arena about 1700 x 900 centered on the canvas, with round
-obstacles as solid circles that players slide around: no player starts or
-stays inside one. One arena per round, chosen from 3 layouts:
+A rounded arena centered on the canvas, sized by player count so the
+floor area per player stays near 245-390k px² instead of dropping
+fourfold (a fixed 1700 x 900 arena gave 765k per player at 2, 191k
+at 8):
+
+| Players | Arena | Area per player |
+|---|---|---|
+| 2 | 1180 x 660 | 389k |
+| 3-4 | 1440 x 780 | 374k (3), 281k (4) |
+| 5-6 | 1700 x 900 | 306k (5), 255k (6) |
+| 7-8 | 1920 x 1020 | 280k (7), 245k (8) |
+
+Round obstacles are solid circles that players slide around: no
+player starts or stays inside one. One layout per round, chosen from
+3 base layouts written on the 1700 x 900 arena and scaled into the
+round's arena from the center (positions by the width and height
+ratios, radii by their geometric mean) — that scaled placement is
+the per-size variant bots, movement and drawing all share. Spawns
+sit on a circle of at most 36% of the arena's smaller side.
 
 - Pillars: a center pillar and four more toward the corners.
 - Pond: a no-go pond south of the center, with pillars north of it.
 - Bush ring: a ring of hedge clumps around the center with gaps between
   them, plus a pillar on each side.
+
+The fixed camera fits the arena (plus a small rim margin) into the
+visible rectangle (`r.view`) at zoom at most 1, never below the zoom
+that would take the avatar (about 86 px tall at scale 1.02) under
+64 px on screen at 1920 × 1080; the largest arena fits at zoom
+about 0.96, so avatars stay near full size. Measured with all-bot
+matches over 8 seeds, average round length is about 20 s at 2
+players, 64 s at 4 and 103 s at 8 — close to the fixed arena, since
+fuse timing (12-25 s per explosion) dominates how fast players are
+eliminated.
 
 ## Controls
 
@@ -77,7 +103,10 @@ fuse, never its exact remaining time.
 
 ## Implementation notes
 
-- `arena.js`: the three obstacle layouts and rounded-arena clamping.
+- `arena.js`: the three base obstacle layouts, the arena size per
+  player count, obstacle scaling into each size, and rounded-arena
+  clamping. The round's arena rectangle is plain data in the state
+  and the view.
 - `movement.js`: run, dash and freeze movement, shared by `step` and
   `predictSelf`, plus player separation (step only) and obstacle sliding.
 - `bombs.js`: fuse lighting, danger tiers, touch passes, explosions,
@@ -93,5 +122,5 @@ fuse, never its exact remaining time.
   top left and the local player's bomb status and dash cooldown at
   bottom center. There are no name tags.
 - The view carries per-player movement, dash, freeze and carrier flags,
-  the arena layout index, and per-bomb carrier and danger tier (or break
-  time). Fuse ends and totals never leave the host.
+  the arena layout index and rectangle, and per-bomb carrier and danger
+  tier (or break time). Fuse ends and totals never leave the host.

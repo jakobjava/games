@@ -22,9 +22,9 @@ import {
 
 export {
   BALL_RADIUS, CUP_RADIUS, MAX_PULL, MAX_SPEED, REST_SPEED, SINK_SPEED,
-  SURFACE_FRICTION, TEE_SPACING, moverCenterAt, moverVelocityAt, pointInShape,
-  prepareHole, surfaceAt, teeDirection, teePositions, wallSegmentsAt,
-  windmillSegmentsAt,
+  SURFACE_FRICTION, TEE_SPACING, WIDE_TEE_MIN_PLAYERS, moverCenterAt,
+  moverVelocityAt, pointInShape, prepareHole, surfaceAt, teeDirection,
+  teePositions, wallSegmentsAt, windmillSegmentsAt,
 } from './geometry.js';
 
 const BUMPER_RESTITUTION = 1.3;

@@ -268,16 +268,37 @@ function drawWalls(ctx, segments, theme) {
 /**
  * Draw the tee mat the balls start on: a long pill along the tee row,
  * sized for the full eight-ball spread, with a mark at every tee slot.
+ * With five or more players the tee is the wider two-column mat the
+ * balls actually stand on (see teePositions in geometry.js).
  * @param {object} ctx - The 2D context to draw with.
  * @param {object} hole - The hole definition.
+ * @param {boolean} [wideTee] - Whether the wide two-column tee is in use.
  * @returns {void}
  */
-function drawTee(ctx, hole) {
+function drawTee(ctx, hole, wideTee) {
   const { x, y } = hole.tee;
   const dir = teeDirection(hole);
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(Math.atan2(dir.y, dir.x));
+  if (wideTee) {
+    paint.ellipse(ctx, 5, 12, 232, 112, palette.ink, 0.22);
+    paint.roundRect(ctx, -224, -100, 448, 200, 60, palette.surface2, palette.ink, 4);
+    paint.roundRectPath(ctx, -212, -88, 424, 176, 48);
+    ctx.strokeStyle = palette.text;
+    ctx.globalAlpha = 0.3;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    for (const columnY of [-48, 48]) {
+      for (const rowX of [-144, -48, 48, 144]) {
+        paint.circle(ctx, rowX, columnY, 4, palette.ink, null, 0, 0.35);
+      }
+    }
+    paint.circle(ctx, 0, 0, 7, palette.accent, palette.ink, 3);
+    ctx.restore();
+    return;
+  }
   paint.ellipse(ctx, 5, 10, 392, 58, palette.ink, 0.22);
   paint.roundRect(ctx, -380, -52, 760, 104, 52, palette.surface2, palette.ink, 4);
   paint.roundRectPath(ctx, -368, -40, 736, 80, 40);
@@ -321,9 +342,10 @@ function drawCupBase(ctx, hole) {
  * @param {object} ctx - The 2D context to draw with.
  * @param {object} hole - The hole definition.
  * @param {object} prep - The prepared hole geometry.
+ * @param {boolean} [wideTee] - Whether the wide two-column tee is in use.
  * @returns {void}
  */
-export function paintCourse(ctx, hole, prep) {
+export function paintCourse(ctx, hole, prep, wideTee) {
   const theme = themeForHole(hole);
   const rng = createRng(`course-${hole.id}`);
   drawBackdrop(ctx, hole, theme);
@@ -347,7 +369,7 @@ export function paintCourse(ctx, hole, prep) {
 
   drawMoverTracks(ctx, prep.movers);
   drawWalls(ctx, prep.segments, theme);
-  drawTee(ctx, hole);
+  drawTee(ctx, hole, wideTee);
   drawCupBase(ctx, hole);
 }
 
@@ -381,13 +403,14 @@ function makeCanvas(hostCanvas, width, height) {
  * @param {object} r - The renderer drawing kit.
  * @param {object} hole - The hole definition.
  * @param {object} prep - The prepared hole geometry.
+ * @param {boolean} [wideTee] - Whether the wide two-column tee is in use.
  * @returns {?object} The cached canvas, or null when caching is unavailable.
  */
-export function courseCanvas(r, hole, prep) {
+export function courseCanvas(r, hole, prep, wideTee) {
   const hostCanvas = r && r.ctx ? r.ctx.canvas : null;
   const hostWidth = hostCanvas && hostCanvas.width ? hostCanvas.width : WIDTH;
   const scale = Math.round(clamp(hostWidth / WIDTH, 1, 1.5) * 4) / 4;
-  const key = `${hole.id}@${scale}`;
+  const key = `${hole.id}@${scale}@${wideTee ? 'wide' : 'standard'}`;
   const cached = courseCache.get(key);
   if (cached) return cached;
 
@@ -398,7 +421,7 @@ export function courseCanvas(r, hole, prep) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.scale(scale, scale);
-  paintCourse(ctx, hole, prep);
+  paintCourse(ctx, hole, prep, wideTee);
 
   courseCache.set(key, canvas);
   while (courseCache.size > 2) {
