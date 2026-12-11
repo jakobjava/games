@@ -621,7 +621,8 @@ function finaleEntries(opts) {
 /**
  * Draw the framework's generic finale for games without their own one:
  * the ending banner, then the ranking revealed from last place to
- * first, finishing with the winner banner and player-color confetti.
+ * first (rows placed by rank, so the reveal fills the list from the
+ * bottom up), finishing with the winner banner and confetti.
  * About four seconds in total (see GENERIC_FINALE_SECONDS).
  * @param {object} r - The renderer drawing kit.
  * @param {object} [opts] - Results, participants or players, teams, mode, elapsed or time, variant and seed.
@@ -651,17 +652,17 @@ export function drawGenericFinale(r, opts = {}) {
   const panelWidth = 920;
   const panelX = centreX - panelWidth / 2;
   const panelTop = rect.y + 452;
-  const revealOrder = entries
-    .map((entry, index) => ({ entry, revealIndex: groups - 1 - index }))
-    .sort((a, b) => a.revealIndex - b.revealIndex);
-  revealOrder.forEach(({ entry, revealIndex }, rowIndex) => {
+  // Rows sit by rank (1st at the top, last at the bottom) while the
+  // reveal fills them from the bottom up, last place first.
+  entries.forEach((entry) => {
+    const revealIndex = groups - 1 - entry.groupIndex;
     const delay = genericRevealTime(revealIndex, Math.max(1, groups));
     const local = t - delay;
     if (local < 0) return;
     const pop = ease.outBack(clamp(local / 0.3, 0, 1));
     const alpha = clamp(local / 0.15, 0, 1)
       * (state.winnerVisible && entry.groupIndex > 0 ? 0.8 : 1);
-    const rowY = panelTop + rowIndex * rowHeight;
+    const rowY = panelTop + entry.groupIndex * rowHeight;
     const rowCentreY = rowY + rowHeight / 2;
     const scaleValue = 0.92 + 0.08 * pop;
     r.shape.roundRect(panelX, rowY + 4, panelWidth, rowHeight - 8, 16, {

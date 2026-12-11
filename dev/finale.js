@@ -42,6 +42,16 @@ const results = {
   highlights: ['Priya held the tower together at the end.'],
 };
 
+// Each bot's finishing place, for its reaction in the backdrop row.
+const placeById = new Map();
+{
+  let place = 1;
+  for (const group of results.ranking) {
+    for (const id of group) placeById.set(id, place);
+    place += group.length;
+  }
+}
+
 const params = new URLSearchParams(window.location.search);
 const startAt = Math.min(LOOP_SECONDS, Math.max(0, Number.parseFloat(params.get('t') || '0') || 0));
 const frozen = params.has('hold');
@@ -51,7 +61,8 @@ let soundIndex = 0;
 
 /**
  * Draw the arena backdrop behind the generic finale: the eight bots in
- * a row at the bottom, waiting for their reveal.
+ * a row at the bottom, reacting to their result (the winner happy and
+ * bouncing, the podium places determined, the rest sad).
  * @param {number} time - The loop time in seconds, for idle bounces.
  * @returns {void}
  */
@@ -62,7 +73,7 @@ function drawBackdrop(time) {
   players.forEach((player, index) => {
     const x = 240 + index * 206;
     drawFinaleAvatar(renderer, {
-      player, place: 4, x, y: 1002, scale: 1.25, time,
+      player, place: placeById.get(player.id) ?? 4, x, y: 1002, scale: 1.25, time,
     });
   });
 }

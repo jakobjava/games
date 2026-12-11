@@ -45,7 +45,7 @@ import { palette } from '../src/gfx/palette.js';
  */
 function fakeRenderer() {
   const calls = {
-    texts: [], shapes: 0, avatars: 0, shadows: 0, ctxCalls: {},
+    texts: [], textCalls: [], avatarCalls: [], shapes: 0, avatars: 0, shadows: 0, ctxCalls: {},
   };
   const ctx = new Proxy({}, {
     get: (target, prop) => (...args) => {
@@ -55,7 +55,10 @@ function fakeRenderer() {
     },
     set: () => true,
   });
-  const text = (str) => { calls.texts.push(String(str)); };
+  const text = (str, x, y, opts) => {
+    calls.texts.push(String(str));
+    calls.textCalls.push({ str: String(str), x, y, opts });
+  };
   text.measure = (str, opts = {}) => String(str).length * (opts.size || 24) * 0.52;
   const shape = {};
   for (const name of ['circle', 'rect', 'roundRect', 'polygon', 'line']) {
@@ -68,7 +71,7 @@ function fakeRenderer() {
     height: 1080,
     shape,
     text,
-    avatar: () => { calls.avatars += 1; },
+    avatar: (x, y, opts) => { calls.avatars += 1; calls.avatarCalls.push({ x, y, opts }); },
     shadow: () => { calls.shadows += 1; },
   };
   return { r, calls };
@@ -227,12 +230,29 @@ test('generic finale draws banner, reveal rows and the winner moment', () => {
   // Last place is revealed first: p5 is the last row of the ranking.
   assert.ok(calls.texts.includes('Kit'), calls.texts.join('|'));
 
+  // Early on, only the bottom row (last place, p5 Ana) has filled in.
+  const early = fakeRenderer();
+  drawGenericFinale(early.r, { results, participants: players, elapsed: 1 });
+  assert.ok(early.calls.texts.includes('Ana'));
+  assert.ok(early.calls.texts.includes('8th'));
+  assert.ok(!early.calls.texts.includes('Priya'), 'winner row not revealed yet');
+  assert.ok(!early.calls.texts.includes('1st'), 'top row not revealed yet');
+
   const late = fakeRenderer();
   drawGenericFinale(late.r, { results, participants: players, elapsed: 3.5 });
   assert.ok(late.calls.texts.includes('Winner'));
   assert.ok(late.calls.texts.some((text) => text.includes('Priya')));
   assert.ok((late.calls.ctxCalls.fillRect || 0) > 0, 'confetti at the winner moment');
   assert.ok(late.calls.avatars > 0, 'avatars in the reveal rows');
+  // Rows sit by rank: 1st at the top, last place at the bottom.
+  const badgeY = (label) => late.calls.textCalls.find((call) => call.str === label)?.y;
+  assert.ok(badgeY('1st') < badgeY('8th'),
+    `1st badge y ${badgeY('1st')} should be above 8th badge y ${badgeY('8th')}`);
+  // Row avatars react: the winner happy, last place sad.
+  const expressionFor = (id) => late.calls.avatarCalls
+    .find((call) => call.opts?.player?.id === id)?.opts?.expression;
+  assert.equal(expressionFor('p3'), 'happy');
+  assert.equal(expressionFor('p5'), 'sad');
 });
 
 test('transition constants match the Olympiad budgets', () => {
