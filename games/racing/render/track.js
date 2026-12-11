@@ -32,6 +32,9 @@ export function surfaceColor(surface) {
   if (surface === 'sand') return palette.sand;
   if (surface === 'ice') return palette.ice;
   if (surface === 'snow') return palette.text;
+  if (surface === 'mud') return shade(palette.wood, 0.22);
+  if (surface === 'water') return palette.water;
+  if (surface === 'lava') return palette.lava;
   return palette.stone;
 }
 
@@ -133,6 +136,146 @@ export function themeForTrack(track) {
       wallLight: tint(palette.stone, 0.3),
       curbA: palette.accent,
       curbB: palette.text,
+    };
+  }
+  if (track.theme === 'backyard') {
+    return {
+      ground: palette.grass,
+      groundLight: tint(palette.grass, 0.12),
+      groundDark: shade(palette.grass, 0.1),
+      outside: shade(palette.grass, 0.34),
+      outsideDark: shade(palette.grass, 0.46),
+      outsideLight: shade(palette.grass, 0.24),
+      road: shade(palette.sand, 0.3),
+      roadDark: shade(palette.sand, 0.44),
+      roadLight: tint(shade(palette.sand, 0.3), 0.18),
+      center: palette.text,
+      centerAlpha: 0.5,
+      edgeLine: palette.text,
+      edgeAlpha: 0.5,
+      wall: palette.wood,
+      wallDark: shade(palette.wood, 0.32),
+      wallLight: tint(palette.wood, 0.3),
+      curbA: palette.danger,
+      curbB: palette.text,
+    };
+  }
+  if (track.theme === 'construction') {
+    const gravel = mix(palette.sand, palette.stone, 0.35);
+    return {
+      ground: gravel,
+      groundLight: tint(gravel, 0.12),
+      groundDark: shade(gravel, 0.12),
+      outside: shade(gravel, 0.28),
+      outsideDark: shade(gravel, 0.4),
+      outsideLight: shade(gravel, 0.18),
+      road: shade(palette.stone, 0.24),
+      roadDark: shade(palette.stone, 0.38),
+      roadLight: tint(shade(palette.stone, 0.24), 0.18),
+      center: palette.accent,
+      centerAlpha: 0.55,
+      edgeLine: palette.accent,
+      edgeAlpha: 0.6,
+      wall: palette.accent,
+      wallDark: shade(palette.accent, 0.3),
+      wallLight: tint(palette.accent, 0.25),
+      curbA: palette.ink,
+      curbB: palette.accent,
+    };
+  }
+  if (track.theme === 'neon') {
+    const blocks = mix(palette.night, palette.surface2, 0.45);
+    const asphalt = shade(palette.stone, 0.36);
+    return {
+      ground: shade(palette.surface2, 0.16),
+      groundLight: tint(shade(palette.surface2, 0.16), 0.14),
+      groundDark: shade(palette.surface2, 0.26),
+      outside: blocks,
+      outsideDark: shade(blocks, 0.22),
+      outsideLight: tint(blocks, 0.16),
+      road: asphalt,
+      roadDark: shade(palette.stone, 0.48),
+      roadLight: tint(asphalt, 0.24),
+      center: palette.p6,
+      centerAlpha: 0.65,
+      edgeLine: palette.p5,
+      edgeAlpha: 0.75,
+      wall: palette.stone,
+      wallDark: shade(palette.stone, 0.34),
+      wallLight: tint(palette.p6, 0.2),
+      curbA: palette.p5,
+      curbB: palette.p6,
+    };
+  }
+  if (track.theme === 'glacier') {
+    const rock = mix(palette.stone, palette.water, 0.22);
+    return {
+      ground: palette.text,
+      groundLight: tint(palette.text, 0.2),
+      groundDark: shade(palette.ice, 0.14),
+      outside: mix(rock, palette.night, 0.3),
+      outsideDark: mix(rock, palette.night, 0.45),
+      outsideLight: mix(rock, palette.water, 0.12),
+      road: shade(palette.stone, 0.22),
+      roadDark: shade(palette.stone, 0.36),
+      roadLight: tint(shade(palette.stone, 0.22), 0.2),
+      center: palette.text,
+      centerAlpha: 0.55,
+      edgeLine: palette.ice,
+      edgeAlpha: 0.7,
+      wall: mix(palette.stone, palette.ice, 0.3),
+      wallDark: shade(palette.stone, 0.3),
+      wallLight: tint(palette.ice, 0.35),
+      curbA: palette.water,
+      curbB: palette.text,
+    };
+  }
+  if (track.theme === 'lava') {
+    const basalt = mix(palette.stone, palette.night, 0.42);
+    const asphalt = shade(palette.stone, 0.3);
+    const rock = mix(basalt, palette.lava, 0.14);
+    return {
+      ground: rock,
+      groundLight: tint(rock, 0.12),
+      groundDark: shade(rock, 0.16),
+      outside: basalt,
+      outsideDark: shade(basalt, 0.2),
+      outsideLight: tint(basalt, 0.14),
+      road: asphalt,
+      roadDark: shade(palette.stone, 0.44),
+      roadLight: tint(asphalt, 0.22),
+      center: palette.lava,
+      centerAlpha: 0.6,
+      edgeLine: palette.lava,
+      edgeAlpha: 0.8,
+      wall: mix(palette.stone, palette.lava, 0.2),
+      wallDark: shade(palette.stone, 0.34),
+      wallLight: tint(palette.lava, 0.18),
+      curbA: palette.lava,
+      curbB: palette.ink,
+    };
+  }
+  if (track.theme === 'pinball') {
+    const floor = mix(palette.surface2, palette.p5, 0.22);
+    return {
+      ground: shade(floor, 0.14),
+      groundLight: tint(floor, 0.06),
+      groundDark: shade(floor, 0.26),
+      outside: mix(palette.night, palette.p5, 0.3),
+      outsideDark: mix(palette.night, palette.p5, 0.42),
+      outsideLight: mix(palette.night, palette.p5, 0.2),
+      road: shade(palette.stone, 0.28),
+      roadDark: shade(palette.stone, 0.42),
+      roadLight: tint(shade(palette.stone, 0.28), 0.2),
+      center: palette.accent,
+      centerAlpha: 0.6,
+      edgeLine: palette.text,
+      edgeAlpha: 0.6,
+      wall: tint(palette.p5, 0.1),
+      wallDark: shade(palette.p5, 0.3),
+      wallLight: tint(palette.p5, 0.3),
+      curbA: palette.accent,
+      curbB: palette.p6,
     };
   }
   return {
@@ -261,7 +404,7 @@ function elevatedSegmentsFor(track) {
     }));
   return bands.map((band) => {
     const { center, span } = band;
-    const steps = 14;
+    const steps = 24;
     const points = [];
     for (let step = 0; step <= steps; step += 1) {
       const dist = center - span / 2 + (span * step) / steps;

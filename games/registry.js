@@ -162,7 +162,7 @@ export const games = [
       min: 2,
       max: 4
     },
-    roundSeconds: 150,
+    roundSeconds: 200,
     kind: 'skill',
     dimension: '2d',
     ownTimer: true,
@@ -177,28 +177,28 @@ export const games = [
             label: 'Random'
           },
           {
-            value: 'meadow-loop',
-            label: 'Meadow Loop'
+            value: 'backyard-rally',
+            label: 'Backyard Rally'
           },
           {
-            value: 'dune-run',
-            label: 'Dune Run'
+            value: 'construction-site',
+            label: 'Construction Site'
           },
           {
-            value: 'ice-rink',
-            label: 'Ice Rink'
+            value: 'neon-city',
+            label: 'Neon City'
           },
           {
-            value: 'magma-canyon',
-            label: 'Magma Canyon'
+            value: 'glacier-pass',
+            label: 'Glacier Pass'
           },
           {
-            value: 'city-night',
-            label: 'City Night GP'
+            value: 'lava-foundry',
+            label: 'Lava Foundry'
           },
           {
-            value: 'frozen-summit',
-            label: 'Frozen Summit'
+            value: 'pinball-park',
+            label: 'Pinball Park'
           }
         ]
       },
