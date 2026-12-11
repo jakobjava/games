@@ -139,4 +139,26 @@ export const games = [
     ],
     load: () => import('./blaster/game.js'),
   },
+  {
+    id: 'tower',
+    title: 'Junk Tower',
+    tagline: 'Drop junk from cranes and build the tallest tower.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 90,
+    kind: 'simple',
+    dimension: '2d',
+    settings: [],
+    load: () => import('./tower/game.js'),
+  },
 ];
