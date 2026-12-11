@@ -91,25 +91,33 @@ function drawAim(r, ball, color, aim, isMine) {
   const ux = pullDx / pullDist;
   const uy = pullDy / pullDist;
   const power = clamp(pullDist, 0, MAX_PULL) / MAX_PULL;
-  const shotLength = 70 + power * 330;
 
+  // Other players' aims stay faint and short: just enough to sense where
+  // a shot is going, never a second full aim line crossing the course.
+  if (!isMine) {
+    dottedLine(
+      ctx, ball.x, ball.y, -ux, -uy, 60 + power * 220,
+      color, 0.22, 26, 4,
+    );
+    return;
+  }
+
+  const shotLength = 70 + power * 330;
   dottedLine(
     ctx, ball.x, ball.y, -ux, -uy, shotLength,
-    color, isMine ? 0.95 : 0.4, isMine ? 20 : 24, isMine ? 5.5 : 4.5,
+    color, 0.95, 20, 5.5,
   );
   dottedLine(
     ctx, ball.x, ball.y, ux, uy, Math.min(pullDist, 320),
-    palette.text, isMine ? 0.9 : 0.35, 18, 4,
+    palette.text, 0.9, 18, 4,
   );
-  if (isMine) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(aim.x, aim.y, 11, 0, Math.PI * 2);
-    ctx.strokeStyle = palette.accent;
-    ctx.lineWidth = 4;
-    ctx.stroke();
-    ctx.restore();
-  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(aim.x, aim.y, 11, 0, Math.PI * 2);
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.restore();
 }
 
 /**
@@ -123,8 +131,10 @@ function drawAim(r, ball, color, aim, isMine) {
 function drawBall(r, ball, player, color) {
   const ctx = r.ctx;
   const capped = ball.state === 'capped';
-  const ballAlpha = capped ? 0.45 : 1;
-  r.shadow(ball.x + 4, ball.y + 7, BALL_RADIUS + 4, { alpha: 0.28 });
+  // Ghost balls (not shot yet on this hole) draw slightly transparent so
+  // it reads that other balls pass through them.
+  const ballAlpha = capped ? 0.45 : ball.ghost ? 0.55 : 1;
+  r.shadow(ball.x + 4, ball.y + 7, BALL_RADIUS + 4, { alpha: ball.ghost ? 0.15 : 0.28 });
   const speed = Math.hypot(ball.vx || 0, ball.vy || 0);
 
   ctx.save();
@@ -200,11 +210,12 @@ function placeAvatar(slot, ball, balls, hole, aim) {
   let avatarY = ball.y + 30;
   if (avatarY > 985) avatarY = ball.y + 8;
 
-  // Nudge away from neighbouring balls (the tee spread is tight).
+  // Nudge away from neighbouring balls. The tee row is spaced 96 apart,
+  // so putters stay holstered there instead of crossing the mat.
   slot.crowded = false;
   for (const other of balls) {
     if (other === ball || other.state === 'sunk') continue;
-    if (Math.hypot(other.x - ball.x, other.y - ball.y) < 75) slot.crowded = true;
+    if (Math.hypot(other.x - ball.x, other.y - ball.y) < 115) slot.crowded = true;
     const awayX = avatarX - other.x;
     const awayY = avatarY - (other.y + 6);
     const awayDist = Math.hypot(awayX, awayY);

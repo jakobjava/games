@@ -5,7 +5,8 @@
 // this code, so a shot the bot predicts is the shot the game plays.
 //
 // A ball is a plain object {id, x, y, vx, vy, sunk, splashed,
-// teleCooldown, cupInside}. stepBall and advanceBalls mutate it.
+// teleCooldown, cupInside, ghost}. A ghost ball (not shot yet on this hole)
+// does not collide with other balls. stepBall and advanceBalls mutate it.
 // Hole shapes, zones and moving-obstacle positions live in geometry.js.
 
 import {
@@ -21,8 +22,9 @@ import {
 
 export {
   BALL_RADIUS, CUP_RADIUS, MAX_PULL, MAX_SPEED, REST_SPEED, SINK_SPEED,
-  SURFACE_FRICTION, moverCenterAt, moverVelocityAt, pointInShape,
-  prepareHole, surfaceAt, wallSegmentsAt, windmillSegmentsAt,
+  SURFACE_FRICTION, TEE_SPACING, moverCenterAt, moverVelocityAt, pointInShape,
+  prepareHole, surfaceAt, teeDirection, teePositions, wallSegmentsAt,
+  windmillSegmentsAt,
 } from './geometry.js';
 
 const BUMPER_RESTITUTION = 1.3;
@@ -199,7 +201,10 @@ function checkCup(ball, hole, events) {
   const inside = distance <= CUP_RADIUS;
   const speed = Math.hypot(ball.vx, ball.vy);
 
-  if (inside && !ball.cupInside && speed <= SINK_SPEED) {
+  // A slow ball inside the cup drops in from every direction, even when it
+  // entered fast and slowed down over the hole (sand, a lip-out rattle), so
+  // sinking never depends on having crossed the rim slowly on first entry.
+  if (inside && speed <= SINK_SPEED) {
     ball.sunk = true;
     ball.cupInside = true;
     ball.x = hole.cup.x;
@@ -212,6 +217,8 @@ function checkCup(ball, hole, events) {
     return true;
   }
 
+  // Too fast on entry: lip out once, deflecting along the radial from the
+  // cup centre. The same rule, rotated, applies from every side.
   if (inside && !ball.cupInside && speed > SINK_SPEED) {
     let nx = dx / distance;
     let ny = dy / distance;
@@ -351,6 +358,8 @@ export function collideBalls(balls, events) {
       const a = balls[i];
       const b = balls[j];
       if (a.sunk || a.splashed || b.sunk || b.splashed) continue;
+      // Ghost balls (not shot yet on this hole) let other balls pass through.
+      if (a.ghost || b.ghost) continue;
       const hit = circleCircle(a, BALL_RADIUS, b, BALL_RADIUS);
       if (!hit) continue;
 
