@@ -1,7 +1,7 @@
 // Race results: rankings, team scores, bonus and highlights. The shared
 // ordinal and player-name helpers live here because rules feeds on them.
 
-import { round1 } from '../../src/engine/math.js';
+import { round1, round2 } from '../../src/engine/math.js';
 
 /**
  * Ordinal label for a place ("1st", "2nd", "3rd", ...).
@@ -80,6 +80,15 @@ export function buildResults(state, ctx) {
 
   const output = { ranking };
 
+  // Every racer's best lap, so the results can be compared lap by lap.
+  const bestLaps = {};
+  for (const kart of state.karts) {
+    if (kart.bestLapTime !== null && kart.bestLapTime !== undefined) {
+      bestLaps[kart.id] = round2(kart.bestLapTime);
+    }
+  }
+  if (Object.keys(bestLaps).length > 0) output.bestLaps = bestLaps;
+
   const bonus = {};
   for (const kart of state.karts) {
     if (kart.bonus > 0) bonus[kart.id] = kart.bonus;
@@ -131,6 +140,18 @@ export function buildResults(state, ctx) {
   }
   if (fastest) {
     highlights.push(`${playerName(ctx, fastest.id)} set the fastest lap at ${round1(fastest.bestLapTime)} seconds.`);
+  }
+  const bestParts = [];
+  for (const group of ranking) {
+    for (const id of group) {
+      const kart = byId[id];
+      if (kart && kart.bestLapTime !== null && kart.bestLapTime !== undefined) {
+        bestParts.push(`${playerName(ctx, id)} ${round1(kart.bestLapTime)}s`);
+      }
+    }
+  }
+  if (bestParts.length > 1) {
+    highlights.push(`Best laps: ${bestParts.join(', ')}.`);
   }
   let mostBumps = null;
   for (const kart of state.karts) {

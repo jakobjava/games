@@ -13,14 +13,22 @@ import { objectById, objectTopOffset } from './objects.js';
 export const PLATFORM_HALF = 4;
 export const PLATFORM_TOP = 0;
 export const KILL_Y = -4;
-export const DROP_HEIGHT = 2.0;
 export const GRAVITY_Y = -10;
 export const REST_LINEAR_SPEED = 0.18;
 export const REST_ANGULAR_SPEED = 0.25;
 export const CRANE_AMPLITUDE = 3.1;
 
-const CRANE_BASE_FREQUENCY = 0.13;
-const CRANE_RAMP_PER_SECOND = (0.27 - 0.13) / 90;
+// The crane climbs briskly to stay clear of the tower, but only eases
+// back down slowly, so it never bobs down when a tower topples.
+export const CRANE_RISE_SPEED = 10;
+export const CRANE_DESCEND_SPEED = 0.55;
+
+// Swing frequency in cycles per second: about 1.6 times the original
+// pace at the start (0.208 vs 0.13) and at the end of the round
+// (0.432 vs 0.27), still rising slowly throughout.
+const CRANE_BASE_FREQUENCY = 0.208;
+const CRANE_FINAL_FREQUENCY = 0.432;
+const CRANE_RAMP_PER_SECOND = (CRANE_FINAL_FREQUENCY - CRANE_BASE_FREQUENCY) / 90;
 const SUB_STEPS = 2;
 const VELOCITY_ITERATIONS = 10;
 const POSITION_ITERATIONS = 4;
@@ -88,7 +96,9 @@ export function createPhysics(state) {
     });
     const platform = world.createBody({ position: new Vec2(0, -0.5) });
     platform.createFixture(new Box(PLATFORM_HALF, 0.5), { friction: 1.0, density: 0 });
-    const record = { playerId: lane.playerId, world, bodies: {} };
+    const record = {
+      playerId: lane.playerId, world, bodies: {}, touchedIds: new Set(),
+    };
     world.on('begin-contact', (contact) => {
       recordImpact(entry, record, contact);
     });
@@ -108,6 +118,13 @@ export function createPhysics(state) {
 function recordImpact(entry, record, contact) {
   const bodyA = contact.getFixtureA().getBody();
   const bodyB = contact.getFixtureB().getBody();
+  // Remember every body that has touched something, however gently.
+  // The crane uses this to tell a freshly dropped object still falling
+  // through the air from part of the tower stack.
+  for (const body of [bodyA, bodyB]) {
+    const data = body.getUserData();
+    if (data && typeof data.instanceId === 'number') record.touchedIds.add(data.instanceId);
+  }
   const velocityA = bodyA.getLinearVelocity();
   const velocityB = bodyB.getLinearVelocity();
   const relative = Math.hypot(velocityA.x - velocityB.x, velocityA.y - velocityB.y);
@@ -216,6 +233,7 @@ export function placeObject(state, lane, type, x, y, angle) {
     wasResting: false,
     toppleAnnounced: false,
     landAnnounced: false,
+    touched: false,
     topY: round4(y + objectTopOffset(def, angle)),
   };
   lane.objects.push(mirrored);
@@ -268,6 +286,7 @@ export function stepPhysics(state, dt) {
       mirrored.vx = round4(velocity.x);
       mirrored.vy = round4(velocity.y);
       mirrored.av = round4(body.getAngularVelocity());
+      if (record.touchedIds && record.touchedIds.has(mirrored.id)) mirrored.touched = true;
     }
   }
   const impacts = entry.impacts;

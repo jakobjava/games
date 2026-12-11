@@ -4,9 +4,16 @@
 
 import { clamp } from '../../../src/engine/math.js';
 import { alpha, colorFor, playerColor, shade, tint } from '../../../src/gfx/palette.js';
-import { objectByCode, rotatedPoints } from '../objects.js';
-import { HEIGHT, PLATFORM_METRES, RAIL_Y } from './layout.js';
+import {
+  objectBottomOffset, objectByCode, rotatedPoints,
+} from '../objects.js';
+import { HEIGHT, PLATFORM_METRES, RAIL_Y, parseLaneObjects } from './layout.js';
 import { drawJunkObject } from './objects-draw.js';
+
+// Smallest gap drawn between the held object and the highest packed
+// object. It only has to cover snapshot rounding and interpolation
+// lag; the simulation keeps the full clearance in steady state.
+const VISUAL_CLEARANCE_METRES = 0.18;
 
 /**
  * The crane cab size for a lane width.
@@ -52,6 +59,23 @@ export function drawPlatform(r, geom, opts) {
 }
 
 /**
+ * The screen y of the highest point among a lane's packed objects.
+ * @param {object} geom - The lane geometry.
+ * @param {object} lane - The view lane.
+ * @returns {number} The topmost screen y, or Infinity when lane is empty.
+ */
+function highestObjectScreenY(geom, lane) {
+  let topY = Infinity;
+  for (const entry of parseLaneObjects(lane.objs)) {
+    for (const [pointX, pointY] of rotatedPoints(entry.def, entry.angle)) {
+      const screenY = geom.groundY - (entry.y + pointY) * geom.scale;
+      if (screenY < topY) topY = screenY;
+    }
+  }
+  return topY;
+}
+
+/**
  * Draw a lane's gantry rail, moving cab with its operator avatar, the
  * cable and claw, and the held object hanging from the claw.
  * @param {object} r - The renderer drawing kit.
@@ -84,7 +108,20 @@ export function drawCrane(r, geom, lane, ctx, player, isLocal) {
     geom.laneX + 14,
     geom.laneX + geom.laneWidth - 14,
   );
-  const heldCentreY = geom.groundY - (lane.cy || 0) * geom.scale;
+  let heldCentreY = geom.groundY - (lane.cy || 0) * geom.scale;
+
+  // Visual safety floor: snapshots are interpolated, and a body that
+  // bounced up between two of them could otherwise meet the held
+  // object mid-interpolation. Never draw the held object (or the
+  // empty claw, whose arms hang a few pixels below its centre)
+  // closer than a small visual clearance to the highest object.
+  const highestY = highestObjectScreenY(geom, lane);
+  if (Number.isFinite(highestY)) {
+    const reachPx = heldDef
+      ? (objectBottomOffset(heldDef, heldAngle) + VISUAL_CLEARANCE_METRES) * geom.scale
+      : 12;
+    heldCentreY = Math.min(heldCentreY, highestY - reachPx);
+  }
 
   let gripX = screenX;
   let gripY = heldCentreY;

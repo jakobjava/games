@@ -2,6 +2,18 @@
 // centred on their own origin. Easy shapes are weighted more heavily than
 // the awkward ones in the shared drop sequence.
 
+// Clear vertical gap the crane steers for between the bottom of the
+// held object and the highest point of any object already in the
+// lane. It exceeds the largest reach increase from one 45-degree
+// rotation step, so turning the held object never dips it into the
+// tower while the crane reels up.
+export const CRANE_CLEARANCE_METRES = 1.1;
+
+// Hard floor gap: the held object's bottom is never left closer than
+// this to any object, even for a tick or two while the crane is
+// reeling up to the full clearance above.
+export const CRANE_MIN_CLEARANCE_METRES = 0.06;
+
 /**
  * Build the four corners of a box, counter-clockwise from bottom left.
  * @param {number} width - The box width in metres.
@@ -177,6 +189,22 @@ export function objectTopOffset(def, angle) {
     if (point[1] > top) top = point[1];
   }
   return top === -Infinity ? 0 : top;
+}
+
+/**
+ * How far the object's bottom reaches below its centre at an angle.
+ * @param {object} def - The object definition.
+ * @param {number} angle - The rotation in radians.
+ * @returns {number} The bottom offset in metres.
+ */
+export function objectBottomOffset(def, angle) {
+  if (!def) return 0;
+  if (def.shape === 'circle') return def.radius;
+  let bottom = Infinity;
+  for (const point of rotatedPoints(def, angle)) {
+    if (point[1] < bottom) bottom = point[1];
+  }
+  return bottom === Infinity ? 0 : -bottom;
 }
 
 /**

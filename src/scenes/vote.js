@@ -4,12 +4,13 @@ import { palette } from '../gfx/palette.js';
 import { createLoop } from '../engine/loop.js';
 import { clamp } from '../engine/math.js';
 import { sfx } from '../audio/sfx.js';
+import { drawThumbCropped, getThumbCanvas } from '../lobby/thumbs.js';
 
 const VOTE_SECONDS = 10;
 const CARD_WIDTH = 520;
-const CARD_HEIGHT = 470;
+const CARD_HEIGHT = 560;
 const CARD_GAP = 40;
-const CARD_Y = 310;
+const CARD_Y = 292;
 
 let activeSession = null;
 
@@ -144,7 +145,8 @@ function castVote(session, index) {
 }
 
 /**
- * Draw one game card with badges and voter avatar chips.
+ * Draw one game card: the game's thumbnail on top, then title, tagline,
+ * badges and voter avatar chips.
  * @param {object} r - The renderer.
  * @param {object} session - The vote session.
  * @param {object} entry - Game metadata.
@@ -155,24 +157,49 @@ function castVote(session, index) {
 function drawCard(r, session, entry, rect, index) {
   const selected = session.myVote === entry.id;
   const hovered = session.hoverIndex === index;
+  const lift = selected || hovered ? -6 : 0;
+  const top = rect.y + lift;
   const centreX = rect.x + rect.width / 2;
-  r.shape.roundRect(rect.x, rect.y, rect.width, rect.height, 16, {
+  r.shape.roundRect(rect.x, top, rect.width, rect.height, 16, {
     fill: selected || hovered ? palette.surface2 : palette.surface,
     outline: null, width: 0,
   });
   if (selected) {
-    r.shape.roundRect(rect.x, rect.y, rect.width, 14, 7, {
-      fill: palette.accent, outline: null, width: 0,
+    r.shape.roundRect(rect.x, top, rect.width, rect.height, 16, {
+      fill: null, outline: palette.accent, width: 6,
     });
   }
-  r.text(entry.title || entry.id, centreX, rect.y + 58, {
-    font: 'display', size: 46, weight: 700, align: 'center', baseline: 'top',
+  const thumbX = rect.x + 24;
+  const thumbY = top + 20;
+  const thumbWidth = rect.width - 48;
+  const thumbHeight = 200;
+  const thumbCanvas = session.thumbCanvases ? session.thumbCanvases.get(entry.id) : null;
+  if (thumbCanvas && session.thumbsReady && session.thumbsReady.has(entry.id)) {
+    drawThumbCropped(r, thumbCanvas, thumbX, thumbY, thumbWidth, thumbHeight);
+  } else {
+    r.shape.roundRect(thumbX, thumbY, thumbWidth, thumbHeight, 12, {
+      fill: palette.surface2, outline: palette.ink, width: 3,
+    });
+    const initial = String(entry.title || entry.id || '?').charAt(0).toUpperCase();
+    r.text(initial, centreX, thumbY + thumbHeight / 2, {
+      font: 'display', size: 84, weight: 700, align: 'center', baseline: 'middle',
+      color: palette.textMuted,
+    });
+  }
+  r.shape.circle(rect.x + 46, top + 46, 18, {
+    fill: palette.ink, outline: palette.accent, width: 3,
+  });
+  r.text(`${index + 1}`, rect.x + 46, top + 47, {
+    size: 22, weight: 800, align: 'center', baseline: 'middle', color: palette.accent,
+  });
+  r.text(entry.title || entry.id, centreX, top + 240, {
+    font: 'display', size: 44, weight: 700, align: 'center', baseline: 'top',
     color: palette.text, maxWidth: rect.width - 64,
   });
-  const lines = wrapLines(r, entry.tagline || '', rect.width - 80, 28);
+  const lines = wrapLines(r, entry.tagline || '', rect.width - 80, 27);
   lines.forEach((line, lineIndex) => {
-    r.text(line, centreX, rect.y + 132 + lineIndex * 38, {
-      size: 28, align: 'center', baseline: 'top', color: palette.textMuted,
+    r.text(line, centreX, top + 302 + lineIndex * 36, {
+      size: 27, align: 'center', baseline: 'top', color: palette.textMuted,
       maxWidth: rect.width - 80,
     });
   });
@@ -183,16 +210,16 @@ function drawCard(r, session, entry, rect, index) {
   badgeX -= totalBadgeWidth / 2;
   badges.forEach((label, badgeIndex) => {
     const width = badgeWidths[badgeIndex];
-    r.shape.roundRect(badgeX, rect.y + 272, width, 40, 20, {
+    r.shape.roundRect(badgeX, top + 392, width, 40, 20, {
       fill: palette.surface2, outline: null, width: 0,
     });
-    r.text(label, badgeX + width / 2, rect.y + 292, {
+    r.text(label, badgeX + width / 2, top + 412, {
       size: 22, weight: 800, align: 'center', baseline: 'middle', color: palette.accent,
     });
     badgeX += width + 12;
   });
   const voters = session.participants.filter((p) => !p.isBot && session.votes[p.id] === entry.id);
-  const chipsY = rect.y + rect.height - 74;
+  const chipsY = top + rect.height - 86;
   if (voters.length > 0) {
     const startX = centreX - ((voters.length - 1) * 62) / 2;
     voters.forEach((player, voterIndex) => {
@@ -207,9 +234,6 @@ function drawCard(r, session, entry, rect, index) {
       size: 24, align: 'center', baseline: 'middle', color: palette.textMuted,
     });
   }
-  r.text(`${index + 1}`, rect.x + 34, rect.y + 34, {
-    size: 24, weight: 800, align: 'center', baseline: 'middle', color: palette.textMuted,
-  });
 }
 
 /**
@@ -285,6 +309,7 @@ export default {
       multiplier: params.multiplier || 1,
       duration: Number.isFinite(duration) && duration > 0 ? duration : VOTE_SECONDS,
       elapsed: 0, hoverIndex: -1,
+      thumbCanvases: new Map(), thumbsReady: new Set(),
       onDone: params.onDone, onVote: params.onVote, canvas: app.canvas,
       sharedOff: null, hostOff: null,
       renderer, loop: null, done: false, destroyed: false, started: false,
@@ -294,6 +319,19 @@ export default {
     // A dev hold (infinite duration) must not be clamped back to 10 s.
     if (duration === Infinity) session.duration = Infinity;
     activeSession = session;
+    // Load each option's cached thumbnail in the background; cards show
+    // a placeholder letter until the illustration is drawn.
+    for (const entry of options) {
+      try {
+        const record = getThumbCanvas(entry);
+        if (record) {
+          session.thumbCanvases.set(entry.id, record.canvas);
+          record.promise.then(() => {
+            if (!session.destroyed) session.thumbsReady.add(entry.id);
+          }).catch(() => { /* the fallback thumbnail is already drawn */ });
+        }
+      } catch { /* thumbnails are optional decoration */ }
+    }
 
     session.onMove = (event) => {
       if (session.destroyed || !event) return;

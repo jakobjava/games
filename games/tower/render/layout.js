@@ -17,6 +17,13 @@ const scrollById = new Map();
 const layoutById = new Map();
 let lastRenderTime = -Infinity;
 
+// The view chases a rising tower at a brisk but capped pace, and
+// settles back down only slowly after a topple, mirroring the crane.
+const SCROLL_RISE_SPEED = 4.5;
+const SCROLL_RISE_RATE = 5;
+const SCROLL_DESCEND_SPEED = 0.55;
+const SCROLL_DESCEND_RATE = 1.1;
+
 /**
  * The lane width and pixels-per-metre scale for a player count.
  * Fewer lanes are wider, and the scale grows with them (capped so a
@@ -57,20 +64,20 @@ export function parseLaneObjects(packed) {
 /**
  * The scroll target (metres hidden below the viewport) for a lane: zero
  * while the tower top and crane fit, then just enough that the highest
- * point sits about 82% of the way up the visible world.
+ * point sits about 82% of the way up the visible world. The crane (and
+ * the top of whatever it holds) anchors the view, so the lane follows
+ * the crane rather than only the resting tower.
  * @param {object} lane - The view lane.
  * @param {number} scale - Pixels per metre.
  * @returns {number} The target scroll in metres.
  */
 function scrollTargetFor(lane, scale) {
   const visible = (GROUND_Y - RAIL_Y - 34) / scale;
-  let topNeeded = Math.max(0, lane.top || 0, lane.h || 0);
+  let topNeeded = Math.max(0, lane.top || 0, lane.h || 0, lane.cy || 0);
   if (lane.held) {
     const def = objectByCode(lane.held.charAt(0));
     const steps = Number.parseInt(lane.held.slice(1), 10) || 0;
     if (def) topNeeded = Math.max(topNeeded, (lane.cy || 0) + objectTopOffset(def, (steps * Math.PI) / 4));
-  } else if (lane.cy) {
-    topNeeded = Math.max(topNeeded, lane.cy);
   }
   return topNeeded > visible * 0.82 ? topNeeded - visible * 0.82 : 0;
 }
@@ -102,8 +109,14 @@ export function laneGeometry(view, ctx, lane, index) {
   } else {
     const rawDt = ctx && Number.isFinite(ctx.dt) ? ctx.dt : 1 / 60;
     const dt = clamp(rawDt > 0 ? rawDt : 1 / 60, 0.001, 0.05);
-    const factor = 1 - Math.exp(-dt * 3.5);
-    scroll += (target - scroll) * factor;
+    // Ease toward the target, faster up than down and never faster
+    // than the speed caps, so a toppling tower or a bouncing object
+    // cannot jerk the lane view around.
+    const rising = target > scroll;
+    const rate = rising ? SCROLL_RISE_RATE : SCROLL_DESCEND_RATE;
+    const maxStep = (rising ? SCROLL_RISE_SPEED : SCROLL_DESCEND_SPEED) * dt;
+    const step = clamp((target - scroll) * (1 - Math.exp(-dt * rate)), -maxStep, maxStep);
+    scroll += step;
     if (Math.abs(target - scroll) < 0.02) scroll = target;
   }
   scrollById.set(lane.id, scroll);

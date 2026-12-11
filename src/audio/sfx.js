@@ -153,6 +153,38 @@ const DEFINITIONS = {
     tone({ type: 'triangle', freq: 392, freqEnd: 370, dur: 0.16, gain: 0.17 });
     tone({ type: 'triangle', freq: 329.63, freqEnd: 300, at: 0.14, dur: 0.2, gain: 0.17 }); return 0.34;
   },
+  // Prop sounds (see src/props/README.md). Short and soft like the rest;
+  // the repeating ones stay low, quiet and pitch-varied by the detune.
+  propLaunch({ tone }) {
+    tone({ type: 'triangle', freq: 280, freqEnd: 720, dur: 0.18, gain: 0.16, attack: 0.004 });
+    tone({ freq: 150, freqEnd: 320, dur: 0.16, gain: 0.09, attack: 0.004 }); return 0.2;
+  },
+  propTeleport({ tone, noise }) {
+    noise({ dur: 0.16, gain: 0.12, filterType: 'bandpass', filterFreq: 500, filterFreqEnd: 2200, q: 1.6 });
+    tone({ freq: 900, freqEnd: 1500, dur: 0.15, gain: 0.08, attack: 0.004 }); return 0.18;
+  },
+  propBoom({ tone, noise }) {
+    noise({ dur: 0.45, gain: 0.28, filterFreq: 1000, filterFreqEnd: 180 });
+    tone({ freq: 140, freqEnd: 42, dur: 0.42, gain: 0.28, attack: 0.003 });
+    tone({ type: 'triangle', freq: 260, freqEnd: 80, at: 0.02, dur: 0.25, gain: 0.1 }); return 0.48;
+  },
+  propCrack({ tone, noise }) {
+    for (const at of [0, 0.04, 0.09]) {
+      noise({ at, dur: 0.035, gain: 0.13, filterType: 'bandpass', filterFreq: 1300, q: 2.5, attack: 0.001 });
+    }
+    tone({ freq: 220, freqEnd: 85, dur: 0.14, gain: 0.16, attack: 0.002 }); return 0.2;
+  },
+  propClunk({ tone, noise }) {
+    noise({ dur: 0.04, gain: 0.12, filterType: 'bandpass', filterFreq: 900, q: 1.5, attack: 0.001 });
+    tone({ type: 'triangle', freq: 250, freqEnd: 130, dur: 0.11, gain: 0.16, attack: 0.002 }); return 0.13;
+  },
+  propBoing({ tone }) {
+    tone({ freq: 210, freqEnd: 520, dur: 0.16, gain: 0.17, attack: 0.003 });
+    tone({ type: 'triangle', freq: 320, freqEnd: 640, at: 0.03, dur: 0.14, gain: 0.07, attack: 0.003 }); return 0.19;
+  },
+  propFuse({ noise }) {
+    noise({ dur: 0.3, gain: 0.06, filterType: 'highpass', filterFreq: 2600, attack: 0.01 }); return 0.32;
+  },
 };
 
 function readStoredVolume(storage) {

@@ -2,9 +2,28 @@
 // tufts, pebbles, flowers, dune arcs, snow sparkles, occasional bushes
 // and the speckles or shine streaks clipped to the road surface.
 
+import { createRng } from '../../../src/engine/rng.js';
 import { palette, shade, tint } from '../../../src/gfx/palette.js';
 import { distanceToPolyline, nearestOnTrack } from '../track.js';
 import { ellipseShape, fillCircle, segmentLine } from './paint.js';
+
+const DECOR_CELL = 256;
+
+/**
+ * World-cell range overlapped by a tile grown by a margin, so items
+ * near an edge are generated (identically) for both neighbouring tiles.
+ * @param {object} tile - The tile rectangle.
+ * @param {number} margin - Extra world units around the tile.
+ * @returns {{x0: number, x1: number, y0: number, y1: number}} Cell range.
+ */
+function cellRange(tile, margin) {
+  return {
+    x0: Math.floor((tile.x - margin) / DECOR_CELL),
+    x1: Math.floor((tile.x + tile.w + margin) / DECOR_CELL),
+    y0: Math.floor((tile.y - margin) / DECOR_CELL),
+    y1: Math.floor((tile.y + tile.h + margin) / DECOR_CELL),
+  };
+}
 
 /**
  * Whether a point sits within the tile rectangle grown by a margin.
@@ -92,14 +111,43 @@ function drawBush(ctx, track, x, y, rng) {
  * @param {object} track - The runtime track.
  * @param {object} theme - The track theme.
  * @param {object} tile - The tile rectangle.
- * @param {object} rng - The seeded decoration rng.
  * @returns {void}
  */
-export function drawDecor(ctx, track, theme, tile, rng) {
-  const attempts = 62;
+export function drawDecor(ctx, track, theme, tile) {
+  // Items come from world cells seeded by cell coordinates, never from
+  // the tile being painted, so an item crossing a tile boundary is
+  // generated (and clipped) identically by both neighbouring tiles.
+  const cells = cellRange(tile, 110);
+  for (let cellY = cells.y0; cellY <= cells.y1; cellY += 1) {
+    for (let cellX = cells.x0; cellX <= cells.x1; cellX += 1) {
+      drawDecorCell(ctx, track, theme, cellX, cellY);
+    }
+  }
+  const bushCells = cellRange(tile, 90);
+  for (let cellY = bushCells.y0; cellY <= bushCells.y1; cellY += 1) {
+    for (let cellX = bushCells.x0; cellX <= bushCells.x1; cellX += 1) {
+      drawBushCell(ctx, track, cellX, cellY);
+    }
+  }
+}
+
+/**
+ * The decor items of one world cell, drawn when they fall near a tile.
+ * @param {object} ctx - The 2D context to draw with.
+ * @param {object} track - The runtime track.
+ * @param {object} theme - The track theme.
+ * @param {number} cellX - Cell column.
+ * @param {number} cellY - Cell row.
+ * @returns {void}
+ */
+function drawDecorCell(ctx, track, theme, cellX, cellY) {
+  const rng = createRng(`${track.id}-decor-${cellX}-${cellY}`);
+  const originX = cellX * DECOR_CELL;
+  const originY = cellY * DECOR_CELL;
+  const attempts = 4;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const x = rng.range(tile.x, tile.x + tile.w);
-    const y = rng.range(tile.y, tile.y + tile.h);
+    const x = originX + rng.range(0, DECOR_CELL);
+    const y = originY + rng.range(0, DECOR_CELL);
     const near = nearestOnTrack(track, x, y);
     if (Math.abs(near.lateral) < near.w + 88) continue;
     let blocked = false;
@@ -160,38 +208,62 @@ export function drawDecor(ctx, track, theme, tile, rng) {
       ellipseShape(ctx, x, y, rng.range(14, 26), rng.range(8, 14), theme.groundLight, 0.5);
     }
   }
-  // A bush or mound now and then, only well clear of the road edge.
-  for (let attempt = 0; attempt < 12; attempt += 1) {
-    const x = rng.range(tile.x + 40, tile.x + tile.w - 40);
-    const y = rng.range(tile.y + 40, tile.y + tile.h - 40);
+}
+
+/**
+ * The bush of one world cell, when the cell rolls one and finds clear
+ * ground well away from the road edge.
+ * @param {object} ctx - The 2D context to draw with.
+ * @param {object} track - The runtime track.
+ * @param {number} cellX - Cell column.
+ * @param {number} cellY - Cell row.
+ * @returns {void}
+ */
+function drawBushCell(ctx, track, cellX, cellY) {
+  const rng = createRng(`${track.id}-bush-${cellX}-${cellY}`);
+  if (!rng.chance(0.16)) return;
+  const originX = cellX * DECOR_CELL;
+  const originY = cellY * DECOR_CELL;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const x = originX + rng.range(30, DECOR_CELL - 30);
+    const y = originY + rng.range(30, DECOR_CELL - 30);
     const near = nearestOnTrack(track, x, y);
     if (Math.abs(near.lateral) < near.w + 175) continue;
     drawBush(ctx, track, x, y, rng);
-    break;
+    return;
   }
 }
 
 /**
- * Speckles and shine streaks clipped to the road surface.
+ * Speckles and shine streaks clipped to the road surface. Like the
+ * decor, they come from world cells so a streak crossing a tile seam
+ * paints identically in both tiles.
  * @param {object} ctx - The 2D context to draw with.
  * @param {object} track - The runtime track.
  * @param {object} theme - The track theme.
  * @param {object} tile - The tile rectangle.
- * @param {object} rng - The seeded decoration rng.
  * @returns {void}
  */
-export function drawRoadTexture(ctx, track, theme, tile, rng) {
-  const attempts = track.roadSurface === 'ice' ? 30 : 52;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const x = rng.range(tile.x, tile.x + tile.w);
-    const y = rng.range(tile.y, tile.y + tile.h);
-    const near = nearestOnTrack(track, x, y);
-    if (Math.abs(near.lateral) > near.w - 14) continue;
-    if (track.roadSurface === 'ice') {
-      ellipseShape(ctx, x, y, rng.range(30, 72), rng.range(4, 9), palette.text, rng.range(0.12, 0.26), Math.atan2(near.ty, near.tx));
-    } else {
-      const fill = attempt % 2 === 0 ? theme.roadDark : theme.roadLight;
-      ellipseShape(ctx, x, y, rng.range(4, 10), rng.range(2, 5), fill, 0.22, Math.atan2(near.ty, near.tx));
+export function drawRoadTexture(ctx, track, theme, tile) {
+  const cells = cellRange(tile, 90);
+  const perCell = track.roadSurface === 'ice' ? 2 : 4;
+  for (let cellY = cells.y0; cellY <= cells.y1; cellY += 1) {
+    for (let cellX = cells.x0; cellX <= cells.x1; cellX += 1) {
+      const rng = createRng(`${track.id}-road-${cellX}-${cellY}`);
+      const originX = cellX * DECOR_CELL;
+      const originY = cellY * DECOR_CELL;
+      for (let attempt = 0; attempt < perCell; attempt += 1) {
+        const x = originX + rng.range(0, DECOR_CELL);
+        const y = originY + rng.range(0, DECOR_CELL);
+        const near = nearestOnTrack(track, x, y);
+        if (Math.abs(near.lateral) > near.w - 14) continue;
+        if (track.roadSurface === 'ice') {
+          ellipseShape(ctx, x, y, rng.range(30, 72), rng.range(4, 9), palette.text, rng.range(0.12, 0.26), Math.atan2(near.ty, near.tx));
+        } else {
+          const fill = attempt % 2 === 0 ? theme.roadDark : theme.roadLight;
+          ellipseShape(ctx, x, y, rng.range(4, 10), rng.range(2, 5), fill, 0.22, Math.atan2(near.ty, near.tx));
+        }
+      }
     }
   }
 }

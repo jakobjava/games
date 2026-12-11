@@ -212,9 +212,10 @@ test('the shared player exposes every sound by name', () => {
   assert.deepEqual([...sfx.names].sort(), [
     'bigHit', 'bounce', 'cheer', 'click', 'cup', 'emptyClick', 'footstep', 'go',
     'headshotConfirm', 'heartbeat', 'hit', 'hitConfirm', 'hover', 'knockout',
-    'koConfirm', 'lose', 'pickup', 'putt', 'reloadDone', 'reloadStart',
-    'shootBoomer', 'shootLongshot', 'shootPop', 'shootZapper', 'splash', 'tick',
-    'whoosh', 'win',
+    'koConfirm', 'lose', 'pickup', 'propBoing', 'propBoom', 'propClunk',
+    'propCrack', 'propFuse', 'propLaunch', 'propTeleport', 'putt', 'reloadDone',
+    'reloadStart', 'shootBoomer', 'shootLongshot', 'shootPop', 'shootZapper',
+    'splash', 'tick', 'whoosh', 'win',
   ]);
 });
 

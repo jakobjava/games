@@ -19,8 +19,9 @@ export const trackDefs = [
 ];
 export const tracks = trackDefs.map((def) => {
   const track = buildTrack(def);
-  // Raised sections (bridges, flyovers, crests) are visual only; the
-  // renderer reads them from here, the simulation ignores them.
+  // Raised sections (bridges, flyovers, crests) become level bands on
+  // the built track (see elevatedBands in track.js): the simulation
+  // keeps karts on different levels apart, the renderer layers them.
   track.elevated = (def.elevated || []).map((section) => ({ ...section }));
   return track;
 });

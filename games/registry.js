@@ -1,7 +1,7 @@
 // Games are loaded lazily. Lobby metadata lives here so the lobby never has
 // to load every game just to show its cards. tests/lobby.test.mjs checks that
 // it matches each game module.
-// Entry format: { id, title, tagline, modes, players, teams, roundSeconds, kind, dimension, settings, hidden?, load }
+// Entry format: { id, title, tagline, modes, players, teams, roundSeconds, kind, dimension, settings, hidden?, load, thumb }
 export const games = [
   {
     id: 'golf',
@@ -68,6 +68,7 @@ export const games = [
       }
     ],
     load: () => import('./golf/game.js'),
+    thumb: () => import('./golf/thumb.js'),
   },
   {
     id: 'brawl',
@@ -91,6 +92,7 @@ export const games = [
     ownTimer: true,
     settings: [],
     load: () => import('./brawl/game.js'),
+    thumb: () => import('./brawl/thumb.js'),
   },
   {
     id: 'blaster',
@@ -138,6 +140,7 @@ export const games = [
       }
     ],
     load: () => import('./blaster/game.js'),
+    thumb: () => import('./blaster/thumb.js'),
   },
   {
     id: 'racing',
@@ -216,6 +219,7 @@ export const games = [
       }
     ],
     load: () => import('./racing/game.js'),
+    thumb: () => import('./racing/thumb.js'),
   },
   {
     id: 'tower',
@@ -238,6 +242,7 @@ export const games = [
     dimension: '2d',
     settings: [],
     load: () => import('./tower/game.js'),
+    thumb: () => import('./tower/thumb.js'),
   },
   {
     id: 'fuse',
@@ -255,6 +260,7 @@ export const games = [
     dimension: '2d',
     settings: [],
     load: () => import('./fuse/game.js'),
+    thumb: () => import('./fuse/thumb.js'),
   },
   {
     id: 'tanks',
@@ -278,6 +284,55 @@ export const games = [
     ownTimer: true,
     settings: [],
     load: () => import('./tanks/game.js'),
+    thumb: () => import('./tanks/thumb.js'),
+  },
+  {
+    id: 'marble',
+    title: 'Marble Run',
+    tagline: 'Roll, bump and leap down a sky obstacle course.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 150,
+    kind: 'skill',
+    dimension: '3d',
+    settings: [
+      {
+        key: 'course',
+        label: 'Course',
+        default: 'random',
+        options: [
+          {
+            value: 'random',
+            label: 'Random'
+          },
+          {
+            value: 'candy-cliffs',
+            label: 'Candy Cliffs'
+          },
+          {
+            value: 'clockwork',
+            label: 'Clockwork'
+          },
+          {
+            value: 'sky-rails',
+            label: 'Sky Rails'
+          }
+        ]
+      }
+    ],
+    thumb: () => import('./marble/thumb.js'),
+    hidden: true,
+    load: () => import('./marble/game.js'),
   },
 ];
 
