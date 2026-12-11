@@ -78,11 +78,15 @@ Both humans and bots produce exactly this shape. `inputs` in `step()` is an obje
 ```js
 {
   move: { x, y },       // each -1..1, length at most 1 (WASD gives 8 directions)
-  aim: { x, y },        // world position of the mouse (logical 1920x1080 space)
-  down: { primary, secondary, jump, dash, ability, alt },    // held now
-  pressed: { primary, secondary, jump, dash, ability, alt }, // went down this tick
+  aim: { x, y },        // world position of the mouse (logical 1920x1080 space);
+                        // while the pointer is locked it keeps its last unlocked value
+  look: { yaw, pitch }, // first-person angles in radians; { yaw: 0, pitch: 0 } in 2D games
+  down: { primary, secondary, jump, dash, ability, alt, crouch, reload },    // held now
+  pressed: { primary, secondary, jump, dash, ability, alt, crouch, reload }, // went down this tick
 }
 ```
+
+`look` uses the 3D convention: yaw 0 looks down -Z and positive yaw turns left (counter-clockwise from above), pitch positive looks up and is clamped to ±(PI/2 - 0.01), and yaw wraps to (-PI, PI]. For a first-person `dimension: '3d'` game the framework creates input with `pointerLock: true`: clicking the canvas requests pointer lock, mouse movement then updates yaw and pitch at 0.0022 radians per pixel times the sensitivity (moving right decreases yaw; moving up increases pitch unless `invertY` is on), and Esc releases the lock in the browser. The input reader exposes `locked`, `onLockChange(fn)` (called with the new boolean; returns an unsubscribe function), `sensitivity` and `setSensitivity(v)` (default 1, stored in localStorage under `games.sensitivity`, invalid values ignored) and `invertY` and `setInvertY(v)`. `emptyInput`, `emptyRaw`, `rawToTickInput` and `sanitizeInput` complete and clamp `look` the same way, so bots and 2D games can ignore it.
 
 The `bot()` function returns the same shape. Keys it leaves out count as not pressed
 and zero movement.

@@ -1,4 +1,9 @@
-export const BUTTONS = ['primary', 'secondary', 'jump', 'dash', 'ability', 'alt'];
+import { clamp, wrapAngle } from './math.js';
+
+export const BUTTONS = ['primary', 'secondary', 'jump', 'dash', 'ability', 'alt', 'crouch', 'reload'];
+
+// Pitch stays just short of straight up and down, where yaw would flip.
+export const LOOK_PITCH_LIMIT = Math.PI / 2 - 0.01;
 
 function isObject(value) {
   return value !== null && typeof value === 'object';
@@ -17,6 +22,13 @@ function clampedMove(x, y) {
     return { x, y };
   }
   return { x: x / length, y: y / length };
+}
+
+function lookFrom(value) {
+  const source = isObject(value) ? value : {};
+  const yaw = wrapAngle(finiteOrZero(source.yaw));
+  const pitch = clamp(finiteOrZero(source.pitch), -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT);
+  return { yaw: yaw === 0 ? 0 : yaw, pitch: pitch === 0 ? 0 : pitch };
 }
 
 function vectorFrom(value, shouldClamp) {
@@ -47,12 +59,13 @@ function pressesFrom(source) {
 
 /**
  * Create a complete, empty player input.
- * @returns {{move: {x: number, y: number}, aim: {x: number, y: number}, down: object, pressed: object}} A fresh empty input.
+ * @returns {{move: {x: number, y: number}, aim: {x: number, y: number}, look: {yaw: number, pitch: number}, down: object, pressed: object}} A fresh empty input.
  */
 export function emptyInput() {
   return {
     move: { x: 0, y: 0 },
     aim: { x: 0, y: 0 },
+    look: { yaw: 0, pitch: 0 },
     down: buttonsFrom(null),
     pressed: buttonsFrom(null),
   };
@@ -72,12 +85,13 @@ export function moveFromKeys(keys = {}) {
 
 /**
  * Create the raw input state a client sends over the network.
- * @returns {{move: {x: number, y: number}, aim: {x: number, y: number}, buttons: object, presses: object}} A fresh empty raw state.
+ * @returns {{move: {x: number, y: number}, aim: {x: number, y: number}, look: {yaw: number, pitch: number}, buttons: object, presses: object}} A fresh empty raw state.
  */
 export function emptyRaw() {
   return {
     move: { x: 0, y: 0 },
     aim: { x: 0, y: 0 },
+    look: { yaw: 0, pitch: 0 },
     buttons: buttonsFrom(null),
     presses: pressesFrom(null),
   };
@@ -101,6 +115,7 @@ export function rawToTickInput(raw, lastPresses) {
     input: {
       move: vectorFrom(safeRaw.move, true),
       aim: vectorFrom(safeRaw.aim, false),
+      look: lookFrom(safeRaw.look),
       down: buttonsFrom(safeRaw.buttons),
       pressed,
     },
@@ -118,6 +133,7 @@ export function sanitizeInput(input) {
   return {
     move: vectorFrom(safeInput.move, true),
     aim: vectorFrom(safeInput.aim, false),
+    look: lookFrom(safeInput.look),
     down: buttonsFrom(safeInput.down),
     pressed: buttonsFrom(safeInput.pressed),
   };

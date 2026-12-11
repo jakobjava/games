@@ -175,13 +175,16 @@ Every game uses the same fixed control scheme. Players learn it once.
 | Input | Keys | Typical use |
 |---|---|---|
 | `move` | WASD or arrow keys | movement, as a vector |
-| `aim` | mouse position (world coordinates) | aiming, looking |
+| `aim` | mouse position when not locked (world coordinates) | aiming, looking |
+| `look` | mouse while pointer locked | first-person yaw/pitch |
 | `primary` | left mouse button | attack, shoot, act |
 | `secondary` | right mouse button | block, alternate fire |
 | `jump` | Space | jump, the one-button action |
 | `dash` | Shift | dash, sprint |
 | `ability` | E | special ability, interact |
 | `alt` | Q | second ability |
+| `crouch` | Ctrl (left) or C | crouch, slide |
+| `reload` | R | reload |
 
 Tab shows the scoreboard, Esc opens the menu. Games never use other keys.
 
