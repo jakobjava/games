@@ -180,6 +180,18 @@ export const games = [
           {
             value: 'ice-rink',
             label: 'Ice Rink'
+          },
+          {
+            value: 'magma-canyon',
+            label: 'Magma Canyon'
+          },
+          {
+            value: 'city-night',
+            label: 'City Night GP'
+          },
+          {
+            value: 'frozen-summit',
+            label: 'Frozen Summit'
           }
         ]
       },

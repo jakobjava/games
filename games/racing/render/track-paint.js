@@ -194,6 +194,52 @@ function drawStartLine(ctx, extras) {
 }
 
 /**
+ * Raised segments drawn as layered road over whatever passes beneath:
+ * a soft shadow, parapet band, road surface and edge lines. This is
+ * what sells bridges, flyovers and crests over the flat ribbon.
+ * @param {object} ctx - The 2D context to draw with.
+ * @param {object} extras - The track extras.
+ * @param {object} theme - The track theme.
+ * @param {object} tile - The tile rectangle.
+ * @returns {void}
+ */
+function drawElevated(ctx, extras, theme, tile) {
+  for (const segment of extras.elevatedSegments || []) {
+    if (!nearTile(tile, segment.midX, segment.midY, 700)) continue;
+    const points = segment.points;
+    const last = points.length - 1;
+    // Ribbon polygon whose extra parapet width tapers to zero at the
+    // ends, so the raised stretch merges into the flat road like a
+    // ramp instead of ending in a hard cap mid-leg.
+    const ribbon = (pts, extra) => {
+      const side = (sign) => pts.map((point, index) => {
+        const endness = Math.min(index, last - index, 3) / 3;
+        const half = point.w + extra * endness;
+        return { x: point.x + point.nx * sign * half, y: point.y + point.ny * sign * half };
+      });
+      return [...side(1), ...side(-1).reverse()];
+    };
+    const shadowPoints = points.map((point) => ({
+      ...point, x: point.x + 14, y: point.y + 22,
+    }));
+    fillPoints(ctx, ribbon(shadowPoints, 34), palette.ink, 0.28);
+    fillPoints(ctx, ribbon(points, 30), theme.wallDark);
+    fillPoints(ctx, ribbon(points, 16), theme.wall);
+    fillPoints(ctx, ribbon(points, 0), theme.road);
+    const mid = points.slice(2, last - 1);
+    const edge = (side) => mid.map((point) => ({
+      x: point.x + point.nx * side * (point.w - 8),
+      y: point.y + point.ny * side * (point.w - 8),
+    }));
+    strokePoints(ctx, edge(1), 7, theme.edgeLine, { alpha: theme.edgeAlpha + 0.2 });
+    strokePoints(ctx, edge(-1), 7, theme.edgeLine, { alpha: theme.edgeAlpha + 0.2 });
+    strokePoints(ctx, mid.map((point) => ({ x: point.x, y: point.y })), 9, theme.center, {
+      alpha: theme.centerAlpha,
+    });
+  }
+}
+
+/**
  * Paint one tile rectangle of static track in world coordinates. The
  * caller sets the transform; this clips to the tile.
  * @param {object} ctx - The 2D context to draw with.
@@ -265,5 +311,6 @@ export function paintTrackTile(ctx, track, extras, tile) {
   drawShortcutEdges(ctx, extras);
   drawGateMarkers(ctx, extras);
   drawStartLine(ctx, extras);
+  drawElevated(ctx, extras, theme, tile);
   ctx.restore();
 }

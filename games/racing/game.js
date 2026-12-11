@@ -19,6 +19,9 @@ const SETTINGS = [
       { value: 'meadow-loop', label: 'Meadow Loop' },
       { value: 'dune-run', label: 'Dune Run' },
       { value: 'ice-rink', label: 'Ice Rink' },
+      { value: 'magma-canyon', label: 'Magma Canyon' },
+      { value: 'city-night', label: 'City Night GP' },
+      { value: 'frozen-summit', label: 'Frozen Summit' },
     ],
   },
   {
