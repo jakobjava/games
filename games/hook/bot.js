@@ -17,7 +17,7 @@ const SETTINGS = {
     topLine: false, runScale: 0.82, postReleaseTicks: 7,
   },
   normal: {
-    delayTicks: 15, releaseNoise: 10, hookDist: 675, pumpChance: 0.55,
+    delayTicks: 17, releaseNoise: 13, hookDist: 675, pumpChance: 0.55,
     topLine: false, runScale: 0.94, postReleaseTicks: 6,
   },
   hard: {
@@ -108,10 +108,15 @@ function scoreFlight(course, start, startTime, settings) {
   const line = settings.topLine ? null : 'main';
   let streakAnchor = -1;
   let streak = 0;
+  let prevX = flyer.x;
   for (let tick = 1; tick <= 105; tick += 1) {
     stepFlight(flyer, 1 / 60);
     applyBoosts(course, flyer, 1 / 60);
     const time = startTime + tick / 60;
+    if (prevX < course.finishX && flyer.x >= course.finishX) {
+      return { score: flyer.x + 1200, catchAnchor: -1 };
+    }
+    prevX = flyer.x;
     if (flyer.y > course.killY - 30) {
       return { score: flyer.x - 3200, catchAnchor: -1 };
     }
@@ -192,22 +197,53 @@ function planSwing(me, course, ctx, settings, memory) {
     stepSwing(sim, course, ctx.time + offset * ctx.dt, ctx.dt, pump ? 1 : 0);
   }
 
+  // Snapshots are stored every three ticks; find the one nearest a
+  // wanted offset, for the release-noise robustness check below.
+  const snapAt = (wanted) => {
+    let best = snapshots[0];
+    for (const candidate of snapshots) {
+      if (Math.abs(candidate.offset - wanted) < Math.abs(best.offset - wanted)) {
+        best = candidate;
+      }
+    }
+    return best;
+  };
+
   let bestOffset = 40;
   let bestScore = -Infinity;
   let bestCatch = -1;
   for (const snap of snapshots) {
     if (snap.offset < 6) continue;
     if (snap.angle < -0.95 || snap.angle > 1.3) continue;
-    if (snap.vx < 330) continue;
-    const outcome = scoreFlight(
-      course, snap, ctx.time + snap.offset * ctx.dt, settings,
-    );
+    // Score the release by its worst flight across the timing-noise
+    // window, not its perfect-timing flight: a release that only
+    // catches when timed to the tick is a fall waiting to happen on
+    // wide gaps. The centre flight still names the intended ring.
+    const noise = settings.releaseNoise;
+    const probes = [snapAt(snap.offset - noise), snap, snapAt(snap.offset + noise)];
+    let worst = Infinity;
+    let allCatch = true;
+    let centreCatch = -1;
+    let bad = false;
+    probes.forEach((probe, probeIndex) => {
+      const outcome = scoreFlight(
+        course, probe, ctx.time + probe.offset * ctx.dt, settings,
+      );
+      if (outcome.catchAnchor === me.anchor) bad = true;
+      if (outcome.catchAnchor < 0) allCatch = false;
+      if (probeIndex === 1) centreCatch = outcome.catchAnchor;
+      if (outcome.score < worst) worst = outcome.score;
+    });
     // Re-catching the ring just released from is never a plan.
-    if (outcome.catchAnchor === me.anchor) continue;
-    if (outcome.score > bestScore + 1) {
-      bestScore = outcome.score;
+    if (bad) continue;
+    // Charge the swing time against the score: a lofty late release
+    // that catches the same ring closer must beat the cycle time it
+    // spends getting there, or the planner picks slow swings.
+    const totalScore = worst - snap.offset * 4;
+    if (totalScore > bestScore + 1) {
+      bestScore = totalScore;
       bestOffset = snap.offset;
-      bestCatch = outcome.catchAnchor;
+      bestCatch = allCatch ? centreCatch : -1;
     }
   }
 
@@ -355,6 +391,25 @@ export function botInput(state, playerId, ctx) {
     target = findTarget(course, me.x, me.y, ctx.time, {
       line: settings.topLine ? null : 'main',
       maxDist: settings.hookDist,
+      exclude: occupied,
+    });
+  }
+  // Emergency grab: falling below the line with the planned ring
+  // still ahead but just out of hook distance, take the long rope
+  // (up to the human range) instead of the void.
+  if (target < 0 && me.vy > 250 && typeof intended === 'number'
+    && intended >= 0 && !occupied.includes(intended)) {
+    const dist = distToAnchor(course, intended, me.x, me.y, ctx.time);
+    const anchor = course.anchors[intended];
+    const pos = anchor ? anchorPosition(anchor, ctx.time) : null;
+    if (pos && pos.x >= me.x - 40 && dist >= MIN_ROPE && dist <= HOOK_RANGE) {
+      target = intended;
+    }
+  }
+  if (target < 0 && me.vy > 400) {
+    target = findTarget(course, me.x, me.y, ctx.time, {
+      line: settings.topLine ? null : 'main',
+      maxDist: HOOK_RANGE,
       exclude: occupied,
     });
   }

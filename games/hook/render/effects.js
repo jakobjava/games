@@ -1,11 +1,23 @@
-// Hook Rush placeholder event effects (part A): small bursts and soft
-// sounds for hooks, releases, steals, falls and finishes. Own routine
-// sounds play fully; other racers' play only when close to the camera
-// focus or for shared moments, per the style guide's sound policy.
+// Hook Rush event effects: particles, camera shake and sounds.
+// Sound policy (style guide): your own routine actions play full;
+// other racers' routine sounds play only when near the local racer,
+// much quieter, panned toward them, and throttled in total. Big
+// shared moments (steals involving you, finishes, the finale cues in
+// finale.js) play for everyone. Pose timestamps for stretch and
+// squash are noted in state.js.
 
+import { clamp } from '../../../src/engine/math.js';
 import { sfx } from '../../../src/audio/sfx.js';
 import { colorFor, palette } from '../../../src/gfx/palette.js';
 import { propEventFx } from '../../../src/gfx/props/index.js';
+import {
+  getLastView, noteBump, noteFinish, noteLand, noteRelease,
+} from './state.js';
+
+const NEAR_DIST = 1050;
+const OTHER_SOUND_GAP = 0.34;
+
+let lastOtherSoundAt = -99;
 
 /**
  * Participant info for a racer id.
@@ -56,16 +68,65 @@ function shakeBy(r, amount) {
 }
 
 /**
- * Whether a racer's routine sound should play for the local player:
- * always for the local racer, quietly for nobody else (shared moments
- * like steals and finishes are handled by their own cases below).
+ * The local racer's last rendered position, for distance checks.
  * @param {object} ctx - The render context.
- * @param {object} data - The event data with playerId.
- * @returns {boolean} True when the sound may play.
+ * @returns {?{x: number, y: number}} The local position, or null.
  */
-function ownSound(ctx, data) {
-  if (!ctx || !ctx.myId) return true;
-  return data.playerId === ctx.myId;
+function localPos(ctx) {
+  const view = getLastView();
+  if (!view || !ctx || !ctx.myId) return null;
+  const mine = (view.racers || []).find((racer) => racer.id === ctx.myId);
+  return mine ? { x: mine.x, y: mine.y } : null;
+}
+
+/**
+ * Whether an event point is near the local racer (or no local racer
+ * is known, in which case effects play quietly for all).
+ * @param {object} ctx - The render context.
+ * @param {object} data - The event data with x and y.
+ * @returns {boolean} True when near.
+ */
+function isNear(ctx, data) {
+  const mine = localPos(ctx);
+  if (!mine || typeof data.x !== 'number') return true;
+  return Math.hypot(data.x - mine.x, (data.y || mine.y) - mine.y) <= NEAR_DIST;
+}
+
+/**
+ * Stereo pan toward an event point from the local racer.
+ * @param {object} ctx - The render context.
+ * @param {object} data - The event data with x.
+ * @returns {number} Pan from -1 (left) to 1 (right).
+ */
+function panFor(ctx, data) {
+  const mine = localPos(ctx);
+  if (!mine || typeof data.x !== 'number') return 0;
+  return clamp((data.x - mine.x) / 900, -1, 1);
+}
+
+/**
+ * Play a routine sound under the near/throttle policy for other
+ * racers; the local racer's own sounds always play at full voice.
+ * @param {object} ctx - The render context.
+ * @param {object} data - The event data (playerId, x, y).
+ * @param {string} name - The sfx name.
+ * @param {object} [opts] - Volume and pitch options.
+ * @returns {void}
+ */
+function playRoutine(ctx, data, name, opts = {}) {
+  const now = ctx && typeof ctx.time === 'number' ? ctx.time : 0;
+  if (ctx && ctx.myId && data.playerId === ctx.myId) {
+    sfx.play(name, { ...opts, pan: 0 });
+    return;
+  }
+  if (!isNear(ctx, data)) return;
+  if (now - lastOtherSoundAt < OTHER_SOUND_GAP) return;
+  lastOtherSoundAt = now;
+  sfx.play(name, {
+    volume: (opts.volume ?? 1) * 0.35,
+    pitch: opts.pitch,
+    pan: panFor(ctx, data),
+  });
 }
 
 /**
@@ -78,18 +139,21 @@ function ownSound(ctx, data) {
 export function onHookEvent(r, event, ctx) {
   if (!r || !event || typeof event.type !== 'string') return;
   const data = event.data && typeof event.data === 'object' ? event.data : {};
-  const mine = ctx && data.playerId === ctx.myId;
-
-  if (['propHit', 'teleport', 'explode', 'switch', 'plate', 'gate', 'break', 'respawnProp', 'pickupReady', 'pedestalTaken', 'capture', 'spikeHit', 'pitFall'].includes(event.type)) {
+  const now = ctx && typeof ctx.time === 'number' ? ctx.time : 0;
+  const mine = Boolean(ctx && data.playerId === ctx.myId);
+  const near = mine || isNear(ctx, data);
+  const propTypes = [
+    'propHit', 'teleport', 'explode', 'switch', 'plate', 'gate', 'break',
+    'pickupReady', 'pedestalTaken', 'capture', 'spikeHit', 'pitFall',
+  ];
+  if (propTypes.includes(event.type)) {
     const sound = propEventFx(r, { type: event.type, ...data });
-    if (sound && ownSound(ctx, data)) {
-      sfx.play(sound, { volume: mine ? 0.8 : 0.35 });
-    }
+    if (sound) playRoutine(ctx, data, sound, { volume: 0.8 });
     return;
   }
 
   switch (event.type) {
-    case 'hook': {
+    case 'hook':
       burstAt(r, data.anchorX, data.anchorY, {
         count: 6,
         colors: [palette.accent, palette.text],
@@ -98,90 +162,124 @@ export function onHookEvent(r, event, ctx) {
         size: [3, 6],
         life: [0.2, 0.35],
       });
-      if (mine) sfx.play('putt', { volume: 0.5, pitch: 1.3 });
+      playRoutine(ctx, data, 'tick', { volume: 0.32, pitch: 1.25 });
       break;
-    }
     case 'release': {
-      if (mine) sfx.play('whoosh', { volume: 0.55 });
-      burstAt(r, data.x, data.y, {
-        count: 5,
-        colors: [colorOf(ctx, data.playerId), palette.text],
-        speed: [60, 160],
-        size: [3, 6],
-        life: [0.2, 0.4],
+      if (data.playerId) noteRelease(data.playerId, now);
+      const speed = Math.hypot(data.vx || 0, data.vy || 0);
+      playRoutine(ctx, data, 'whoosh', {
+        volume: clamp(0.3 + speed / 2400, 0.3, 0.6),
+        pitch: clamp(0.85 + speed / 1800, 0.85, 1.4),
       });
+      if (near) {
+        burstAt(r, data.x, data.y, {
+          count: 6,
+          colors: [colorOf(ctx, data.playerId), palette.text],
+          speed: [70, 180],
+          size: [3, 6],
+          life: [0.2, 0.4],
+          direction: Math.atan2(data.vy || 0, data.vx || 0) + Math.PI,
+          spread: 0.8,
+        });
+      }
       break;
     }
     case 'steal':
-      burstAt(r, data.x, data.y, {
-        count: 14,
-        colors: [palette.accent, palette.text, colorOf(ctx, data.playerId)],
-        shape: 'star',
-        speed: [160, 360],
-        size: [4, 8],
-        life: [0.3, 0.55],
-      });
-      sfx.play(mine ? 'bigHit' : 'hit', { volume: mine ? 0.7 : 0.3, pitch: 1.1 });
-      shakeBy(r, mine ? 0.18 : 0.08);
+      if (data.victimId) noteBump(data.victimId, now);
+      if (data.playerId) noteBump(data.playerId, now);
+      if (near) {
+        burstAt(r, data.x, data.y, {
+          count: 14,
+          colors: [palette.accent, palette.text, colorOf(ctx, data.playerId)],
+          shape: 'star',
+          speed: [160, 360],
+          size: [4, 8],
+          life: [0.3, 0.55],
+        });
+      }
+      if (mine || (ctx && data.victimId === ctx.myId)) {
+        sfx.play('bigHit', { volume: 0.65, pitch: 1.1, pan: panFor(ctx, data) });
+        shakeBy(r, 0.18);
+      } else {
+        playRoutine(ctx, data, 'hit', { volume: 0.5, pitch: 1.1 });
+      }
       break;
     case 'bump':
-      burstAt(r, data.x, data.y, {
-        count: 8,
-        colors: [palette.text, colorOf(ctx, data.playerId)],
-        shape: 'spark',
-        speed: [120, 300],
-        size: [3, 6],
-        life: [0.2, 0.4],
-      });
-      if (mine || data.otherId === (ctx && ctx.myId)) {
-        sfx.play('hit', { volume: 0.5 });
+      if (data.playerId) noteBump(data.playerId, now);
+      if (data.otherId) noteBump(data.otherId, now);
+      if (near) {
+        burstAt(r, data.x, data.y, {
+          count: 8,
+          colors: [palette.text, colorOf(ctx, data.playerId)],
+          shape: 'spark',
+          speed: [120, 300],
+          size: [3, 6],
+          life: [0.2, 0.4],
+        });
+      }
+      if (mine || (ctx && data.otherId === ctx.myId)) {
+        sfx.play('hit', { volume: 0.5, pan: panFor(ctx, data) });
         shakeBy(r, 0.12);
+      } else {
+        playRoutine(ctx, data, 'hit', { volume: 0.45 });
       }
       break;
     case 'land':
-      burstAt(r, data.x, data.y + 26, {
-        count: 6,
-        colors: [palette.textMuted, palette.text],
-        speed: [50, 140],
-        size: [3, 6],
-        life: [0.2, 0.35],
-      });
-      if (mine) sfx.play('putt', { volume: 0.35, pitch: 0.8 });
+      if (data.playerId) noteLand(data.playerId, now);
+      playRoutine(ctx, data, 'putt', { volume: 0.3, pitch: 0.8 });
+      if (near) {
+        burstAt(r, data.x, data.y + 26, {
+          count: 6,
+          colors: [palette.textMuted, palette.text],
+          speed: [50, 140],
+          size: [3, 6],
+          life: [0.2, 0.35],
+        });
+      }
       break;
     case 'fall':
-      burstAt(r, data.x, data.y, {
-        count: 12,
-        colors: [palette.water, palette.text],
-        speed: [120, 300],
-        size: [4, 8],
-        life: [0.3, 0.55],
-        direction: -Math.PI / 2,
-        spread: 1.4,
+      sfx.play('splash', {
+        volume: mine ? 0.65 : 0.22, pan: panFor(ctx, data),
       });
-      sfx.play('splash', { volume: mine ? 0.7 : 0.25 });
+      if (near) {
+        burstAt(r, data.x, data.y, {
+          count: 12,
+          colors: [palette.water, palette.text],
+          speed: [120, 300],
+          size: [4, 8],
+          life: [0.3, 0.55],
+          direction: -Math.PI / 2,
+          spread: 1.4,
+        });
+      }
       break;
     case 'checkpoint':
-      burstAt(r, data.x, data.y, {
-        count: 10,
-        colors: [palette.success, palette.accent],
-        shape: 'star',
-        speed: [100, 240],
-        size: [4, 7],
-        life: [0.3, 0.5],
-      });
-      if (mine) sfx.play('pickup', { volume: 0.5 });
+      playRoutine(ctx, data, 'pickup', { volume: 0.45 });
+      if (near) {
+        burstAt(r, data.x, data.y, {
+          count: 10,
+          colors: [palette.success, palette.accent],
+          shape: 'star',
+          speed: [100, 240],
+          size: [4, 7],
+          life: [0.3, 0.5],
+        });
+      }
       break;
     case 'respawn':
-      burstAt(r, data.x, data.y, {
-        count: 10,
-        colors: [palette.text, colorOf(ctx, data.playerId)],
-        speed: [80, 200],
-        size: [3, 7],
-        life: [0.25, 0.45],
-      });
-      if (mine) sfx.play('whoosh', { volume: 0.5, pitch: 1.25 });
+      playRoutine(ctx, data, 'whoosh', { volume: 0.4, pitch: 1.25 });
+      if (near) {
+        burstAt(r, data.x, data.y, {
+          count: 10,
+          colors: [palette.text, colorOf(ctx, data.playerId)],
+          speed: [80, 200],
+          size: [3, 7],
+          life: [0.25, 0.45],
+        });
+      }
       break;
     case 'finish':
+      noteFinish(now);
       burstAt(r, data.x, data.y, {
         count: 26,
         colors: [palette.accent, palette.success, palette.text, colorOf(ctx, data.playerId)],
@@ -191,11 +289,11 @@ export function onHookEvent(r, event, ctx) {
         life: [0.45, 0.8],
         gravity: 420,
       });
-      sfx.play(data.place === 1 ? 'win' : 'cheer', { volume: 0.75 });
-      shakeBy(r, 0.2);
+      sfx.play(data.place === 1 && mine ? 'win' : 'cheer', { volume: 0.7, pan: 0 });
+      shakeBy(r, 0.16);
       break;
     case 'settle':
-      shakeBy(r, 0.15);
+      shakeBy(r, 0.12);
       break;
     default:
       break;

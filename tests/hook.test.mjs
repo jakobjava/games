@@ -6,6 +6,8 @@ import { anchorPosition, courseIds, getCourse } from '../games/hook/courses.js';
 import {
   GRAVITY, MIN_ROPE, findTarget, stepFlight, stepRacerMovement, stepSwing,
 } from '../games/hook/physics.js';
+import { renderHook } from '../games/hook/render/draw.js';
+import { onHookEvent } from '../games/hook/render/effects.js';
 
 const DT = 1 / 60;
 
@@ -484,6 +486,73 @@ test('predictSelf matches the host step for swing, release and flight', () => {
       assert.equal(Math.round(clone.anchor), live.anchor, 'anchor should predict too');
     }
   }
+});
+
+test('render and event effects run through race, settle and reveal', () => {
+  const calls = { shape: 0, avatar: 0, burst: 0 };
+  const ctx2d = new Proxy({}, {
+    get(obj, prop) {
+      if (prop in obj) return obj[prop];
+      return () => undefined;
+    },
+    set(obj, prop, value) { obj[prop] = value; return true; },
+  });
+  const shape = new Proxy({}, {
+    get(obj, prop) {
+      if (prop in obj) return obj[prop];
+      return () => { calls.shape += 1; };
+    },
+  });
+  const youMarker = () => {};
+  youMarker.ground = () => {};
+  youMarker.top = () => {};
+  const r = {
+    ctx: ctx2d,
+    view: { x: 0, y: 0, w: 1920, h: 1080 },
+    shape,
+    text: Object.assign(() => {}, { measure: () => ({ width: 120 }) }),
+    avatar: () => { calls.avatar += 1; },
+    shadow: () => {},
+    youMarker,
+    particles: { burst: () => { calls.burst += 1; } },
+    camera: {
+      setMode: () => {}, setBounds: () => {}, follow: () => {}, shake: () => {},
+      x: 0, y: 0, viewWidth: 1920, viewHeight: 1080,
+    },
+    screenSpace: (fn) => fn(r.view),
+    afterEffects: (fn) => fn(),
+  };
+  const players = [
+    { id: 'p1', name: 'A', slot: 0, team: null, isBot: true, difficulty: 'hard' },
+    { id: 'p2', name: 'B', slot: 1, team: null, isBot: true, difficulty: 'normal' },
+    { id: 'p3', name: 'C', slot: 2, team: null, isBot: true, difficulty: 'easy' },
+    { id: 'p4', name: 'D', slot: 3, team: null, isBot: true, difficulty: 'hard' },
+  ];
+  const sim = createSimulation(hook, {
+    players, teams: [], mode: 'ffa', seed: 7, settings: { course: 'neon' },
+  });
+  const events = [];
+  for (let tick = 0; tick < 60 * 20; tick += 1) {
+    sim.step({});
+    events.push(...sim.drainEvents());
+  }
+  const rctx = {
+    time: sim.time, myId: 'p1', mode: 'ffa', players, dt: DT, input: null,
+  };
+  const view = sim.view();
+  renderHook(r, view, rctx);
+  for (const event of events) onHookEvent(r, event, rctx);
+  view.phase = 'settle';
+  view.finaleTime = 1.2;
+  renderHook(r, view, rctx);
+  view.phase = 'reveal';
+  view.finaleTime = 3.4;
+  renderHook(r, view, rctx);
+  view.finaleTime = 5.2;
+  renderHook(r, view, rctx);
+  assert.ok(calls.shape > 100, `expected a drawn scene, got ${calls.shape} shape calls`);
+  assert.ok(calls.avatar >= 4, `expected avatars drawn, got ${calls.avatar}`);
+  assert.ok(calls.burst > 0, 'expected event bursts');
 });
 
 /**

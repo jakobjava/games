@@ -1,15 +1,18 @@
-// Hook Rush placeholder renderer (part A): the course line, rings and
-// ropes, racers on the shared avatar, a follow camera with velocity
-// look-ahead, and a progress bar HUD. Part B replaces the look; the
-// camera and HUD contracts here stay.
+// Hook Rush frame assembly: follow camera (blending to the finish
+// line during the photo-finish finale), themed backdrop and finish
+// ribbon, island platforms, props, anchor rings and ropes, racers,
+// then the HUD or the finale overlay in screen space.
 
 import { clamp } from '../../../src/engine/math.js';
 import { alpha, colorFor, palette, shade, tint } from '../../../src/gfx/palette.js';
 import { applyPropsView, createProps, propsView } from '../../../src/props/index.js';
 import { drawProps } from '../../../src/gfx/props/index.js';
 import { anchorPosition, getCourse } from '../courses.js';
-import { RACER_RADIUS } from '../physics.js';
-import { ordinal } from '../results.js';
+import { drawBackdrop, drawFinishRibbon, skyColor } from './backdrop.js';
+import { drawRacers } from './racers.js';
+import { drawHud } from './hud.js';
+import { drawFinaleOverlay } from './finale.js';
+import { noteRenderView } from './state.js';
 
 const LOOK_AHEAD_SECONDS = 0.3;
 const LOOK_AHEAD_MAX = 220;
@@ -52,21 +55,26 @@ function visibleWorld(r) {
 
 /**
  * The static prop layout for a course, merged with this snapshot's
- * dynamic rows (spinner angles and pad flashes).
+ * dynamic rows (spinner angles), culled to the visible area.
  * @param {object} course - The course definition.
  * @param {object} view - The interpolated snapshot.
+ * @param {object} rect - The visible world rectangle.
  * @returns {Array<object>} Draw-ready props.
  */
-function propsForView(course, view) {
+function propsForView(course, view, rect) {
   if (cachedCourseId !== course.id || !cachedFullProps) {
     cachedCourseId = course.id;
     cachedFullProps = propsView(createProps(course.propDefs, { dimension: '2d' }), { full: true });
   }
-  return applyPropsView(cachedFullProps, view.props || []);
+  const merged = applyPropsView(cachedFullProps, view.props || []);
+  return merged.filter((prop) => (
+    prop.x >= rect.x - 340 && prop.x <= rect.x + rect.w + 340
+    && prop.y >= rect.y - 340 && prop.y <= rect.y + rect.h + 340
+  ));
 }
 
 /**
- * Whether a world rectangle overlaps the visible area (with margin).
+ * Whether a world point is inside the visible area (with margin).
  * @param {object} rect - The visible rectangle.
  * @param {number} x - The item x.
  * @param {number} y - The item y.
@@ -76,105 +84,6 @@ function propsForView(course, view) {
 function onScreen(rect, x, y, pad) {
   return x >= rect.x - pad && x <= rect.x + rect.w + pad
     && y >= rect.y - pad && y <= rect.y + rect.h + pad;
-}
-
-/**
- * Draw the sky band, the void floor and the finish ribbon.
- * @param {object} r - The renderer drawing kit.
- * @param {object} course - The course definition.
- * @param {object} rect - The visible world rectangle.
- * @returns {void}
- */
-function drawBackdrop(r, course, rect) {
-  const sky = course.theme === 'jungle'
-    ? tint(palette.water, 0.35)
-    : course.theme === 'neon' ? palette.night : tint(palette.surface2, 0.15);
-  r.shape.rect(rect.x, rect.y, rect.w, rect.h, { fill: sky, outline: null, width: 0 });
-  const floorY = course.killY + 40;
-  if (floorY > rect.y && floorY < rect.y + rect.h + 200) {
-    const water = course.theme === 'jungle' ? palette.water : shade(palette.surface, 0.25);
-    r.shape.rect(rect.x, floorY, rect.w, rect.y + rect.h - floorY + 40, {
-      fill: water, outline: null, width: 0,
-    });
-  }
-  if (onScreen(rect, course.finishX, rect.y + rect.h / 2, 200)) {
-    r.shape.line([
-      { x: course.finishX, y: 40 },
-      { x: course.finishX, y: course.killY },
-    ], { outline: palette.accent, width: 12 });
-    r.shape.line([
-      { x: course.finishX, y: 40 },
-      { x: course.finishX, y: course.killY },
-    ], { outline: palette.ink, width: 4 });
-  }
-}
-
-/**
- * Draw island platforms in view.
- * @param {object} r - The renderer drawing kit.
- * @param {object} course - The course definition.
- * @param {object} rect - The visible world rectangle.
- * @returns {void}
- */
-function drawPlatforms(r, course, rect) {
-  for (const platform of course.platforms) {
-    const cx = platform.x + platform.w / 2;
-    if (!onScreen(rect, cx, platform.y, platform.w / 2 + 80)) continue;
-    const top = platform.kind === 'finish'
-      ? palette.accent
-      : course.theme === 'jungle' ? palette.grass : palette.stone;
-    r.shape.roundRect(platform.x, platform.y, platform.w, platform.h, 12, {
-      fill: top, outline: palette.ink, width: 4,
-    });
-    r.shape.roundRect(platform.x, platform.y + platform.h - 10, platform.w, 12, 6, {
-      fill: shade(top, 0.25), outline: null, width: 0,
-    });
-  }
-}
-
-/**
- * Draw anchor rings: plain rings, accent-lit when targeted, with the
- * ropes of swinging racers drawn toward them.
- * @param {object} r - The renderer drawing kit.
- * @param {object} course - The course definition.
- * @param {object} view - The interpolated snapshot.
- * @param {object} rect - The visible world rectangle.
- * @param {number} now - The render time in seconds.
- * @returns {void}
- */
-function drawAnchors(r, course, view, rect, now) {
-  const time = typeof view.time === 'number' ? view.time : 0;
-  const lit = new Set();
-  for (const racer of view.racers || []) {
-    if (typeof racer.tgt === 'number' && racer.tgt >= 0) lit.add(racer.tgt);
-    if (typeof racer.a === 'number' && racer.a >= 0) lit.add(Math.round(racer.a));
-  }
-  for (let index = 0; index < course.anchors.length; index += 1) {
-    const pos = anchorPosition(course.anchors[index], time);
-    if (!onScreen(rect, pos.x, pos.y, 140)) continue;
-    const isLit = lit.has(index);
-    const pulse = isLit ? 1 + Math.sin(now * 6) * 0.06 : 1;
-    const radius = (course.anchors[index].line === 'top' ? 30 : 26) * pulse;
-    r.shape.circle(pos.x, pos.y, radius, {
-      fill: alpha(palette.surface2, 0.9),
-      outline: isLit ? palette.accent : palette.ink,
-      width: isLit ? 7 : 5,
-    });
-    r.shape.circle(pos.x, pos.y, radius * 0.42, {
-      fill: isLit ? palette.accent : palette.textMuted,
-      outline: palette.ink, width: 3,
-    });
-  }
-  for (const racer of view.racers || []) {
-    if ((racer.wait || 0) > 0) continue;
-    const anchorIndex = Math.round(typeof racer.a === 'number' ? racer.a : -1);
-    if (anchorIndex < 0 || !course.anchors[anchorIndex]) continue;
-    const pos = anchorPosition(course.anchors[anchorIndex], time);
-    r.shape.line([
-      { x: pos.x, y: pos.y },
-      { x: racer.x, y: racer.y },
-    ], { outline: palette.ink, width: 5 });
-  }
 }
 
 /**
@@ -189,146 +98,206 @@ function infoOf(ctx, id) {
 }
 
 /**
- * Draw every racer with the shared avatar and the you marker.
+ * Draw island platforms in view: themed tops, floating undersides,
+ * checkpoint flags and the finish platform's checker front.
  * @param {object} r - The renderer drawing kit.
- * @param {object} view - The interpolated snapshot.
- * @param {object} ctx - The render context.
+ * @param {object} course - The course definition.
+ * @param {object} rect - The visible world rectangle.
  * @param {number} now - The render time in seconds.
  * @returns {void}
  */
-function drawRacers(r, view, ctx, now) {
-  const racers = (view.racers || []).slice().sort((a, b) => {
-    const aMine = ctx && a.id === ctx.myId ? 1 : 0;
-    const bMine = ctx && b.id === ctx.myId ? 1 : 0;
-    return aMine - bMine;
-  });
-  let markerTop = null;
-  for (const racer of racers) {
-    if ((racer.wait || 0) > 0) continue;
-    const info = infoOf(ctx, racer.id);
-    const feetY = racer.y + RACER_RADIUS;
-    r.shadow(racer.x, feetY + 8, 36, { alpha: 0.22 });
-    const isMine = Boolean(ctx && racer.id === ctx.myId);
-    if (isMine && r.youMarker && typeof r.youMarker.ground === 'function') {
-      r.youMarker.ground(racer.x, feetY + 6, { scale: 1, time: now });
-    }
-    const speed = Math.hypot(racer.vx || 0, racer.vy || 0);
-    const swinging = Math.round(typeof racer.a === 'number' ? racer.a : -1) >= 0;
-    r.avatar(racer.x, feetY, {
-      player: { slot: info.slot, team: info.team },
-      mode: (ctx && ctx.mode) || 'ffa',
-      facing: typeof racer.facing === 'number' ? racer.facing : 0,
-      expression: racer.fin ? 'happy' : swinging ? 'determined' : 'normal',
-      scale: 1,
-      squash: speed > 720 ? -0.16 : 0,
-      tilt: swinging ? clamp((racer.facing || 0) * 0.08, -0.3, 0.3) : 0,
-      time: now,
+function drawPlatforms(r, course, rect, now) {
+  for (const platform of course.platforms) {
+    const cx = platform.x + platform.w / 2;
+    if (!onScreen(rect, cx, platform.y, platform.w / 2 + 90)) continue;
+    const isFinish = platform.kind === 'finish';
+    const top = isFinish ? palette.accent
+      : course.theme === 'jungle' ? palette.grass
+        : course.theme === 'neon' ? shade(palette.stone, 0.18) : tint(palette.stone, 0.08);
+    // Floating underside cone.
+    r.shape.polygon([
+      { x: platform.x + 14, y: platform.y + platform.h - 4 },
+      { x: platform.x + platform.w - 14, y: platform.y + platform.h - 4 },
+      { x: cx, y: platform.y + platform.h + 38 },
+    ], { fill: shade(top, 0.42), outline: null, width: 0 });
+    r.shape.roundRect(platform.x, platform.y, platform.w, platform.h, 12, {
+      fill: shade(top, 0.22), outline: palette.ink, width: 4,
     });
-    // A small hook hand toward the rope while swinging.
-    if (swinging) {
-      const handX = racer.x + Math.cos(racer.facing || 0) * 30;
-      const handY = racer.y - 8 + Math.sin(racer.facing || 0) * 30;
-      r.shape.circle(handX, handY, 9, {
-        fill: colorFor(info, (ctx && ctx.mode) || 'ffa'),
-        outline: palette.ink, width: 3,
-      });
+    r.shape.roundRect(platform.x + 3, platform.y + 3, platform.w - 6, 15, 7, {
+      fill: top, outline: null, width: 0,
+    });
+    if (course.theme === 'neon' && !isFinish) {
+      r.shape.line([
+        { x: platform.x + 8, y: platform.y + 4 },
+        { x: platform.x + platform.w - 8, y: platform.y + 4 },
+      ], { outline: alpha(palette.p6, 0.85), width: 3 });
     }
-    if (isMine) markerTop = { x: racer.x, y: feetY };
-  }
-  if (markerTop && r.youMarker && typeof r.youMarker.top === 'function') {
-    const drawTop = () => r.youMarker.top(markerTop.x, markerTop.y + 10, { scale: 0.85, time: now });
-    if (typeof r.afterEffects === 'function') r.afterEffects(drawTop);
-    else drawTop();
+    if (isFinish) {
+      for (let x = platform.x + 6, col = 0; x < platform.x + platform.w - 16; x += 24, col += 1) {
+        r.shape.rect(x, platform.y + platform.h - 15, 22, 13, {
+          fill: col % 2 === 0 ? palette.accent : palette.ink, outline: null, width: 0, alpha: 0.9,
+        });
+      }
+    }
+    if (platform.kind === 'checkpoint' || platform.kind === 'start') {
+      const poleX = platform.x + platform.w - 24;
+      const wave = Math.sin(now * 4 + platform.x * 0.01) * 4;
+      r.shape.line([
+        { x: poleX, y: platform.y + 2 },
+        { x: poleX, y: platform.y - 82 },
+      ], { outline: palette.ink, width: 4 });
+      r.shape.polygon([
+        { x: poleX, y: platform.y - 82 },
+        { x: poleX + 34, y: platform.y - 68 + wave },
+        { x: poleX, y: platform.y - 54 },
+      ], { fill: palette.accent, outline: palette.ink, width: 3 });
+    }
   }
 }
 
 /**
- * Format seconds left as m:ss.
- * @param {number} seconds - Seconds left.
- * @returns {string} The clock text.
- */
-function formatClock(seconds) {
-  const whole = Math.max(0, Math.ceil(seconds || 0));
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
-}
-
-/**
- * Draw the screen-space HUD: progress bar with every racer, the clock,
- * the local place and a respawn or finale note.
+ * Draw anchor rings (lit when targeted, tinted by their occupant,
+ * with a path hint for moving rings) and the swinging racers' ropes.
  * @param {object} r - The renderer drawing kit.
+ * @param {object} course - The course definition.
  * @param {object} view - The interpolated snapshot.
  * @param {object} ctx - The render context.
- * @param {object} course - The course definition.
+ * @param {object} rect - The visible world rectangle.
  * @param {object} focus - The focus racer, or null.
+ * @param {number} now - The render time in seconds.
  * @returns {void}
  */
-function drawHud(r, view, ctx, course, focus) {
-  const draw = () => {
-    const rect = r.view && Number.isFinite(r.view.x)
-      ? r.view : { x: 0, y: 0, w: 1920, h: 1080 };
-    const barW = clamp(rect.w * 0.42, 520, 900);
-    const barX = rect.x + rect.w / 2 - barW / 2;
-    const barY = rect.y + 30;
-    r.shape.roundRect(barX - 12, barY - 10, barW + 24, 64, 16, {
-      fill: alpha(palette.surface, 0.88), outline: null, width: 0,
-    });
-    r.shape.roundRect(barX, barY + 18, barW, 16, 8, {
-      fill: palette.void, outline: null, width: 0,
-    });
-    const fracOf = (x) => clamp((x || 0) / course.finishX, 0, 1);
-    r.shape.roundRect(barX, barY + 18, Math.max(0, barW * fracOf(focus && focus.prog)), 16, 8, {
-      fill: palette.accent, outline: null, width: 0,
-    });
-    for (const gateX of course.gates) {
-      const gx = barX + barW * fracOf(gateX);
+function drawAnchors(r, course, view, ctx, rect, focus, now) {
+  const time = typeof view.time === 'number' ? view.time : 0;
+  const sky = skyColor(course.theme);
+  const mode = (ctx && ctx.mode) || 'ffa';
+  const lit = new Set();
+  const occupant = new Map();
+  for (const racer of view.racers || []) {
+    if (typeof racer.tgt === 'number' && racer.tgt >= 0) lit.add(racer.tgt);
+    const anchorIndex = Math.round(typeof racer.a === 'number' ? racer.a : -1);
+    if (anchorIndex >= 0) {
+      lit.add(anchorIndex);
+      occupant.set(anchorIndex, racer);
+    }
+  }
+  const focusTarget = focus && typeof focus.tgt === 'number' ? focus.tgt : -1;
+
+  for (let index = 0; index < course.anchors.length; index += 1) {
+    const anchor = course.anchors[index];
+    const pos = anchorPosition(anchor, time);
+    if (!onScreen(rect, pos.x, pos.y, 180)) continue;
+    const radius = anchor.line === 'top' ? 30 : 26;
+
+    // Moving rings show their travel path and extremes.
+    if (anchor.motion) {
+      const dx = anchor.motion.dx || 0;
+      const dy = anchor.motion.dy || 0;
       r.shape.line([
-        { x: gx, y: barY + 14 },
-        { x: gx, y: barY + 38 },
-      ], { outline: palette.textMuted, width: 3, alpha: 0.8 });
+        { x: anchor.x - dx, y: anchor.y - dy },
+        { x: anchor.x + dx, y: anchor.y + dy },
+      ], { outline: alpha(palette.text, 0.35), width: 3 });
+      for (const sign of [-1, 1]) {
+        r.shape.circle(anchor.x + sign * dx, anchor.y + sign * dy, radius * 0.72, {
+          fill: null, outline: alpha(palette.textMuted, 0.5), width: 2,
+        });
+      }
     }
-    for (const racer of view.racers || []) {
-      const info = infoOf(ctx, racer.id);
-      const mx = barX + barW * fracOf(racer.prog);
-      const my = barY + 26;
-      const isMine = ctx && racer.id === ctx.myId;
-      r.shape.circle(mx, my, isMine ? 13 : 10, {
-        fill: colorFor(info, (ctx && ctx.mode) || 'ffa'),
-        outline: isMine ? palette.accent : palette.ink,
-        width: isMine ? 5 : 3,
+
+    // Support line up out of the ring.
+    const supportTop = Math.max(rect.y - 30, pos.y - radius - 150);
+    r.shape.line([
+      { x: pos.x, y: pos.y - radius + 4 },
+      { x: pos.x, y: supportTop },
+    ], { outline: palette.ink, width: 4, alpha: 0.45 });
+
+    const isFocus = index === focusTarget;
+    const holder = occupant.get(index);
+    if (isFocus) {
+      const pulse = 1 + Math.sin(now * 6) * 0.05;
+      r.shape.circle(pos.x, pos.y, (radius + 13) * pulse, {
+        fill: alpha(palette.accent, 0.2), outline: null, width: 0,
       });
     }
-    r.text(formatClock(view.timeLeft), rect.x + rect.w / 2, barY + 58, {
-      size: 26, weight: 800, align: 'center', baseline: 'middle', color: palette.text,
+    let outline = palette.ink;
+    let outlineWidth = 5;
+    if (holder) {
+      outline = colorFor(infoOf(ctx, holder.id), mode);
+      outlineWidth = 7;
+    } else if (isFocus || lit.has(index)) {
+      outline = palette.accent;
+      outlineWidth = isFocus ? 7 : 5;
+    }
+    r.shape.circle(pos.x, pos.y, radius, {
+      fill: shade(palette.surface2, 0.08), outline, width: outlineWidth,
     });
-    if (focus) {
-      const placeText = `${ordinal(focus.pos || 1)} of ${(view.racers || []).length}`;
-      r.text(placeText, rect.x + 96, rect.y + 64, {
-        size: 34, font: 'display', weight: 700, align: 'left', baseline: 'middle',
-        color: palette.text,
-        outline: { color: palette.ink, width: 5 },
+    r.shape.circle(pos.x, pos.y, radius * 0.52, {
+      fill: sky, outline: palette.ink, width: 3,
+    });
+    if (isFocus || lit.has(index)) {
+      r.shape.circle(pos.x, pos.y, radius * 0.3, {
+        fill: palette.accent, outline: palette.ink, width: 3,
       });
     }
-    if (focus && (focus.wait || 0) > 0) {
-      r.text('Back at your checkpoint in a moment', rect.x + rect.w / 2, rect.y + rect.h - 110, {
-        size: 30, weight: 800, align: 'center', baseline: 'middle',
-        color: palette.text,
-        outline: { color: palette.ink, width: 6 },
-      });
-    }
-    if (view.phase === 'settle' || view.phase === 'reveal') {
-      r.text('Photo finish', rect.x + rect.w / 2, rect.y + 190, {
-        size: 84, font: 'display', weight: 700, align: 'center', baseline: 'middle',
-        color: palette.accent,
-        outline: { color: palette.ink, width: 12 },
-      });
-    }
-  };
-  if (typeof r.screenSpace === 'function') r.screenSpace(draw);
-  else draw();
+  }
+
+  // Ropes: one clean ink line from ring to the racer's hook hand.
+  for (const racer of view.racers || []) {
+    if ((racer.wait || 0) > 0) continue;
+    const anchorIndex = Math.round(typeof racer.a === 'number' ? racer.a : -1);
+    if (anchorIndex < 0 || !course.anchors[anchorIndex]) continue;
+    const pos = anchorPosition(course.anchors[anchorIndex], time);
+    const ropeX = pos.x - racer.x;
+    const ropeY = pos.y - racer.y;
+    const ropeLen = Math.hypot(ropeX, ropeY) || 1;
+    const handX = racer.x + (ropeX / ropeLen) * 34;
+    const handY = racer.y - 14 + (ropeY / ropeLen) * 34;
+    r.shape.line([
+      { x: pos.x, y: pos.y },
+      { x: handX, y: handY },
+    ], { outline: palette.ink, width: 5, alpha: 0.95 });
+  }
 }
 
 /**
- * Draw one Hook Rush frame from the follow camera.
+ * The camera target: follow the focus racer with velocity lead, but
+ * blend to the finish line during the photo-finish finale.
+ * @param {object} view - The interpolated snapshot.
+ * @param {object} course - The course definition.
+ * @param {object} focus - The focus racer, or null.
+ * @returns {?{x: number, y: number}} The target point, or null.
+ */
+function cameraTarget(view, course, focus) {
+  if (!focus) return null;
+  let targetX = focus.x;
+  let targetY = focus.y;
+  const vx = focus.vx || 0;
+  const vy = focus.vy || 0;
+  const speed = Math.hypot(vx, vy);
+  if (speed > 40) {
+    const lead = Math.min(LOOK_AHEAD_MAX, speed * LOOK_AHEAD_SECONDS);
+    targetX += (vx / speed) * lead;
+    targetY += (vy / speed) * lead;
+  }
+  // Bias the view up so the ring being swung from (and the lit next
+  // ring) stays in frame instead of leaving at the top edge.
+  if (Math.round(typeof focus.a === 'number' ? focus.a : -1) >= 0) {
+    targetY -= 175;
+  } else if (typeof focus.tgt === 'number' && focus.tgt >= 0) {
+    targetY -= 85;
+  }
+  if (view.phase === 'settle' || view.phase === 'reveal') {
+    const t = typeof view.finaleTime === 'number' ? view.finaleTime : 0;
+    const raw = clamp((t - 0.1) / 0.8, 0, 1);
+    const blend = raw * raw * (3 - 2 * raw);
+    targetX = targetX * (1 - blend) + (course.finishX - 300) * blend;
+    targetY = targetY * (1 - blend) + 620 * blend;
+  }
+  return { x: targetX, y: targetY };
+}
+
+/**
+ * Draw one Hook Rush frame.
  * @param {object} r - The renderer drawing kit.
  * @param {object} view - The interpolated snapshot.
  * @param {object} ctx - The render context.
@@ -340,32 +309,33 @@ export function renderHook(r, view, ctx) {
   const now = ctx && typeof ctx.time === 'number' ? ctx.time
     : typeof view.time === 'number' ? view.time : 0;
   const focus = focusRacer(view, ctx);
+  noteRenderView(course.id, view);
 
   if (r.camera) {
     if (typeof r.camera.setMode === 'function') r.camera.setMode('follow');
     if (typeof r.camera.setBounds === 'function') {
       r.camera.setBounds(course.bounds.width, course.bounds.height);
     }
-    if (focus && typeof r.camera.follow === 'function') {
-      let targetX = focus.x;
-      let targetY = focus.y;
-      const vx = focus.vx || 0;
-      const vy = focus.vy || 0;
-      const speed = Math.hypot(vx, vy);
-      if (speed > 40) {
-        const lead = Math.min(LOOK_AHEAD_MAX, speed * LOOK_AHEAD_SECONDS);
-        targetX += (vx / speed) * lead;
-        targetY += (vy / speed) * lead;
-      }
-      r.camera.follow(targetX, targetY);
+    const target = cameraTarget(view, course, focus);
+    if (target && typeof r.camera.follow === 'function') {
+      r.camera.follow(target.x, target.y);
     }
   }
 
   const rect = visibleWorld(r);
-  drawBackdrop(r, course, rect);
-  drawPlatforms(r, course, rect);
-  drawProps(r, propsForView(course, view), { time: now });
-  drawAnchors(r, course, view, rect, now);
-  drawRacers(r, view, ctx || {}, now);
-  drawHud(r, view, ctx || {}, course, focus);
+  drawBackdrop(r, course, rect, now);
+  drawPlatforms(r, course, rect, now);
+  drawProps(r, propsForView(course, view, rect), { time: now });
+  drawFinishRibbon(r, course, rect, now);
+  drawAnchors(r, course, view, ctx || {}, rect, focus, now);
+  drawRacers(r, view, ctx || {}, course, now);
+  if (view.phase === 'settle' || view.phase === 'reveal') {
+    if (typeof r.screenSpace === 'function') {
+      r.screenSpace(() => drawFinaleOverlay(r, view, ctx || {}, course, rect));
+    } else {
+      drawFinaleOverlay(r, view, ctx || {}, course, rect);
+    }
+  } else {
+    drawHud(r, view, ctx || {}, course, focus);
+  }
 }

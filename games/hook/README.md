@@ -52,7 +52,7 @@ by a short photo-finish settle and reveal.
 - **Jungle Vines**: friendly wide spacing, a long waterfall gap with
   a boost strip, two short top lines.
 - **Clocktower**: tighter rhythm changes, moving rings that drift on
-  sine paths, spinners sweeping the low line, three top pairs.
+  sine paths, spinners sweeping the high flight line, three top pairs.
 - **Neon Skyline**: narrow gaps, big boosted top-line triples, a
   rest island under the final long jump.
 
@@ -92,13 +92,51 @@ it pumps, and how often it takes shortcuts.
 | Difficulty | Reaction | Release noise | Hook distance | Pumping | Shortcuts |
 |---|---|---|---|---|---|
 | easy | 0.40 s | +/-10 ticks | up to 685 px | sometimes | no |
-| normal | 0.25 s | +/-10 ticks | up to 675 px | often | no |
+| normal | 0.28 s | +/-13 ticks | up to 675 px | often | no |
 | hard | 0.10 s | +/-2 ticks | up to 720 px | often | yes |
 
 Bots aim for free rings: a bot will not hook a ring another racer is
 hanging from (a human still can, and steals work both ways), and if
 a bot makes no progress for six seconds it drops its ring and waits
-before trying it again, so bad loops break instead of lasting.
+before trying it again, so bad loops break instead of lasting. The
+planner scores each candidate release by its worst simulated flight
+across its whole timing-noise window (plus boost strips and the
+finish line), so releases are chosen to survive imperfect timing
+on the wide gaps; a bot falling short of its planned ring grabs the
+long rope instead of the void. Balance-checked solo (10 seeds x
+3 difficulties x 3 courses: every run finishes) and in mixed
+18-race fields (hard wins most).
+
+## Look, sound and finale
+
+- Bright layered backdrops per theme with parallax: Jungle Vines has
+  a sun, canopy hills, hanging vines and its waterfall at the long
+  gap; Clocktower has a dusk skyline with lit windows, clock faces
+  and a moon; Neon Skyline has a starry sky, neon-lit towers and a
+  dark void. Islands float with tapered undersides; checkpoints fly
+  a waving flag.
+- Anchor rings hang from support lines and fill with the sky colour
+  inside. Your target ring lights up accent with a pulsing halo;
+  rings other racers are hanging from take the occupant's colour.
+  Moving rings show their travel path. The rope is one clean ink
+  line from ring to the racer's hook hand.
+- Racers stretch at speed and on release, squash on landing, tilt
+  into the swing, and trail speed lines when flying fast. The local
+  racer keeps the shared "you" marker; there are no name tags.
+- HUD: progress bar with every racer and the gate ticks, race clock,
+  your place with the gap to the leader, and a short status pill
+  (respawn wait, plus a controls reminder in the first seconds).
+- Sound follows the shared policy: your own hooks, releases, bumps
+  and pickups play full (release whooshes pitch up with speed);
+  other racers' routine sounds play only near you, quieter, panned,
+  and throttled in total. Prop moments use the props library sounds
+  under the same policy. Finishes and steals involving you are
+  shared moments.
+- Finale: the photo finish. The camera blends from your racer to
+  the finish ribbon for the settle (spotlight lane on the ribbon as
+  late crossers come through), then places reveal last-to-first
+  with rank badges, finishing on the winner banner with confetti
+  and the drumroll/tick/reveal-hit/win-lose cues.
 
 ## Implementation notes
 
@@ -117,7 +155,13 @@ before trying it again, so bad loops break instead of lasting.
 - `bot.js`: the release-point planner described above.
 - `results.js`: ranking, team scores, fastest-section bonus and
   highlights.
-- `render/`: the placeholder look (part A) — follow camera with
-  velocity look-ahead, lit rings and ropes, shared avatars, progress
-  bar HUD — plus event effects. Part B replaces the art, sounds and
-  finale presentation without changing the simulation.
+- `render/draw.js`: frame assembly (follow camera with velocity
+  look-ahead, blending to the finish line in the finale), themed
+  islands, rings and ropes. `render/backdrop.js`: the layered
+  themed backdrops and finish ribbon. `render/racers.js`: avatar
+  poses, speed lines, hook hands and shadows. `render/hud.js`: the
+  progress bar and status pills. `render/finale.js`: the
+  photo-finish overlay on the shared finale kit. `render/effects.js`:
+  event particles and the sound policy. `render/state.js`: pose
+  timestamps and the last rendered view shared by racers, effects
+  and the finale.

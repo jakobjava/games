@@ -434,6 +434,7 @@ export const games = [
   },
   {
     id: 'hook',
+    hidden: true,
     title: 'Hook Rush',
     tagline: 'Swing the ropes, fly the gaps, beat everyone to the line.',
     modes: [
@@ -479,7 +480,6 @@ export const games = [
     ],
     load: () => import('./hook/game.js'),
     thumb: () => import('./hook/thumb.js'),
-    hidden: true,
   },
 ];
 

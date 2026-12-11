@@ -156,7 +156,7 @@ function addBumper(propDefs, x, y) {
  * @returns {void}
  */
 function addFinishPlatform(platforms, centreX, topY) {
-  platforms.push({ x: centreX - 320, y: topY, w: 640, h: 36, kind: 'finish' });
+  platforms.push({ x: centreX - 380, y: topY, w: 760, h: 36, kind: 'finish' });
 }
 
 /**
@@ -235,7 +235,7 @@ function buildJungle() {
     addBumper(propDefs, second.x, second.y + 360);
   }
   const finishX = anchors[anchors.length - 1 - topAnchors.length].x + 800;
-  addFinishPlatform(platforms, finishX + 260, 915);
+  addFinishPlatform(platforms, finishX + 140, 915);
   return assembleCourse({
     id: 'jungle', label: 'Jungle Vines', theme: 'jungle',
     anchors, platforms, propDefs, checkpointPlatforms, finishX,
@@ -322,7 +322,7 @@ function buildClocktower() {
     addBumper(propDefs, second.x, second.y + 360);
   }
   const finishX = anchors[anchors.length - 1 - topAnchors.length].x + 800;
-  addFinishPlatform(platforms, finishX + 260, 918);
+  addFinishPlatform(platforms, finishX + 140, 918);
   return assembleCourse({
     id: 'clocktower', label: 'Clocktower', theme: 'clock',
     anchors, platforms, propDefs, checkpointPlatforms, finishX,
@@ -385,7 +385,7 @@ function buildNeon() {
     addBumper(propDefs, rings[2].x, rings[2].y + 360);
   }
   const finishX = anchors[anchors.length - 1 - topAnchors.length].x + 800;
-  addFinishPlatform(platforms, finishX + 260, 918);
+  addFinishPlatform(platforms, finishX + 140, 918);
   return assembleCourse({
     id: 'neon', label: 'Neon Skyline', theme: 'neon',
     anchors, platforms, propDefs, checkpointPlatforms, finishX,
