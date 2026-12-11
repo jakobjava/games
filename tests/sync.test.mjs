@@ -5,8 +5,8 @@ import { createSimulation } from '../src/engine/sim.js';
 import { emptyInput } from '../src/engine/input-state.js';
 import dummyGame from '../games/dummy/game.js';
 
-const ALL_FALSE = { primary: false, secondary: false, jump: false, dash: false, ability: false, alt: false };
-const ALL_ZERO = { primary: 0, secondary: 0, jump: 0, dash: 0, ability: 0, alt: 0 };
+const ALL_FALSE = { primary: false, secondary: false, jump: false, dash: false, ability: false, alt: false, crouch: false, reload: false };
+const ALL_ZERO = { primary: 0, secondary: 0, jump: 0, dash: 0, ability: 0, alt: 0, crouch: 0, reload: 0 };
 
 /** A fake room: records sends, delivers messages to registered handlers. */
 function createFakeRoom({ myId = 'host', players = [] } = {}) {
@@ -41,6 +41,7 @@ function rawInput(move = { x: 0, y: 0 }, { presses = {}, buttons = {} } = {}) {
   return {
     move,
     aim: { x: 0, y: 0 },
+    look: { yaw: 0, pitch: 0 },
     buttons: { ...ALL_FALSE, ...buttons },
     presses: { ...ALL_ZERO, ...presses },
   };
@@ -230,7 +231,10 @@ test('client sync sends on change and at least every 50 ms, with increasing seq'
   assert.equal(room.sent.length, 1);
   assert.equal(room.sent[0].type, 'in');
   assert.equal(room.sent[0].to, 'host');
-  assert.deepEqual(room.sent[0].data, { seq: 1, ...rawInput({ x: 1, y: 0 }) });
+  // Sent raw omits look until the net wiring task forwards it.
+  const expectedSent = rawInput({ x: 1, y: 0 });
+  delete expectedSent.look;
+  assert.deepEqual(room.sent[0].data, { seq: 1, ...expectedSent });
 
   // Unchanged input inside 50 ms is not resent.
   nowMs = 1049;

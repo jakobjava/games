@@ -1,4 +1,5 @@
 import { BUTTONS, moveFromKeys } from './input-state.js';
+import { createLook } from './look.js';
 
 const PREVENT_DEFAULT_CODES = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
 
@@ -15,6 +16,9 @@ const KEY_BUTTONS = {
   ShiftRight: 'dash',
   KeyE: 'ability',
   KeyQ: 'alt',
+  ControlLeft: 'crouch',
+  KeyC: 'crouch',
+  KeyR: 'reload',
 };
 
 function isTypingElement(element) {
@@ -36,9 +40,21 @@ function isTypingElement(element) {
  * @param {object} [options.keyTarget=window] - Target receiving keyboard events and blur.
  * @param {object} [options.pointerTarget] - Canvas receiving mouse events; falls back to keyTarget.
  * @param {Function} [options.toLogical] - Maps client coordinates to logical 1920x1080 coordinates.
- * @returns {{read: Function, scoreboard: boolean, onMenu: Function, destroy: Function}} Input reader with scoreboard state, menu hook and cleanup.
+ * @param {boolean} [options.pointerLock=false] - Request pointer lock on a click of the pointer target and track look angles while locked.
+ * @param {number} [options.sensitivity] - Initial look sensitivity multiplier; defaults to the stored value, or 1.
+ * @param {boolean} [options.invertY=false] - Invert the pitch direction of mouse look.
+ * @param {object} [options.storage] - Storage with getItem/setItem; defaults to localStorage when available.
+ * @returns {object} Input reader with scoreboard, locked, sensitivity and invertY state, menu and lock hooks, setters and cleanup.
  */
-export function createInput({ keyTarget = window, pointerTarget, toLogical = (x, y) => ({ x, y }) } = {}) {
+export function createInput({
+  keyTarget = window,
+  pointerTarget,
+  toLogical = (x, y) => ({ x, y }),
+  pointerLock = false,
+  sensitivity: sensitivityOption,
+  invertY: invertYOption = false,
+  storage: storageOption,
+} = {}) {
   const heldCodes = new Set();
   const presses = {};
   for (const button of BUTTONS) {
@@ -47,6 +63,7 @@ export function createInput({ keyTarget = window, pointerTarget, toLogical = (x,
   const mouseButtons = { primary: false, secondary: false };
   const menuHandlers = new Set();
   const registrations = [];
+  const lockTarget = pointerTarget || keyTarget;
   let aim = { x: 0, y: 0 };
   let scoreboardHeld = false;
   let destroyed = false;
@@ -58,6 +75,26 @@ export function createInput({ keyTarget = window, pointerTarget, toLogical = (x,
     target.addEventListener(type, handler, options);
     registrations.push([target, type, handler]);
   }
+
+  function getDocument() {
+    if (typeof document !== 'undefined' && document && typeof document === 'object') {
+      return document;
+    }
+    if (lockTarget && lockTarget.ownerDocument) {
+      return lockTarget.ownerDocument;
+    }
+    return null;
+  }
+
+  const look = createLook({
+    enabled: pointerLock,
+    target: lockTarget,
+    listen,
+    getDocument,
+    sensitivity: sensitivityOption,
+    invertY: invertYOption,
+    storage: storageOption,
+  });
 
   function isTyping(event) {
     if (event && isTypingElement(event.target)) {
@@ -126,18 +163,33 @@ export function createInput({ keyTarget = window, pointerTarget, toLogical = (x,
     }
   }
 
+  function onMouseMove(event) {
+    // While pointer locked, client coordinates mean nothing, so aim keeps
+    // its last unlocked position and look takes the deltas instead.
+    if (!look.applyMovement(event)) {
+      updateAim(event);
+    }
+  }
+
   function onMouseDown(event) {
-    updateAim(event);
+    if (!look.locked) {
+      updateAim(event);
+    }
     if (!event) {
       return;
     }
     if (event.button === 0) {
       mouseButtons.primary = true;
       presses.primary += 1;
+      look.request();
     } else if (event.button === 2) {
       mouseButtons.secondary = true;
       presses.secondary += 1;
     }
+  }
+
+  function onClick() {
+    look.request();
   }
 
   function onMouseUp(event) {
@@ -172,6 +224,8 @@ export function createInput({ keyTarget = window, pointerTarget, toLogical = (x,
       dash: heldCodes.has('ShiftLeft') || heldCodes.has('ShiftRight'),
       ability: heldCodes.has('KeyE'),
       alt: heldCodes.has('KeyQ'),
+      crouch: heldCodes.has('ControlLeft') || heldCodes.has('KeyC'),
+      reload: heldCodes.has('KeyR'),
     };
     return {
       move: moveFromKeys({
@@ -181,6 +235,7 @@ export function createInput({ keyTarget = window, pointerTarget, toLogical = (x,
         right: heldCodes.has('KeyD') || heldCodes.has('ArrowRight'),
       }),
       aim: { x: aim.x, y: aim.y },
+      look: look.look(),
       buttons: { ...down },
       presses: { ...presses },
     };
@@ -217,28 +272,46 @@ export function createInput({ keyTarget = window, pointerTarget, toLogical = (x,
     }
     registrations.length = 0;
     menuHandlers.clear();
+    look.clear();
   }
 
   listen(keyTarget, 'keydown', onKeyDown);
   listen(keyTarget, 'keyup', onKeyUp, { passive: true });
   listen(keyTarget, 'blur', onBlur, { passive: true });
 
-  const mouseDownTarget = pointerTarget || keyTarget;
-  const mouseMoveTarget = pointerTarget || keyTarget;
-  const contextMenuTarget = pointerTarget || keyTarget;
-  listen(mouseDownTarget, 'mousedown', onMouseDown, { passive: true });
-  listen(mouseMoveTarget, 'mousemove', updateAim, { passive: true });
+  listen(lockTarget, 'mousedown', onMouseDown, { passive: true });
+  listen(lockTarget, 'mousemove', onMouseMove, { passive: true });
+  listen(lockTarget, 'click', onClick, { passive: true });
   listen(pointerTarget, 'mouseup', onMouseUp, { passive: true });
   if (keyTarget !== pointerTarget) {
     listen(keyTarget, 'mouseup', onMouseUp, { passive: true });
   }
-  listen(contextMenuTarget, 'contextmenu', onContextMenu);
+  listen(lockTarget, 'contextmenu', onContextMenu);
+  look.register();
 
   return {
     read,
     get scoreboard() {
       return scoreboardHeld;
     },
+    get locked() {
+      return look.locked;
+    },
+    get sensitivity() {
+      return look.sensitivity;
+    },
+    set sensitivity(value) {
+      look.setSensitivity(value);
+    },
+    get invertY() {
+      return look.invertY;
+    },
+    set invertY(value) {
+      look.setInvertY(value);
+    },
+    setSensitivity: look.setSensitivity,
+    setInvertY: look.setInvertY,
+    onLockChange: look.onLockChange,
     onMenu,
     destroy,
   };
