@@ -1,4 +1,5 @@
 import homeScene from './scenes/home.js';
+import matchScene from './scenes/match.js';
 
 const scenes = new Map();
 let currentScene = null;
@@ -38,4 +39,5 @@ export function goto(name, params = {}) {
 }
 
 registerScene('home', homeScene);
+registerScene('match', matchScene);
 goto('home');
