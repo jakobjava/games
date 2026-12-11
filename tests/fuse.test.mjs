@@ -9,6 +9,9 @@ import {
   applyMovement, DASH_SPEED, MAX_SPEED, PLAYER_RADIUS,
 } from '../games/fuse/movement.js';
 import { dangerLevel } from '../games/fuse/bombs.js';
+import { palette } from '../src/gfx/palette.js';
+import { renderFuse } from '../games/fuse/render/draw.js';
+import { onFuseEvent } from '../games/fuse/render/effects.js';
 
 const DT = 1 / 60;
 
@@ -584,4 +587,175 @@ test('bots play a full round without leaving the arena', () => {
   assert.ok(explosions >= 7, 'bots should be knocked out until one remains');
   const ids = sim.results().ranking.flat();
   assert.equal(new Set(ids).size, 8);
+});
+
+/**
+ * Build a recording fake renderer for render and effects tests.
+ * @returns {{r: object, calls: object}} The fake kit and its call log.
+ */
+function fakeRenderer() {
+  const calls = {
+    bursts: [], shakes: [], texts: [], shapes: 0, shapeNames: [], avatars: 0, youGround: 0, youTop: 0,
+  };
+  const ctx = new Proxy({}, {
+    get: () => () => {},
+    set: () => true,
+  });
+  const text = (str) => { calls.texts.push(String(str)); };
+  text.measure = (str, opts = {}) => String(str).length * (opts.size || 24) * 0.52;
+  const shape = {};
+  for (const name of ['circle', 'rect', 'roundRect', 'polygon', 'line']) {
+    shape[name] = () => { calls.shapes += 1; calls.shapeNames.push(name); };
+  }
+  const youMarker = () => {};
+  youMarker.ground = () => { calls.youGround += 1; };
+  youMarker.top = () => { calls.youTop += 1; };
+  const r = {
+    ctx,
+    palette,
+    shape,
+    text,
+    avatar: () => { calls.avatars += 1; },
+    shadow: () => {},
+    youMarker,
+    particles: { burst: (x, y, opts) => { calls.bursts.push({ x, y, opts }); } },
+    camera: { shake: (amount) => { calls.shakes.push(amount); } },
+    screenSpace: (fn) => { fn(); },
+    afterEffects: (fn) => { fn(); },
+  };
+  return { r, calls };
+}
+
+/**
+ * Build a minimal view player for render tests.
+ * @param {string} id - The player id.
+ * @param {object} over - Field overrides.
+ * @returns {object} The view player.
+ */
+function fakeViewPlayer(id, over = {}) {
+  return {
+    id,
+    x: 960,
+    y: 540,
+    vx: 0,
+    vy: 0,
+    facing: 0,
+    dash: 0,
+    dashCd: 0,
+    freeze: 0,
+    carrier: false,
+    out: false,
+    ...over,
+  };
+}
+
+test('render draws a full 8 player frame against a fake renderer', () => {
+  const sim = makeSim(8, 5);
+  const infos = sim.state.players.map((player, index) => ({
+    id: player.id,
+    name: `Player ${index + 1}`,
+    slot: index,
+    team: null,
+    isBot: false,
+    difficulty: null,
+  }));
+  const { r, calls } = fakeRenderer();
+  renderFuse(r, sim.view(), {
+    time: 1.5, dt: DT, myId: 'p1', mode: 'ffa', players: infos, teams: [], input: null,
+  });
+  assert.equal(calls.avatars, 8);
+  assert.equal(calls.youGround, 1);
+  assert.equal(calls.youTop, 1);
+  assert.ok(calls.shapes > 100, `expected arena and bomb shapes, got ${calls.shapes}`);
+  assert.ok(calls.texts.some((text) => text.includes('Still in: 8')));
+});
+
+test('render shows the carrier warning and hot bomb at danger 4', () => {
+  const infos = Array.from({ length: 8 }, (_, index) => ({
+    id: `p${index + 1}`,
+    name: `Player ${index + 1}`,
+    slot: index,
+    team: null,
+    isBot: false,
+    difficulty: null,
+  }));
+  const players = infos.map((info, index) => fakeViewPlayer(info.id, {
+    x: 300 + index * 180,
+    y: 300 + (index % 3) * 180,
+    carrier: info.id === 'p2',
+    freeze: info.id === 'p3' ? 0.2 : 0,
+    dash: info.id === 'p4' ? 0.1 : 0,
+    dashCd: info.id === 'p2' ? 1.2 : 0,
+    out: info.id === 'p8',
+  }));
+  const view = {
+    timeLeft: 50,
+    layout: 1,
+    bombs: [
+      { id: 0, carrierId: 'p2', danger: 4 },
+      { id: 1, carrierId: null, danger: 0, break: 1.2 },
+    ],
+    players,
+  };
+  const { r, calls } = fakeRenderer();
+  renderFuse(r, view, {
+    time: 20, dt: DT, myId: 'p2', mode: 'ffa', players: infos, teams: [], input: null,
+  });
+  assert.equal(calls.avatars, 7, 'the knocked-out player is not drawn');
+  assert.ok(calls.texts.some((text) => text.includes('Pass the bomb!')));
+  // The danger edge adds eight rects in screen space on top of the arena.
+  const rects = calls.shapeNames.filter((name) => name === 'rect').length;
+  assert.ok(rects >= 9, `expected background plus danger edge rects, got ${rects}`);
+});
+
+test('events burst and shake without throwing against a fake renderer', () => {
+  const infos = Array.from({ length: 2 }, (_, index) => ({
+    id: `p${index + 1}`,
+    name: `Player ${index + 1}`,
+    slot: index,
+    team: null,
+    isBot: false,
+    difficulty: null,
+  }));
+  const ctx = {
+    time: 3, dt: DT, myId: 'p1', mode: 'ffa', players: infos, teams: [], input: null,
+  };
+
+  const dash = fakeRenderer();
+  onFuseEvent(dash.r, { type: 'dash', data: { playerId: 'p2', x: 500, y: 400, facing: 0 } }, ctx);
+  assert.equal(dash.calls.bursts.length, 1);
+
+  const pass = fakeRenderer();
+  onFuseEvent(pass.r, {
+    type: 'pass', data: { bombId: 0, fromId: 'p2', toId: 'p1', x: 600, y: 400, late: true },
+  }, ctx);
+  assert.equal(pass.calls.bursts.length, 1);
+  assert.deepEqual(pass.calls.shakes, [0.22]);
+
+  const urgent = fakeRenderer();
+  onFuseEvent(urgent.r, {
+    type: 'urgent', data: { bombId: 0, playerId: 'p1', x: 600, y: 400 },
+  }, ctx);
+  assert.equal(urgent.calls.bursts.length, 1);
+  assert.deepEqual(urgent.calls.shakes, [0.18]);
+
+  const start = fakeRenderer();
+  onFuseEvent(start.r, {
+    type: 'fuseStart', data: { bombId: 1, playerId: 'p2', x: 700, y: 420 },
+  }, ctx);
+  assert.equal(start.calls.bursts.length, 1);
+
+  const boom = fakeRenderer();
+  onFuseEvent(boom.r, {
+    type: 'explode', data: { bombId: 0, playerId: 'p2', x: 800, y: 450 },
+  }, ctx);
+  assert.ok(boom.calls.bursts.length >= 3, 'poof, stars and ring bursts');
+  assert.deepEqual(boom.calls.shakes, [0.5]);
+
+  const ignored = fakeRenderer();
+  onFuseEvent(ignored.r, { type: 'feed', data: { text: 'Boom.' } }, ctx);
+  onFuseEvent(ignored.r, null, ctx);
+  onFuseEvent(ignored.r, { type: 'mystery', data: {} }, ctx);
+  assert.equal(ignored.calls.bursts.length, 0);
+  assert.equal(ignored.calls.shakes.length, 0);
 });

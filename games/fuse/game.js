@@ -8,7 +8,8 @@ import {
 import { createBombs, dangerLevel, updateBombs } from './bombs.js';
 import { botInput } from './bot.js';
 import { buildResults } from './results.js';
-import { renderFuse, onFuseEvent } from './render.js';
+import { renderFuse } from './render/draw.js';
+import { onFuseEvent } from './render/effects.js';
 
 const ROUND_SECONDS = 120;
 const SPAWN_RADIUS = 340;
@@ -190,7 +191,7 @@ export default {
   },
 
   /**
-   * Draw the arena, the players and the HUD (placeholder until part B).
+   * Draw the arena, the players with their bombs and the HUD.
    * @param {object} r - The renderer drawing kit.
    * @param {object} view - The interpolated snapshot.
    * @param {object} ctx - The render context.
@@ -201,7 +202,8 @@ export default {
   },
 
   /**
-   * React to dash, pass, urgent and explosion events (placeholder).
+   * React to dash, pass, urgent, fuse-start and explosion events with
+   * particles, sound and camera shake.
    * @param {object} r - The renderer drawing kit.
    * @param {object} event - The event with type and data.
    * @param {object} ctx - The render context.

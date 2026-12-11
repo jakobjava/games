@@ -84,7 +84,14 @@ fuse, never its exact remaining time.
   breaks and bomb counts.
 - `bot.js`: chase and flee planning per difficulty.
 - `results.js`: knockout ranking, bonuses and highlights.
-- `render.js`: placeholder drawing for part A; the real look is part B.
+- `render/`: the arena and obstacles, players, the bomb, the HUD, event
+  effects and render-only animation memory (client side only). The bomb
+  is a big cartoon bomb with a sparking fuse held above the carrier,
+  pulsing and shaking faster as its danger tier rises; carriers glow
+  warm in the last seconds and get a shaking danger edge on screen when
+  the local player is carrying. The HUD shows the players still in at
+  top left and the local player's bomb status and dash cooldown at
+  bottom center. There are no name tags.
 - The view carries per-player movement, dash, freeze and carrier flags,
   the arena layout index, and per-bomb carrier and danger tier (or break
   time). Fuse ends and totals never leave the host.
