@@ -127,6 +127,8 @@ decisions.
 
 The framework draws the HUD frame from these view conventions:
 - `view.timeLeft` (seconds, a number): shown top center. Leave it out to show no timer.
+  Games that draw their own timer (for example with a hole name or "Sudden death")
+  set `ownTimer: true` in their metadata, and the framework then skips its timer.
 - `view.scores` (`{ [playerId]: number }`): shown in the Tab scoreboard, next to
   each player.
 - `ctx.emit('feed', { text })`: a line in the event feed, top right. Text only, short.
