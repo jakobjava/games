@@ -70,7 +70,7 @@ test('blaster is hidden in the registry and listed again with dev on', () => {
   const blaster = registryGames.find((game) => game.id === 'blaster');
   assert.equal(blaster.hidden, true);
   assert.ok(!visibleGames(registryGames).some((game) => game.id === 'blaster'));
-  assert.equal(visibleGames(registryGames).length, registryGames.length - 1);
+  assert.equal(visibleGames(registryGames).length, registryGames.filter((game) => !game.hidden).length);
   assert.ok(visibleGames(registryGames, { dev: true }).some((game) => game.id === 'blaster'));
   assert.deepEqual(
     visibleGames(FAKE_GAMES).map((game) => game.id),
