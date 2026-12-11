@@ -1,8 +1,9 @@
 import { palette, shade, tint, mix } from '../../../src/gfx/palette.js';
 import { blobShadow, toonMesh, createSkyBackground } from '../../../src/gfx3d/helpers.js';
-import { toThreeColor, toonMaterial } from '../../../src/gfx3d/toon.js';
-import { createRng } from '../../../src/engine/rng.js';
+import { toThreeColor } from '../../../src/gfx3d/toon.js';
 import { buildMapBlocks } from './map-geometry.js';
+import { buildMapProps } from './props.js';
+import { addBackdrop } from './backdrop.js';
 
 // Per-map look: sky and fog plus one palette color per block category.
 const THEMES = {
@@ -35,6 +36,8 @@ const THEMES = {
     cover: tint(palette.wood, 0.16),
     ramp: shade(palette.sand, 0.04),
     block: shade(palette.lava, 0.1),
+    crate: tint(palette.wood, 0.08),
+    pipeMetal: shade(palette.stone, 0.22),
     trim: palette.text,
     pad: palette.accent,
     backdrop: palette.night,
@@ -52,6 +55,9 @@ const THEMES = {
     cover: shade(palette.water, 0.08),
     ramp: tint(palette.water, 0.22),
     block: shade(palette.ice, 0.06),
+    hedge: shade(palette.grass, 0.45),
+    snow: tint(palette.ice, 0.35),
+    iceWall: shade(palette.water, 0.18),
     trim: palette.text,
     pad: palette.accent,
     backdrop: shade(palette.stone, 0.34),
@@ -259,71 +265,9 @@ function makeHealthPack(three, x, y, z) {
 }
 
 /**
- * Add distant backdrop blocks beyond the arena walls for skyline depth.
- * @param {object} three - The three.js namespace.
- * @param {object} group - The map group.
- * @param {object} theme - The map theme.
- * @param {string} mapId - The map id.
- * @param {Array} disposables - Collects owned resources (none shared here).
- * @returns {void}
- */
-function addBackdrop(three, group, theme, mapId, disposables) {
-  void disposables;
-  const rng = createRng(`backdrop-${mapId}`);
-  const geos = propGeometries(three);
-  for (let index = 0; index < 14; index += 1) {
-    const angle = (index / 14) * Math.PI * 2 + rng.range(-0.06, 0.06);
-    const distance = rng.range(58, 80);
-    const width = rng.range(6, 11);
-    const height = rng.range(5, 11);
-    const x = Math.sin(angle) * distance;
-    const z = Math.cos(angle) * distance;
-    const mesh = new three.Mesh(geos.box, toonMeshMaterialForBackdrop(theme));
-    mesh.scale.set(width, height, width * rng.range(0.7, 1));
-    mesh.position.set(x, height / 2 - 1.2, z);
-    mesh.rotation.y = rng.range(0, Math.PI);
-    mesh.name = 'backdrop-block';
-    mesh.raycast = () => undefined;
-    group.add(mesh);
-    if (mapId === 'rooftops' && index % 4 === 0) {
-      const tank = new three.Mesh(geos.cylinder, toonMeshMaterialForBackdrop(theme));
-      tank.scale.set(1.6, 2.6, 1.6);
-      tank.position.set(x, height + 0.2, z);
-      tank.name = 'backdrop-tank';
-      tank.raycast = () => undefined;
-      group.add(tank);
-    }
-    if (mapId === 'frost-yard' && index % 2 === 0) {
-      // A pine standing beside its slab, clear of the box itself.
-      const tree = new three.Mesh(geos.cone, toonMaterial(shade(palette.grass, 0.45)));
-      const sideAngle = angle + 0.16;
-      tree.scale.set(2.2, 6, 2.2);
-      tree.position.set(Math.sin(sideAngle) * distance, 2, Math.cos(sideAngle) * distance);
-      tree.name = 'backdrop-pine';
-      tree.raycast = () => undefined;
-      group.add(tree);
-    }
-  }
-}
-
-const backdropMaterials = new Map();
-
-/**
- * Get a shared dark toon material for backdrop silhouettes of one theme.
- * @param {object} theme - The map theme.
- * @returns {object} The material.
- */
-function toonMeshMaterialForBackdrop(theme) {
-  if (!backdropMaterials.has(theme.backdrop)) {
-    backdropMaterials.set(theme.backdrop, toonMaterial(theme.backdrop));
-  }
-  return backdropMaterials.get(theme.backdrop);
-}
-
-/**
- * Build the full 3D map: merged block meshes per category, trim, floor lane
- * markings, a ground disc, backdrop silhouettes, jump pads and health
- * packs, and apply the theme sky and fog to the scene.
+ * Build the full 3D map: merged block meshes per category, theme props,
+ * trim, floor lane markings, a ground disc, backdrop silhouettes, jump
+ * pads and health packs, and apply the theme sky and fog to the scene.
  * @param {object} r3d - The 3D renderer kit.
  * @param {object} map - The map definition.
  * @returns {{group: object, update: Function, dispose: Function}} The map record.
@@ -335,6 +279,7 @@ export function buildMap(r3d, map) {
   group.name = `blaster-map-${map.id}`;
   const disposables = [];
   group.add(buildMapBlocks(three, map, theme, disposables));
+  group.add(buildMapProps(three, map, theme, disposables));
 
   // Centre medallion and the dark ground the arena island sits on.
   const medallion = toonMesh(propGeometries(three).cylinder, theme.trim, { outline: false });

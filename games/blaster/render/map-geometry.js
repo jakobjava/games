@@ -238,8 +238,9 @@ function appendTrim(arrays, three, block, category) {
 
 /**
  * Build the merged block meshes for a map: one mesh per material category
- * (floor, walls, platforms, cover, ramps, stacked blocks, trim), each with
- * an ink hull around its silhouette, plus the painted floor lane markings.
+ * (floor, walls, platforms, cover, ramps, stacked blocks, trim), further
+ * split by a block's own `color` tint when the map sets one, each with an
+ * ink hull around its silhouette, plus the painted floor lane markings.
  * @param {object} three - The three.js namespace.
  * @param {object} map - The map definition.
  * @param {object} theme - The map theme colors.
@@ -253,13 +254,24 @@ export function buildMapBlocks(three, map, theme, disposables) {
   for (const category of CATEGORIES) {
     arraysByCategory[category] = emptyArrays();
   }
+  // Keyed by `category|color` so tinted blocks (toy stacks, crates, ice
+  // walls) merge into their own meshes instead of the category color.
+  const arraysByBucket = new Map();
+  const bucketFor = (category, block) => {
+    const color = block.color ? (theme[block.color] ?? block.color) : theme[category];
+    const key = `${category}|${color}`;
+    if (!arraysByBucket.has(key)) {
+      arraysByBucket.set(key, { category, color, arrays: emptyArrays() });
+    }
+    return arraysByBucket.get(key).arrays;
+  };
 
   map.blocks.forEach((block, index) => {
     const category = categoryOf(block, index);
     if (block.ramp) {
       appendWedge(arraysByCategory.ramp, block);
     } else {
-      appendBox(arraysByCategory[category], three, block.min, block.max);
+      appendBox(bucketFor(category, block), three, block.min, block.max);
     }
     appendTrim(arraysByCategory.trim, three, block, category);
   });
@@ -268,7 +280,13 @@ export function buildMapBlocks(three, map, theme, disposables) {
   appendBox(arraysByCategory.trim, three, { x: -29, y: 0, z: -0.28 }, { x: 29, y: 0.045, z: 0.28 });
   appendBox(arraysByCategory.trim, three, { x: -0.28, y: 0, z: -29 }, { x: 0.28, y: 0.045, z: 29 });
 
-  for (const category of CATEGORIES) {
+  for (const bucket of arraysByBucket.values()) {
+    const mesh = mergedMesh(three, bucket.arrays, bucket.color, OUTLINE_BY_CATEGORY[bucket.category], disposables);
+    if (mesh) {
+      group.add(mesh);
+    }
+  }
+  for (const category of ['ramp', 'trim']) {
     const mesh = mergedMesh(three, arraysByCategory[category], theme[category], OUTLINE_BY_CATEGORY[category], disposables);
     if (mesh) {
       group.add(mesh);
