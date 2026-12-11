@@ -149,6 +149,12 @@ pickup, countdown tick, start, win. Nothing harsh or loud, one shared volume set
   to mid pitched, with a soft attack, and vary slightly in pitch each time so they
   never drill. Nothing above about 4 kHz carries the main energy of a repeating sound.
 - Rare, important sounds (knockout, goal, win) may stand out more.
+- **Other players' routine actions are not your sounds.** You hear your own boosts,
+  pickups, jumps and shots. Other players' routine sounds play only when they are
+  near you (or on screen in a fixed-camera game), much quieter, and limited so the
+  same sound never repeats more than about 3 times per second in total. Only big
+  shared moments (a knockout near you, an explosion, a goal, a lead change, the final
+  lap) play for everyone.
 - Every game is played for minutes: listen for fatigue, not only for the first shot.
 
 ## Fun and game feel
