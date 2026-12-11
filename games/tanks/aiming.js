@@ -2,9 +2,11 @@
 // path code. Candidates come from direct aims, one-bounce reflections
 // across wall segments and an angular sweep, refined around near misses.
 
+import { segmentEndpoints } from '../../src/props/index.js';
 import { castShellPath, distanceToPath } from './path.js';
-import { wallSegmentsFromCode } from './maze.js';
-import { buildObstacles, muzzlePoint, SHELL_RADIUS, SHELL_SPEED } from './shells.js';
+import {
+  buildObstacles, muzzlePoint, shellCastOptions, SHELL_SPEED,
+} from './shells.js';
 import { MINE_BLAST_RADIUS } from './combat.js';
 import { TANK_RADIUS } from './movement.js';
 
@@ -61,11 +63,14 @@ export function enemyTanks(state, me, ctx) {
  */
 export function scoreAngle(state, me, ctx, angle, maxBounces) {
   const muzzle = muzzlePoint({ x: me.x, y: me.y, turret: angle });
-  const cast = castShellPath(muzzle.x, muzzle.y, angle, state.walls, buildObstacles(state), {
-    maxBounces,
-    maxDistance: CAST_DISTANCE,
-    shellRadius: SHELL_RADIUS,
-  });
+  const cast = castShellPath(
+    muzzle.x,
+    muzzle.y,
+    angle,
+    state.walls,
+    buildObstacles(state),
+    shellCastOptions(state, { maxBounces, maxDistance: CAST_DISTANCE }),
+  );
   const enemies = enemyTanks(state, me, ctx);
   let closest = Infinity;
   for (const enemy of enemies) {
@@ -77,7 +82,7 @@ export function scoreAngle(state, me, ctx, angle, maxBounces) {
   if (!cast.hit) {
     return { score: -100 - closest, kind: 'none', hit: null, closest };
   }
-  if (cast.hit.kind === 'wall') {
+  if (cast.hit.kind === 'wall' || cast.hit.kind === 'gate' || cast.hit.kind === 'bumper') {
     return { score: -100 - closest, kind: 'wall', hit: cast.hit, closest };
   }
   if (cast.hit.kind === 'mine') {
@@ -109,6 +114,49 @@ export function scoreAngle(state, me, ctx, angle, maxBounces) {
       return { score: 75 - cast.hit.dist * 0.01, kind: 'mine', hit: cast.hit, closest };
     }
     return { score: 10, kind: 'mine', hit: cast.hit, closest };
+  }
+  if (cast.hit.kind === 'barrel') {
+    const barrel = (state.props || []).find((prop) => prop.id === cast.hit.id);
+    if (!barrel) {
+      return { score: -100, kind: 'barrel', hit: cast.hit, closest };
+    }
+    const blast = barrel.blastRadius || 175;
+    let enemyInBlast = false;
+    let friendlyInBlast = false;
+    for (const tank of state.tanks || []) {
+      if (!tank.alive) {
+        continue;
+      }
+      if (Math.hypot(tank.x - barrel.x, tank.y - barrel.y) > blast + TANK_RADIUS) {
+        continue;
+      }
+      if (tank.id === me.id || !isEnemyTank(me, tank, ctx)) {
+        friendlyInBlast = true;
+      } else {
+        enemyInBlast = true;
+      }
+    }
+    if (friendlyInBlast) {
+      return { score: -900, kind: 'barrel', hit: cast.hit, closest };
+    }
+    if (enemyInBlast) {
+      return { score: 88 - cast.hit.dist * 0.008, kind: 'barrel', hit: cast.hit, closest };
+    }
+    return { score: -40, kind: 'barrel', hit: cast.hit, closest };
+  }
+  if (cast.hit.kind === 'crate' || cast.hit.kind === 'glass') {
+    // Breaking cover is rarely the best shot, but better than a wall.
+    return { score: -60, kind: 'crate', hit: cast.hit, closest };
+  }
+  if (cast.hit.kind === 'switch') {
+    const sw = (state.props || []).find((prop) => prop.id === cast.hit.id);
+    const gate = sw
+      ? (state.props || []).find((prop) => prop.type === 'gate' && prop.link === sw.link)
+      : null;
+    if (gate && (gate.open01 || 0) < 0.8) {
+      return { score: 62, kind: 'switch', hit: cast.hit, closest };
+    }
+    return { score: -250, kind: 'switch', hit: cast.hit, closest };
   }
   if (cast.hit.id === me.id) {
     return { score: -1000, kind: 'self', hit: cast.hit, closest };
@@ -142,8 +190,53 @@ function predictedPoint(me, enemy, leadFactor) {
 }
 
 /**
- * One-bounce mirror candidates: reflect an enemy across each wall segment
- * line and keep reflections whose bounce point lands on the segment.
+ * Reflectable segments for bank-shot candidates: the long faces of wall
+ * rectangles (border and cover blocks), both faces of diagonal walls,
+ * and mirror-wall props. The cast validates every candidate.
+ * @param {object} state - The game state.
+ * @returns {Array<{ax: number, ay: number, bx: number, by: number}>} Segments.
+ */
+function reflectSegments(state) {
+  const segments = [];
+  for (const rect of state.walls || []) {
+    if (rect.w >= rect.h) {
+      segments.push({ ax: rect.x, ay: rect.y, bx: rect.x + rect.w, by: rect.y });
+      segments.push({ ax: rect.x, ay: rect.y + rect.h, bx: rect.x + rect.w, by: rect.y + rect.h });
+    } else {
+      segments.push({ ax: rect.x, ay: rect.y, bx: rect.x, by: rect.y + rect.h });
+      segments.push({ ax: rect.x + rect.w, ay: rect.y, bx: rect.x + rect.w, by: rect.y + rect.h });
+    }
+  }
+  for (const diag of state.diagWalls || []) {
+    if (diag.low) {
+      continue;
+    }
+    const ux = Math.cos(diag.angle || 0);
+    const uy = Math.sin(diag.angle || 0);
+    const nx = -uy;
+    const ny = ux;
+    for (const side of [-1, 1]) {
+      const ox = diag.cx + nx * side * (diag.h / 2);
+      const oy = diag.cy + ny * side * (diag.h / 2);
+      segments.push({
+        ax: ox - ux * (diag.w / 2),
+        ay: oy - uy * (diag.w / 2),
+        bx: ox + ux * (diag.w / 2),
+        by: oy + uy * (diag.w / 2),
+      });
+    }
+  }
+  for (const prop of state.props || []) {
+    if (prop.type === 'mirror' && !prop.hidden) {
+      segments.push(segmentEndpoints(prop));
+    }
+  }
+  return segments;
+}
+
+/**
+ * One-bounce mirror candidates: reflect an enemy across each reflectable
+ * segment line and keep reflections whose bounce point lands on it.
  * @param {object} state - The game state.
  * @param {{x: number, y: number}} muzzle - The muzzle point.
  * @param {{x: number, y: number}} target - The predicted enemy point.
@@ -151,37 +244,35 @@ function predictedPoint(me, enemy, leadFactor) {
  */
 function mirrorAngles(state, muzzle, target) {
   const angles = [];
-  for (const segment of wallSegmentsFromCode(state.wallCode || '')) {
-    let mirrored;
-    let bounce;
-    if (segment.vertical) {
-      mirrored = { x: 2 * segment.line - target.x, y: target.y };
-      const span = mirrored.x - muzzle.x;
-      if (Math.abs(span) < 1e-9) {
-        continue;
-      }
-      const t = (segment.line - muzzle.x) / span;
-      if (t <= 0 || t >= 1) {
-        continue;
-      }
-      bounce = muzzle.y + (mirrored.y - muzzle.y) * t;
-      if (bounce < segment.from - 9 || bounce > segment.to + 9) {
-        continue;
-      }
-    } else {
-      mirrored = { x: target.x, y: 2 * segment.line - target.y };
-      const span = mirrored.y - muzzle.y;
-      if (Math.abs(span) < 1e-9) {
-        continue;
-      }
-      const t = (segment.line - muzzle.y) / span;
-      if (t <= 0 || t >= 1) {
-        continue;
-      }
-      bounce = muzzle.x + (mirrored.x - muzzle.x) * t;
-      if (bounce < segment.from - 9 || bounce > segment.to + 9) {
-        continue;
-      }
+  for (const segment of reflectSegments(state)) {
+    const sx = segment.bx - segment.ax;
+    const sy = segment.by - segment.ay;
+    const lenSq = sx * sx + sy * sy;
+    if (lenSq < 1e-9) {
+      continue;
+    }
+    // Reflect the target across the segment's infinite line.
+    const relX = target.x - segment.ax;
+    const relY = target.y - segment.ay;
+    const along = (relX * sx + relY * sy) / lenSq;
+    const closestX = segment.ax + sx * along;
+    const closestY = segment.ay + sy * along;
+    const mirrored = { x: 2 * closestX - target.x, y: 2 * closestY - target.y };
+    const spanX = mirrored.x - muzzle.x;
+    const spanY = mirrored.y - muzzle.y;
+    const denom = spanX * sy - spanY * sx;
+    if (Math.abs(denom) < 1e-9) {
+      continue;
+    }
+    const t = ((segment.ax - muzzle.x) * sy - (segment.ay - muzzle.y) * sx) / denom;
+    if (t <= 0 || t >= 1) {
+      continue;
+    }
+    const bounceX = muzzle.x + spanX * t;
+    const bounceY = muzzle.y + spanY * t;
+    const onSegment = ((bounceX - segment.ax) * sx + (bounceY - segment.ay) * sy) / lenSq;
+    if (onSegment < -0.05 || onSegment > 1.05) {
+      continue;
     }
     angles.push(Math.atan2(mirrored.y - muzzle.y, mirrored.x - muzzle.x));
   }
@@ -219,6 +310,43 @@ export function findFiringSolution(state, me, ctx, settings) {
     }
   }
 
+  // Prop-minded candidates: barrels beside enemies, closed-gate switches,
+  // and shots into teleporters (the cast warps them to the paired exit).
+  for (const prop of state.props || []) {
+    if (prop.hidden) {
+      continue;
+    }
+    if (prop.type === 'barrel') {
+      const blast = prop.blastRadius || 175;
+      const nearEnemy = enemies.some(
+        (enemy) => Math.hypot(enemy.x - prop.x, enemy.y - prop.y) <= blast + 90,
+      );
+      if (nearEnemy) {
+        candidates.push(Math.atan2(prop.y - muzzle.y, prop.x - muzzle.x));
+      }
+    } else if (prop.type === 'switch') {
+      const gate = (state.props || []).find(
+        (entry) => entry.type === 'gate' && entry.link === prop.link,
+      );
+      if (gate && (gate.open01 || 0) < 0.8) {
+        candidates.push(Math.atan2(prop.y - muzzle.y, prop.x - muzzle.x));
+      }
+    } else if (prop.type === 'teleporter') {
+      candidates.push(Math.atan2(prop.y - muzzle.y, prop.x - muzzle.x));
+    }
+  }
+  if (settings.sweepFull) {
+    // Exit-to-enemy directions are cheap extra guesses for portal shots.
+    for (const prop of state.props || []) {
+      if (prop.type !== 'teleporter' || prop.hidden) {
+        continue;
+      }
+      for (const enemy of enemies.slice(0, 2)) {
+        candidates.push(Math.atan2(enemy.y - prop.y, enemy.x - prop.x));
+      }
+    }
+  }
+
   const nearest = enemies[0];
   const direct = Math.atan2(nearest.y - me.y, nearest.x - me.x);
   const stepRad = (settings.sweepStepDeg * Math.PI) / 180;
@@ -238,7 +366,8 @@ export function findFiringSolution(state, me, ctx, settings) {
   let bestNear = null;
   const consider = (angle) => {
     const scored = scoreAngle(state, me, ctx, angle, settings.bounceDepth);
-    if (scored.kind === 'enemy' || scored.kind === 'mine') {
+    if (scored.kind === 'enemy' || scored.kind === 'mine'
+      || scored.kind === 'barrel' || scored.kind === 'switch') {
       if (!bestHit || scored.score > bestHit.score) {
         bestHit = { angle, score: scored.score };
       }

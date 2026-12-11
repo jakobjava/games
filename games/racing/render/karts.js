@@ -192,7 +192,8 @@ function drawKart(r, kart, ctx, now) {
   const pose = updatePose(kart, now);
   const color = colorFor(info, ctx.mode);
   const isMine = Boolean(ctx && kart.id === ctx.myId);
-  const hopProgress = (kart.h || 0) > 0 ? clamp(1 - (kart.h || 0) / HOP_TIME, 0, 1) : 0;
+  const hopSpan = pose.maxHop && pose.maxHop > 0.05 ? pose.maxHop : HOP_TIME;
+  const hopProgress = (kart.h || 0) > 0 ? clamp(1 - (kart.h || 0) / hopSpan, 0, 1) : 0;
   const lift = Math.sin(hopProgress * Math.PI) * 22;
   const headingX = Math.cos(pose.a);
   const headingY = Math.sin(pose.a);

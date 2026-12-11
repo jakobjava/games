@@ -6,6 +6,9 @@ export { addLighting } from './lights.js';
 export {
   addSkyAndFog,
   createSkyBackground,
+  createPatternTexture,
+  createCanvasTexture,
+  patternMaterial,
   blobShadow,
   toonMesh,
 } from './helpers.js';

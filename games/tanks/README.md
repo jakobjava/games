@@ -1,33 +1,100 @@
 # Ricochet Tanks
 
-Small cartoon tanks in a maze. Shells bounce off walls, often back at
-you. One hit knocks a tank out, so aiming around corners is half the
-game and the other half is not standing where your own shell lands.
+Small cartoon tanks in designed arenas. Shells bounce off walls, often
+back at you. One hit knocks a tank out, so aiming around corners is half
+the game and the other half is not standing where your own shell lands.
 
 ## Goal
 
-Win short rounds on fresh mazes: be the last tank (or team) standing,
+Win short rounds in fresh arenas: be the last tank (or team) standing,
 or be standing with the best record when the round timer runs out.
 First to 3 round wins takes the match, or whoever has most wins after
 7 rounds.
 
+## Arenas
+
+There is no maze any more. Each round picks one of six hand-made,
+point-symmetric arenas with the seeded rng — never the same arena twice
+in a row — plus one of two prop variants for it and a possible
+left-right mirror, so no round plays quite like the last. (The game
+also honours an `arena` setting when one is offered, for later.)
+
+- **Crossroads** — a centre plaza with pillars and lanes off to the
+  sides, a portal pair on the middle row and a contested prize in the
+  middle.
+- **Ricochet Court** — big 45 degree diagonals and a low centre wall:
+  straight shots become bank shots here.
+- **Gatehouse** — two halves joined by a gated middle lane. Drive over
+  a gold switch (or shoot one) to open the gate. Mud guards the gate.
+- **Overpass** — long low walls that stop tanks but let shells fly
+  over, with a diagonal low wall across the centre.
+- **Barrel Yard** — open ground, clusters of explosive barrels that
+  chain, and a barrel sitting right in the middle.
+- **Portal Court** — two teleporter pairs in opposite corners, mirror
+  walls and conveyors. Shots teleport too.
+
+Wall shapes come in three kinds: wooden blocks (tanks and shells both
+bounce), stone pillars, and pale hatched **low walls** that block
+driving but not shells, so you can shoot over a barrier you cannot
+cross. Diagonal walls at 45 degrees give the bank shots that decide
+centre fights.
+
+## Props in play
+
+Arenas use the shared props library, so every element behaves the same
+in every game:
+
+- **Teleporters** carry tanks and shells to their pair, keeping speed
+  and direction. Shooting down a portal lane is a real tactic.
+- **Crates** are destructible cover: a few shells break them (a couple
+  spill a power-up to the nearest tank besides).
+- **Explosive barrels** light a sputtering fuse when shot, then blow
+  up with a chain reaction between neighbours. Standing in the blast
+  knocks you out; whoever lit it gets the credit.
+- **Switches and gates**: driving over (or shooting) a switch opens
+  its gate for a while, then it closes again.
+- **Mirror walls** reflect shells perfectly without spending bounce
+  budget, and **bumpers** bounce shells and shove tanks.
+- **Conveyors** carry idle tanks along the belt; driving against one
+  is a fight you mostly lose. **Mud** slows driving to a crawl.
+- **Pickup pedestals** in the middle of the action offer four
+  power-ups (below), respawning after a while.
+
+## Power-ups
+
+- **Triple shot** (8 s): every shot fires three shells in a spread.
+- **Shield** (10 s): soaks one hit of any kind, then pops. The
+  shrinking arena is a place, not a hit, and still gets you.
+- **Speed** (6 s): drive about a third faster.
+- **Homing missile**: a charge for your next shot. The missile locks
+  onto the nearest enemy in clear sight — the target gets spinning
+  lock brackets and a closing ring, plus a feed warning — then steers
+  firmly after a short lock-on moment. Walls stop it, and breaking
+  line of sight stops the steering, so keep cover between you and it.
+
 ## Rules
 
-- A match is a series of rounds. Each round uses a new random maze and
-  tanks spawn spread around the perimeter, opposite-ish corners first.
+- A match is a series of rounds. Tanks spawn spread around the
+  perimeter, opposite-ish corners first, facing the centre.
 - A round ends when one tank (or one team) remains, or after 30 s. On
   timeout the leader wins the round: most knockouts that round in
-  free-for-all, then most tanks alive and most team knockouts in teams.
-  A tie awards no win. There is a 2.5 s break between rounds.
-- One hit of any kind knocks a tank out for the rest of the round.
+  free-for-all, then most tanks alive and most team knockouts in
+  teams. A tie awards no win. There is a 2.5 s break between rounds.
+- **Sudden death**: at 15 s a warning appears; at 19 s the arena
+  starts shrinking toward the centre. The safe ground is rimmed in
+  danger red, and a tank that stays outside it for over a second is
+  knocked out. Nobody gets to camp a stalemate until the timer.
+- One hit of any kind knocks a tank out for the rest of the round,
+  unless a shield soaks it.
 - Shells fly at 520 px/s and bounce off walls up to 3 times, then
-  fizzle at the next wall. Shells destroy each other on contact. A
-  shell hits any tank, including your own and your teammates', once it
-  has left your barrel.
+  fizzle at the next wall. Mirror walls reflect without spending that
+  budget. Shells destroy each other on contact. A shell hits any
+  tank, including your own and your teammates', once it has left your
+  barrel.
 - Mines arm after 1 s, explode on touch when armed or when shot at any
-  time, and chain-detonate nearby mines. The blast knocks out every
-  tank in it, owner included. The mine's owner is credited with the
-  knockouts.
+  time, and chain-detonate nearby mines and barrels. The blast knocks
+  out every tank in it, owner included. The mine's owner is credited
+  with the knockouts.
 - Ranking is by round wins, then knockouts, then fewer deaths. Teams
   rank by team round wins, then team knockouts, then team deaths.
   Bonus is +2 per knockout, capped at 20.
@@ -56,13 +123,34 @@ ranking before knockouts do.
 ## Bots
 
 Bots plan shots by casting the shell path with the simulation's own
-path code, considering direct shots, one-bounce reflections off wall
-segments and (on hard) multi-bounce sweeps. They reject shots whose
-cast path first hits themselves or a teammate, lead moving targets by
-difficulty, dodge shells whose cast path crosses them, slip behind
-walls while reloading, and lay mines in corridors on their route.
-They navigate cell to cell through the maze and keep a preferred
-fighting range.
+path code — walls, diagonals, pillars, mirrors, gates and portal warps
+included — considering direct shots, one-bounce reflections and (on
+hard) multi-bounce sweeps. They reject shots whose cast path first
+hits themselves or a teammate, lead moving targets by difficulty,
+dodge shells whose cast path crosses them (portal jumps included),
+slip out of sight while reloading, and lay mines while on the move.
+
+They understand the props, each at its difficulty's level:
+
+- **Barrels**: hard bots aim at barrels next to enemies and never
+  their own feet; all difficulties drift away from barrels they are
+  standing next to (hard notices sooner), and path costs near barrels
+  rise with difficulty.
+- **Teleporters**: navigation routes through portals when that is
+  shorter, and shot planning casts through them.
+- **Switches**: when a closed gate blocks the way, bots drive over
+  the switch (hard always, easy rarely); hard and normal bots also
+  shoot switches credited as opening their lane.
+- **Power-ups**: bots detour to ready pedestals within a range that
+  grows with difficulty, skip power-ups they already have, and fire a
+  homing charge on sight.
+- **Shrinking arena**: bots head for the safe ground ahead of the
+  shrink, sooner on harder difficulties.
+
+Movement itself uses a nav grid sampled from the real arena shapes
+plus solid props, smoothed into driveable waypoints, so bots route
+around walls, through gates when open, and out of mud when a fight is
+not there.
 
 | Difficulty | Reaction | Aim noise | Shot planning |
 |---|---|---|---|
@@ -75,27 +163,37 @@ between, so the delay is real.
 
 ## Implementation notes
 
-- `maze.js`: the 13 by 7 cell grid fitted between the clear top HUD band
-  (0 to 180) and bottom HUD band (1000 to 1080) so no panel covers the
-  playfield, wall code encoding, maze generation (spanning tree plus loop
-  walls), spawn spread and cell pathfinding.
-- `movement.js`: driving, hull and turret turning, wall and tank
+- `arenas.js`: the six designed layouts, wall shapes (rectangles,
+  diagonals, pillars, low walls), spawn spread, prop variants and the
+  pure builder behind the compact `[id, variant, flip]` snapshot key.
+  `navigate.js`: the bot nav grid (passability from real shapes and
+  solid props, barrel danger costs, teleporter edges).
+- `movement.js`: driving (including speed multipliers and conveyor
+  drift), hull and turret turning, wall/diagonal/pillar/tank
   separation, shared by `step` and `predictSelf`.
-- `path.js`: shell path casting against walls and circles, shared by
-  shell flight and bot aim planning.
-- `shells.js`: firing, shell flight, bounces, fizzles and shell clashes.
-- `combat.js`: knockouts, mine laying, explosions and chains.
-- `rounds.js`: round setup, elimination and timeout decisions, breaks,
-  and match ending.
+- `path.js`: shell path casting against walls, diagonals, pillars,
+  mirrors, gates, bumpers, crates and portal warps, shared by shell
+  flight and bot aim planning.
+- `shells.js`: firing (triple shot, homing missiles), shell flight,
+  bounces, portal warps, fizzles and shell clashes.
+- `combat.js`: knockouts and shields, mines, barrel explosions and
+  chain credits, crate drops. `powerups.js`: the four pedestal items.
+- `rounds.js`: arena picking per round, elimination and timeout
+  decisions, sudden-death shrinking, breaks, and match ending.
 - `aiming.js`, `bot.js` and `bot-move.js`: shot search, target choice,
   dodging, cover, corridor mines, line of sight and steering.
 - `results.js`: match ranking, team ranking, bonuses and highlights.
-- `render/`: the real look split by responsibility: `arena.js` (toy wall
-  blocks and floor), `tanks.js` (treads, hulls, turrets, drivers and
-  wrecks), `projectiles.js` (shell trails and blinking mines), `hud.js`
-  (round wins, round pill, local fire and mine status, announcements),
-  `effects.js` (event sounds, particles and shake) and `state.js`
+- `render/`: `arena.js` (floor, wall blocks, low slabs, diagonals,
+  pillars, shrink zone, and the rebuilt arena props), `tanks.js`
+  (treads, hulls, turrets, drivers, wrecks, shield rings and homing
+  lock warnings), `projectiles.js` (shell and missile trails,
+  blinking mines), `hud.js` (round wins, round pill with sudden-death
+  states, local power-up chips, announcements), `effects.js` (event
+  sounds via the props FX, particles and shake) and `state.js`
   (render-only trails, recoil and hit marks).
-- The view carries the 202 character wall code, per-tank position,
-  velocity, hull and turret angles, cooldown and mine count, plus
-  shells and mines as bare positions.
+- The view carries the arena key `[id, variant, flip]`, compact prop
+  rows from the props library, the shrink zone when sudden death is
+  live, per-tank position, velocity, angles, cooldown, mine count and
+  any active power timers (short field names, only while active),
+  plus shells and mines as bare positions (missiles add their lock
+  target and lock fraction).

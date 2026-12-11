@@ -2,18 +2,38 @@
 // positions and the 20 s finish rule. Results live in results.js.
 
 import { round1, round2 } from '../../src/engine/math.js';
+import { createProps, propsView, stepProps } from '../../src/props/index.js';
 import {
-  KART_RADIUS, applyBoost, startHop, stepKart,
+  JUMP_PAD_TIME, KART_RADIUS, applyBoost, startHop, stepKart,
 } from './kart.js';
-import { levelAtDistance } from './track.js';
+import { levelAtDistance, nearestOnTrack } from './track.js';
 import { ordinal, playerName } from './results.js';
 import {
-  collideWalls, crossedGate, jumpAt, padAt, spawnPoint, surfaceAt,
+  collideWalls, crossedGate, jumpAt, padAt, propSurfaceAt, spawnPoint, surfaceAt,
 } from './track-query.js';
 
-export const HARD_LIMIT = 210;
+export const HARD_LIMIT = 240;
 export const FINISH_WINDOW = 20;
 export const LAP_CHOICES = [2, 3, 5];
+
+// Prop types whose state changes between snapshots (moving blocks and
+// spinners move, barrels fuse and hide, bumpers and teleporters flash).
+// Everything else is static layout the client rebuilds from the track
+// definition, so only these rows ride along in the compact view.
+const DYNAMIC_PROP_TYPES = new Set([
+  'movingBlock', 'spinner', 'barrel', 'bumper', 'teleporter', 'crate',
+]);
+
+/**
+ * Effective hard time limit for a race: 5-lap races get room for slow
+ * fields while staying inside the roundSeconds*1.5 contract cap.
+ * @param {object} state - The game state.
+ * @returns {number} Seconds.
+ */
+export function raceLimit(state) {
+  const laps = state && state.lapsTotal ? state.lapsTotal : 3;
+  return Math.min(295, Math.max(HARD_LIMIT, laps * 60));
+}
 
 const BONUS_PER_RECORD = 3;
 const MAX_BONUS = 20;
@@ -33,6 +53,7 @@ function createKart(track, info, index) {
     slot: typeof info.slot === 'number' ? info.slot : index,
     x: spawn.x,
     y: spawn.y,
+    r: KART_RADIUS,
     vx: 0,
     vy: 0,
     angle: spawn.angle,
@@ -110,6 +131,7 @@ export function setupRound(ctx, track) {
     trackId: track.id,
     lapsTotal: LAP_CHOICES.includes(wantedLaps) ? wantedLaps : 3,
     time: 0,
+    props: createProps(track.propDefs || [], { dimension: '2d' }),
     karts: (ctx.players || []).map((info, index) => createKart(track, info, index)),
     leaderFinishAt: null,
     finishCount: 0,
@@ -135,6 +157,8 @@ function collideKarts(state, ctx) {
       const b = karts[j];
       // Karts on different levels (bridge over ground road) never meet.
       if ((a.level || 0) !== (b.level || 0)) continue;
+      // A kart in the air sails over grounded karts (and vice versa).
+      if (a.hopTime > 0 || b.hopTime > 0) continue;
       let dx = b.x - a.x;
       let dy = b.y - a.y;
       let dist = Math.hypot(dx, dy);
@@ -185,10 +209,14 @@ function collideKarts(state, ctx) {
  * @param {object} ctx - The simulation context.
  * @returns {void}
  */
-function updateProgress(track, kart, ctx) {
+function updateProgress(track, kart, ctx, props) {
   const found = surfaceAt(track, kart.x, kart.y, kart.sampleIndex);
   kart.sampleIndex = found.nearest.index;
   kart.surface = found.surface;
+  if (!found.shortcut) {
+    const propSurface = propSurfaceAt(props, kart.x, kart.y);
+    if (propSurface) kart.surface = propSurface.surface;
+  }
   const wasShortcut = kart.inShortcut;
   kart.inShortcut = Boolean(found.shortcut);
   if (kart.inShortcut && !wasShortcut && kart.shortcutCd <= 0) {
@@ -226,7 +254,9 @@ function applyPads(track, kart, ctx) {
 
   const jump = jumpAt(track, kart.x, kart.y, kart.level || 0);
   if (jump && kart.jumpCd <= 0 && kart.hopTime <= 0) {
-    if (startHop(kart)) kart.jumpCd = 2.5;
+    // Jump pads launch a longer flight than the driver's own hop, so a
+    // pond, lava pool or gap under the arc can actually be cleared.
+    if (startHop(kart, JUMP_PAD_TIME)) kart.jumpCd = 2.5;
   }
 }
 
@@ -302,7 +332,12 @@ export function stepRound(state, inputs, track, ctx) {
 
     const found = surfaceAt(track, kart.x, kart.y, kart.sampleIndex);
     kart.sampleIndex = found.nearest.index;
-    const outcome = stepKart(kart, inputs ? inputs[kart.id] : null, dt, found.props);
+    let surfaceProps = found.props;
+    if (!found.shortcut) {
+      const propSurface = propSurfaceAt(state.props, kart.x, kart.y);
+      if (propSurface) surfaceProps = propSurface.props;
+    }
+    const outcome = stepKart(kart, inputs ? inputs[kart.id] : null, dt, surfaceProps);
     if (outcome.driftStarted) {
       ctx.emit('driftStart', { playerId: kart.id, x: kart.x, y: kart.y, angle: kart.angle });
     }
@@ -322,8 +357,44 @@ export function stepRound(state, inputs, track, ctx) {
 
   collideKarts(state, ctx);
 
+  // Interactive props (boost strips, conveyors, teleporters, bumpers,
+  // spinners, moving blocks, barrels and surface drag): grounded
+  // karts only, so a kart in the air sails over props as it sails
+  // over other karts. The library forwards its events (teleport,
+  // explode, prop hits) to clients through ctx.emit.
+  const grounded = state.karts.filter((kart) => kart.hopTime <= 0);
+  const propStart = new Map(grounded.map((kart) => [kart.id, { x: kart.x, y: kart.y }]));
+  const propEvents = stepProps(state.props, ctx, grounded, { dimension: '2d' });
+  for (const event of propEvents) {
+    if (event.type !== 'teleport' || !event.bodyId) continue;
+    const kart = state.karts.find((candidate) => candidate.id === event.bodyId);
+    if (!kart) continue;
+    // Re-anchor the kart on the exit road before progress and gates
+    // are measured, so the teleport jump counts as forward progress
+    // and the long segment across the map can never cross a gate.
+    const nearest = nearestOnTrack(track, kart.x, kart.y);
+    const length = track.length;
+    let delta = ((nearest.distAlong - kart.distAlong) % length + length) % length;
+    if (delta > length / 2) delta -= length;
+    kart.totalProgress += delta;
+    kart.distAlong = nearest.distAlong;
+    kart.sampleIndex = nearest.index;
+    kart.prevX = kart.x;
+    kart.prevY = kart.y;
+  }
+  // Props may have pushed a kart into a wall; settle only the karts
+  // they actually moved (an untouched kart stays exactly predictable
+  // for the client's predictSelf, which never runs props).
   for (const kart of state.karts) {
-    updateProgress(track, kart, ctx);
+    const before = propStart.get(kart.id);
+    if (before && Math.hypot(kart.x - before.x, kart.y - before.y) > 0.01) {
+      collideWalls(track, kart);
+    }
+  }
+  collideKarts(state, ctx);
+
+  for (const kart of state.karts) {
+    updateProgress(track, kart, ctx, state.props);
     applyPads(track, kart, ctx);
     if (!kart.finished && crossedGate(track, kart.nextGate, kart.prevX, kart.prevY, kart.x, kart.y, kart.level || 0)) {
       const gateIndex = kart.nextGate;
@@ -347,7 +418,7 @@ export function stepRound(state, inputs, track, ctx) {
 export function isRaceOver(state, ctx) {
   if (state.karts.length > 0 && state.karts.every((kart) => kart.finished)) return true;
   if (state.leaderFinishAt !== null && ctx.time - state.leaderFinishAt >= FINISH_WINDOW) return true;
-  return ctx.time >= HARD_LIMIT;
+  return ctx.time >= raceLimit(state);
 }
 
 /**
@@ -362,12 +433,16 @@ export function makeView(state) {
   }
   const left = state.leaderFinishAt !== null
     ? Math.max(0, FINISH_WINDOW - (state.time - state.leaderFinishAt))
-    : Math.max(0, HARD_LIMIT - state.time);
+    : Math.max(0, raceLimit(state) - state.time);
+  const propRows = (state.props || []).map((prop) => (
+    DYNAMIC_PROP_TYPES.has(prop.type) ? propsView([prop])[0] : null
+  ));
   return {
     trackId: state.trackId,
     laps: state.lapsTotal,
     timeLeft: round1(left),
     scores,
+    props: propRows,
     karts: state.karts.map((kart) => ({
       id: kart.id,
       x: round1(kart.x),

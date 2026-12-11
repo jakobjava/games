@@ -2,6 +2,10 @@ import { clamp, lerp } from '../../src/engine/math.js';
 import { fromYawPitch } from '../../src/engine/vec3.js';
 import { blockContainsPoint, groundHeightAt } from '../../src/engine/world3d.js';
 import { GRAVITY } from './movement.js';
+import { RECOVERY_TIME } from './recoil.js';
+
+export { BOOMER_PATTERN, moveFracForPlayer, recoilOffset, shotOffsetFor, spreadFor } from './recoil.js';
+export { RECOVERY_TIME };
 
 export const MAIN_WEAPONS = ['zapper', 'boomer', 'longshot'];
 export const SWAP_TIME = 0.35;
@@ -9,6 +13,9 @@ export const SPRINT_READY_TIME = 0.15;
 export const ABILITY_COOLDOWN = 12;
 export const PAD_LIFETIME = 8;
 export const LONGSHOT_CHARGE_TIME = 0.8;
+export const OVERCHARGE_TIME = 8;
+export const OVERCHARGE_DAMAGE_MUL = 1.5;
+export const OVERCHARGE_INTERVAL_MUL = 0.75;
 
 export const WEAPONS = {
   zapper: {
@@ -109,30 +116,6 @@ export function damageForShot(weaponId, isHead, distance, chargeFrac = 1) {
 }
 
 /**
- * Angular spread (radians) of one pellet for a player right now. Spread
- * grows with the shooter's speed and, for the Zapper, with sustained fire.
- * @param {object} player - The shooter (needs vel, heat and currentWeapon).
- * @param {string} weaponId - The blaster id.
- * @param {number} [chargeFrac=1] - Longshot charge fraction 0..1.
- * @returns {number} The spread in radians.
- */
-export function spreadFor(player, weaponId, chargeFrac = 1) {
-  const speed = player && player.vel ? Math.hypot(player.vel.x, player.vel.z) : 0;
-  const moveFrac = clamp(speed / 9, 0, 1.5);
-  if (weaponId === 'boomer') {
-    return (7 * Math.PI) / 180;
-  }
-  if (weaponId === 'longshot') {
-    return lerp(0.01, 0.0012, clamp(chargeFrac, 0, 1)) + moveFrac * 0.002;
-  }
-  if (weaponId === 'pop') {
-    return 0.005 + moveFrac * 0.007;
-  }
-  const heat = player && typeof player.heat === 'number' ? player.heat : 0;
-  return 0.0035 + moveFrac * 0.011 + heat * 0.02;
-}
-
-/**
  * Reset a player's weapon fields for a fresh life.
  * @param {object} player - The player to reset.
  * @returns {void}
@@ -151,7 +134,9 @@ export function resetWeapons(player) {
   player.swapTimer = 0;
   player.chargeTime = 0;
   player.charging = false;
-  player.heat = 0;
+  player.recoilIndex = 0;
+  player.lastShotAt = -100;
+  player.overcharge = 0;
   player.readyTimer = 0;
   player.wasSprinting = false;
   player.zooming = false;
@@ -196,16 +181,20 @@ function tickDown(player, field, dt) {
  * @param {object} state - The game state (unused, kept for symmetry).
  * @param {object} player - The shooter.
  * @param {object} ctx - The simulation context.
+ * @param {boolean} [announce=true] - Emit the reload-start event (false when
+ *   an empty-click already announced the attempt this tick).
  * @returns {boolean} True when the reload started.
  */
-function startReload(state, player, ctx) {
+function startReload(state, player, ctx, announce = true) {
   const def = WEAPONS[player.currentWeapon];
   if (!def || player.reloadTimer > 0) return false;
   if ((player.ammo[player.currentWeapon] || 0) >= def.magazine) return false;
   player.reloadTimer = def.reloadTime;
   player.charging = false;
   player.chargeTime = 0;
-  ctx.emit('reload', { playerId: player.id, weapon: player.currentWeapon, done: false });
+  if (announce) {
+    ctx.emit('reload', { playerId: player.id, weapon: player.currentWeapon, done: false });
+  }
   return true;
 }
 
@@ -232,7 +221,12 @@ export function updateWeapons(state, player, input, ctx) {
   tickDown(player, 'swapTimer', dt);
   tickDown(player, 'readyTimer', dt);
   tickDown(player, 'abilityCd', dt);
-  player.heat = Math.max(0, (player.heat || 0) - dt * 0.9);
+  if (typeof player.recoilIndex !== 'number') player.recoilIndex = 0;
+  const now = typeof ctx.time === 'number' && Number.isFinite(ctx.time) ? ctx.time : 0;
+  if (now > 0 && typeof player.lastShotAt === 'number'
+    && now - player.lastShotAt > RECOVERY_TIME) {
+    player.recoilIndex = 0;
+  }
 
   // Sprinting puts the blaster away; it needs a short ready time after.
   if (player.wasSprinting && !player.sprinting) {
@@ -259,6 +253,7 @@ export function updateWeapons(state, player, input, ctx) {
       player.reloadTimer = 0;
       player.charging = false;
       player.chargeTime = 0;
+      player.recoilIndex = 0;
       player.fireTimer = Math.max(player.fireTimer || 0, SWAP_TIME);
       ctx.emit('swap', { playerId: player.id, weapon: other });
     }
@@ -300,6 +295,11 @@ export function updateWeapons(state, player, input, ctx) {
     || player.sprinting || (player.readyTimer || 0) > 0;
   const primaryDown = downFlag(input, 'primary');
   const primaryPressed = pressedFlag(input, 'primary');
+  const pushShot = (weapon, chargeFrac) => {
+    shots.push({ weapon, chargeFrac, recoilIndex: player.recoilIndex || 0 });
+    player.recoilIndex = (player.recoilIndex || 0) + 1;
+    player.lastShotAt = now;
+  };
 
   // Longshot: charge while held, fire on release.
   if (def.chargeShot) {
@@ -319,10 +319,14 @@ export function updateWeapons(state, player, input, ctx) {
       player.chargeTime = 0;
       if ((player.ammo.longshot || 0) > 0) {
         player.ammo.longshot -= 1;
-        player.fireTimer = def.interval;
+        player.fireTimer = def.interval * ((player.overcharge || 0) > 0 ? OVERCHARGE_INTERVAL_MUL : 1);
         player.protection = 0;
-        shots.push({ weapon: 'longshot', chargeFrac });
+        pushShot('longshot', chargeFrac);
       }
+    }
+    if (primaryDown && primaryPressed && (player.ammo.longshot || 0) <= 0) {
+      ctx.emit('emptyClick', { playerId: player.id, weapon: 'longshot' });
+      startReload(state, player, ctx, false);
     }
     return shots;
   }
@@ -333,16 +337,14 @@ export function updateWeapons(state, player, input, ctx) {
   if (!wantsFire) return shots;
   if ((player.fireTimer || 0) > 0) return shots;
   if ((player.ammo[player.currentWeapon] || 0) <= 0) {
-    startReload(state, player, ctx);
+    ctx.emit('emptyClick', { playerId: player.id, weapon: player.currentWeapon });
+    startReload(state, player, ctx, false);
     return shots;
   }
   player.ammo[player.currentWeapon] -= 1;
-  player.fireTimer = def.interval;
+  player.fireTimer = def.interval * ((player.overcharge || 0) > 0 ? OVERCHARGE_INTERVAL_MUL : 1);
   player.protection = 0;
-  if (player.currentWeapon === 'zapper') {
-    player.heat = clamp((player.heat || 0) + 0.07, 0, 1);
-  }
-  shots.push({ weapon: player.currentWeapon, chargeFrac: 1 });
+  pushShot(player.currentWeapon, 1);
   return shots;
 }
 

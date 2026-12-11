@@ -1,11 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSimulation } from '../src/engine/sim.js';
-import { groundHeightAt } from '../src/engine/world3d.js';
+import { aabbOverlapsBlock, groundHeightAt, queryBox } from '../src/engine/world3d.js';
+import { PLAYER_HEIGHT, PLAYER_RADIUS } from '../src/engine/mover3d.js';
 import blaster from '../games/blaster/game.js';
-import { damageForShot } from '../games/blaster/weapons.js';
-import { MAPS, getMapWorld, getMapNav } from '../games/blaster/maps/index.js';
+import {
+  BOOMER_PATTERN, damageForShot, recoilOffset, shotOffsetFor,
+} from '../games/blaster/weapons.js';
+import { CROUCH_HEIGHT } from '../games/blaster/movement.js';
+import {
+  MAPS, getMapNav, getMapWorld, mapById, pickMap,
+} from '../games/blaster/maps/index.js';
 import { findPath } from '../src/engine/nav3d.js';
+import { gateIsPassable } from '../src/props/index.js';
+import { createRng } from '../src/engine/rng.js';
 import { palette } from '../src/gfx/palette.js';
 import { handleBlasterEvent } from '../games/blaster/render/events.js';
 import { processGameEvents } from '../src/scenes/match-helpers.js';
@@ -89,6 +97,7 @@ function place(sim, index, pos, look = { yaw: 0, pitch: 0 }) {
   player.slideJump = false;
   player.reloadTimer = 0;
   player.fireTimer = 0;
+  player.overcharge = 0;
   player.chargeTime = 0;
   player.charging = false;
   return player;
@@ -157,22 +166,62 @@ function speedOf(player) {
   return Math.hypot(player.vel.x, player.vel.z);
 }
 
-test('maps have 12 spawns, 4 packs, jump pads and standable points', () => {
-  assert.equal(MAPS.length, 3);
+/**
+ * Blocks a player body (crouch-aware capsule) overlaps right now.
+ * @param {object} world - The collision world.
+ * @param {object} player - The player state.
+ * @returns {Array<object>} Overlapping blocks.
+ */
+function bodyOverlaps(world, player) {
+  const height = player.crouch ? CROUCH_HEIGHT : PLAYER_HEIGHT;
+  const aabb = {
+    min: { x: player.pos.x - PLAYER_RADIUS, y: player.pos.y, z: player.pos.z - PLAYER_RADIUS },
+    max: { x: player.pos.x + PLAYER_RADIUS, y: player.pos.y + height, z: player.pos.z + PLAYER_RADIUS },
+  };
+  return queryBox(world, aabb).filter((block) => aabbOverlapsBlock(aabb, block));
+}
+
+test('maps have spawns, pedestals, jump pads and standable points', () => {
+  assert.equal(MAPS.length, 4);
+  const expectedSpawns = {
+    rooftops: 12, 'toy-factory': 12, 'frost-yard': 12, 'pocket-yard': 8,
+  };
   for (const map of MAPS) {
-    assert.equal(map.spawns.length, 12, map.id);
-    assert.equal(map.healthPacks.length, 4, map.id);
-    assert.ok(map.jumpPads.length >= 2 && map.jumpPads.length <= 3, map.id);
+    assert.equal(map.spawns.length, expectedSpawns[map.id], map.id);
+    const defs = map.propDefs || [];
+    const byType = (type) => defs.filter((def) => def.type === type);
+    assert.equal(byType('pedestal').filter((def) => def.item === 'health').length, 3, map.id);
+    assert.equal(byType('pedestal').filter((def) => def.item === 'overcharge').length, 1, map.id);
+    assert.ok(byType('jumpPad').length >= 1, map.id);
+    assert.equal(byType('teleporter').length, 2, map.id);
+    assert.ok(byType('barrel').length >= 2, map.id);
+    assert.ok(byType('gate').length >= 1, map.id);
+    assert.ok(byType('switch').length >= 1, map.id);
+    assert.equal(byType('movingBlock').length, 1, map.id);
     const world = getMapWorld(map);
-    for (const spawn of map.spawns) {
-      const ground = groundHeightAt(world, spawn.x, spawn.z, spawn.y + 0.01);
-      assert.ok(Math.abs(ground - spawn.y) < 1e-6, `${map.id} spawn ${spawn.x},${spawn.z}`);
-    }
-    for (const pack of map.healthPacks) {
-      const ground = groundHeightAt(world, pack.x, pack.z, pack.y + 0.01);
-      assert.ok(Math.abs(ground - pack.y) < 1e-6, `${map.id} pack ${pack.x},${pack.z}`);
-    }
+    const stands = (point, label) => {
+      const ground = groundHeightAt(world, point.x, point.z, point.y + 0.01);
+      assert.ok(Math.abs(ground - point.y) < 1e-6, `${map.id} ${label} ${point.x},${point.z}`);
+    };
+    for (const spawn of map.spawns) stands(spawn, 'spawn');
+    for (const pedestal of byType('pedestal')) stands(pedestal, 'pedestal');
+    for (const pad of byType('jumpPad')) stands(pad, 'jump pad');
+    for (const portal of byType('teleporter')) stands(portal, 'teleporter');
+    for (const switchProp of byType('switch')) stands(switchProp, 'switch');
   }
+});
+
+test('the compact map only joins the random pool for 2 to 4 players', () => {
+  for (let seed = 1; seed <= 120; seed += 1) {
+    assert.notEqual(pickMap({}, createRng(seed), 8).id, 'pocket-yard');
+    assert.notEqual(pickMap({}, createRng(seed), 5).id, 'pocket-yard');
+  }
+  const smallPool = new Set();
+  for (let seed = 1; seed <= 120; seed += 1) {
+    smallPool.add(pickMap({}, createRng(seed), 3).id);
+  }
+  assert.ok(smallPool.has('pocket-yard'), 'pocket yard dealt to small rounds');
+  assert.equal(pickMap({ map: 'pocket-yard' }, createRng(1), 8).id, 'pocket-yard');
 });
 
 test('maps have lane structure, ramps, theme props and bot paths', () => {
@@ -180,22 +229,38 @@ test('maps have lane structure, ramps, theme props and bot paths', () => {
     rooftops: ['vent', 'ac', 'tank', 'railing'],
     'toy-factory': ['conveyor', 'press', 'crate', 'pipeRack', 'toyBlock', 'pipeRun', 'gear'],
     'frost-yard': ['fountain', 'snowdrift', 'hedgeCap', 'iceWall', 'pine', 'pond'],
+    'pocket-yard': [],
   };
   for (const map of MAPS) {
-    assert.ok(map.blocks.length >= 36, `${map.id} block count ${map.blocks.length}`);
+    const minBlocks = map.id === 'pocket-yard' ? 20 : 36;
+    const minNodes = map.id === 'pocket-yard' ? 120 : 300;
+    assert.ok(map.blocks.length >= minBlocks, `${map.id} block count ${map.blocks.length}`);
     assert.ok(map.blocks.filter((block) => block.ramp).length >= 5, `${map.id} ramps`);
     const kinds = new Set((map.props || []).map((prop) => prop.kind));
     for (const kind of expectedProps[map.id]) {
       assert.ok(kinds.has(kind), `${map.id} missing prop kind ${kind}`);
     }
     // Bots navigate by the graph: every spawn must reach every health
-    // pack and the first spawn, or packs and spawns sit off the lanes.
+    // pedestal, the overcharge and the first spawn, or those spots sit
+    // off the lanes. Jump pads and teleporters are graph edges too.
     const graph = getMapNav(map);
-    assert.ok(graph.nodes.length >= 300, `${map.id} nav nodes ${graph.nodes.length}`);
+    assert.ok(graph.nodes.length >= minNodes, `${map.id} nav nodes ${graph.nodes.length}`);
+    const pedestals = (map.propDefs || []).filter((def) => def.type === 'pedestal');
     for (const spawn of map.spawns) {
       assert.ok(findPath(graph, spawn, map.spawns[0]), `${map.id} spawn path ${spawn.x},${spawn.z}`);
-      for (const pack of map.healthPacks) {
-        assert.ok(findPath(graph, spawn, pack), `${map.id} pack path ${spawn.x},${spawn.z} -> ${pack.x},${pack.z}`);
+      for (const pedestal of pedestals) {
+        assert.ok(
+          findPath(graph, spawn, pedestal),
+          `${map.id} pedestal path ${spawn.x},${spawn.z} -> ${pedestal.x},${pedestal.z}`,
+        );
+      }
+    }
+    for (const def of map.propDefs || []) {
+      if (def.type === 'jumpPad') {
+        assert.ok(findPath(graph, def, def.land), `${map.id} pad path ${def.id}`);
+      }
+      if (def.type === 'teleporter') {
+        assert.ok(findPath(graph, map.spawns[0], def), `${map.id} portal path ${def.id}`);
       }
     }
   }
@@ -311,6 +376,54 @@ test('damage falls off with range as designed', () => {
   assert.ok(close(damageForShot('longshot', true, 30, 1), 180));
 });
 
+test('first shots are exact and sustained fire follows a fixed pattern', () => {
+  // First shot of every weapon lands on the crosshair, even while moving.
+  for (const weapon of ['zapper', 'boomer', 'longshot', 'pop']) {
+    assert.deepEqual(shotOffsetFor(weapon, 0, 1.3, 0, 1), { x: 0, y: 0 }, weapon);
+  }
+  assert.deepEqual(recoilOffset('longshot', 0, 0, 1), { x: 0, y: 0 });
+  // Boomer pellets form one fixed, repeatable pattern (centre pellet exact).
+  const again = BOOMER_PATTERN.map((entry) => ({ ...entry }));
+  assert.deepEqual(BOOMER_PATTERN, again);
+  assert.equal(new Set(BOOMER_PATTERN.map((o) => `${o.x},${o.y}`)).size, 8);
+  // Zapper sustained fire climbs deterministically and grows while moving.
+  const standing = recoilOffset('zapper', 4, 0);
+  const moving = recoilOffset('zapper', 4, 1);
+  assert.deepEqual(recoilOffset('zapper', 4, 0), standing);
+  assert.ok(standing.y > recoilOffset('zapper', 1, 0).y, 'pattern climbs');
+  assert.ok(moving.y > standing.y, 'moving spray climbs more');
+  assert.ok(recoilOffset('pop', 1, 0).y > 0, 'pop clicks climb a little');
+  // A partly charged Longshot stays exact only at full charge.
+  assert.ok(recoilOffset('longshot', 0, 0, 0.5).y > 0);
+});
+
+test('a held Zapper burst lands fixed shots and recovers after a pause', () => {
+  const sim = makeSim();
+  const shooter = place(sim, 0, { x: 0, y: 0, z: -10 });
+  const target = place(sim, 1, { x: 0, y: 0, z: -20 });
+  settle(sim);
+  const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
+  const look = lookAt(eye, { x: 0, y: 0.9, z: -20 });
+  const burst = runTicks(sim, 30, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.equal(burst.filter((e) => e.type === 'hit').length, 5);
+  assert.equal(target.hp, 40);
+  assert.equal(shooter.recoilIndex, 5);
+  runTicks(sim, 30, () => ({
+    p1: makeInput({ look }),
+    p2: makeInput({}),
+  }));
+  assert.equal(shooter.recoilIndex, 0);
+  runTicks(sim, 1, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.equal(target.hp, 28);
+  assert.equal(shooter.recoilIndex, 1);
+});
+
 test('a body shot and a headshot deal their different damage', () => {
   for (const head of [false, true]) {
     const sim = makeSim();
@@ -407,6 +520,28 @@ test('an empty magazine reloads back to full over the reload time', () => {
   assert.equal(shooter.ammo.zapper, 30);
 });
 
+test('firing an empty blaster clicks once and auto-reloads', () => {
+  const sim = makeSim();
+  const shooter = place(sim, 0, { x: 0, y: 0, z: -10 });
+  shooter.ammo.zapper = 0;
+  const first = runTicks(sim, 1, () => ({
+    p1: makeInput({ primary: true, look: { yaw: 0, pitch: 1 } }),
+    p2: makeInput({}),
+  }));
+  assert.ok(first.some((e) => e.type === 'emptyClick'), 'empty click emitted');
+  assert.ok(shooter.reloadTimer > 0, 'reload started');
+  const held = runTicks(sim, 30, () => ({
+    p1: makeInput({ primary: true, look: { yaw: 0, pitch: 1 } }),
+    p2: makeInput({}),
+  }));
+  assert.equal(held.filter((e) => e.type === 'emptyClick').length, 0);
+  runTicks(sim, 120, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(shooter.ammo.zapper, 30);
+});
+
 test('health regenerates only after 4 seconds without damage', () => {
   const sim = makeSim();
   const player = place(sim, 0, { x: 2, y: 0, z: -8 });
@@ -426,23 +561,165 @@ test('health regenerates only after 4 seconds without damage', () => {
   sim.drainEvents();
 });
 
-test('a health pack heals 50 and comes back after 20 seconds', () => {
+test('a health pedestal heals 50 and comes back after its respawn', () => {
   const sim = makeSim();
-  const packPos = sim.state.packs[3];
-  const player = place(sim, 0, { x: packPos.x, y: packPos.y, z: packPos.z });
+  const pedestal = sim.state.props.find(
+    (prop) => prop.type === 'pedestal' && prop.item === 'health' && prop.x === 0,
+  );
+  assert.ok(pedestal, 'south health pedestal exists');
+  const player = place(sim, 0, { x: pedestal.x, y: pedestal.y, z: pedestal.z });
   player.hp = 50;
   const events = runTicks(sim, 1, () => ({
     p1: makeInput({}),
     p2: makeInput({}),
   }));
   assert.equal(player.hp, 100);
-  assert.equal(sim.state.packs[3].active, false);
-  assert.ok(events.some((event) => event.type === 'pickup'));
-  runTicks(sim, 60 * 20 + 5, () => ({
+  assert.equal(pedestal.ready, false);
+  assert.ok(events.some((event) => event.type === 'pickup' && event.data.item === 'health'));
+  runTicks(sim, 60 * 12 + 5, () => ({
     p1: makeInput({}),
     p2: makeInput({}),
   }));
-  assert.equal(sim.state.packs[3].active, true);
+  assert.equal(pedestal.ready, true);
+});
+
+test('overcharge empowers shots for a few seconds', () => {
+  const sim = makeSim();
+  const pedestal = sim.state.props.find(
+    (prop) => prop.type === 'pedestal' && prop.item === 'overcharge',
+  );
+  const player = place(sim, 0, { x: pedestal.x, y: pedestal.y, z: pedestal.z });
+  const events = runTicks(sim, 2, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.ok(player.overcharge > 7, `overcharge ${player.overcharge}`);
+  assert.ok(events.some((event) => event.type === 'pickup' && event.data.item === 'overcharge'));
+  assert.equal(sim.view().players[0].over > 0, true);
+  // A Zapper body hit deals 12 x 1.5 while overcharged.
+  const shooter = place(sim, 0, { x: 2, y: 0, z: -8 });
+  shooter.overcharge = 5;
+  const target = place(sim, 1, { x: 2, y: 0, z: -18 });
+  settle(sim);
+  shooter.overcharge = 5;
+  const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
+  const look = lookAt(eye, { x: 2, y: 0.9, z: -18 });
+  runTicks(sim, 1, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.equal(target.hp, 82);
+  runTicks(sim, 60 * 9, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(player.overcharge, 0);
+});
+
+test('a jump pad flights a player onto the skybridge', () => {
+  const sim = makeSim();
+  const player = place(sim, 0, { x: 19, y: 0, z: 0 }, { yaw: Math.PI / 2, pitch: 0 });
+  let landed = false;
+  for (let tick = 0; tick < 150 && !landed; tick += 1) {
+    sim.step({
+      p1: makeInput({ move: { x: 0, y: -1 }, look: { yaw: Math.PI / 2, pitch: 0 } }),
+      p2: makeInput({}),
+    });
+    sim.drainEvents();
+    if (tick > 10 && player.grounded) landed = true;
+  }
+  assert.ok(landed, 'landed after the pad flight');
+  assert.equal(player.pos.y, 3);
+  assert.ok(player.pos.x < 13, `on the skybridge at x=${player.pos.x}`);
+});
+
+test('a teleporter keeps velocity and exits at its pair', () => {
+  const sim = makeSim();
+  const player = place(sim, 0, { x: -21, y: 0, z: -2 });
+  player.vel = { x: 4, y: 0, z: 0 };
+  const events = runTicks(sim, 3, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.ok(events.some((event) => event.type === 'teleport'));
+  assert.ok(Math.abs(player.pos.x - 21) < 1.5, `exit x ${player.pos.x}`);
+  assert.ok(Math.abs(player.pos.z - 10) < 1.5, `exit z ${player.pos.z}`);
+});
+
+test('shooting a barrel explodes it and credits the shooter', () => {
+  const sim = makeSim();
+  const shooter = place(sim, 0, { x: -2.5, y: 0, z: -10 });
+  const victim = place(sim, 1, { x: -1.5, y: 0, z: -16 });
+  victim.hp = 30;
+  settle(sim);
+  const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
+  const look = lookAt(eye, { x: -2.5, y: 0.6, z: -16 });
+  const events = runTicks(sim, 70, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.ok(events.some((event) => event.type === 'explode'), 'barrel exploded');
+  assert.equal(victim.alive, false);
+  assert.equal(shooter.kos, 1);
+  assert.ok(events.some(
+    (event) => event.type === 'feed' && event.data.text.includes('explosive barrel'),
+  ));
+});
+
+test('a shot crate breaks and respawns', () => {
+  const sim = makeSim();
+  const crate = sim.state.props.find((prop) => prop.type === 'crate' && prop.id === 'crateCenter');
+  assert.ok(crate);
+  const shooter = place(sim, 0, { x: -6, y: 0, z: -8 });
+  settle(sim);
+  const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
+  const look = lookAt(eye, { x: -6, y: 0.6, z: -14 });
+  const events = runTicks(sim, 20, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.ok(events.some((event) => event.type === 'break'), 'crate broke');
+  assert.equal(crate.hidden, true);
+  runTicks(sim, 60 * 8 + 10, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(crate.hidden, false);
+  assert.equal(crate.hp, crate.maxHp);
+});
+
+test('a switch opens its gate and the gate closes again after the reset', () => {
+  const sim = makeSim(2, { map: 'pocket-yard' });
+  const gate = sim.state.props.find((prop) => prop.type === 'gate');
+  const switchProp = sim.state.props.find((prop) => prop.type === 'switch');
+  assert.equal(gateIsPassable(gate), false);
+  place(sim, 0, { x: switchProp.x, y: switchProp.y, z: switchProp.z });
+  runTicks(sim, 60, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(switchProp.on, true);
+  assert.equal(gateIsPassable(gate), true);
+  runTicks(sim, 60 * 8, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(switchProp.on, false);
+  assert.equal(gateIsPassable(gate), false);
+});
+
+test('a moving platform carries a standing player', () => {
+  const sim = makeSim(2, { map: 'pocket-yard' });
+  const ferry = sim.state.props.find((prop) => prop.type === 'movingBlock');
+  const player = place(sim, 0, { x: ferry.x, y: ferry.y + ferry.h, z: ferry.z });
+  const startX = player.pos.x;
+  runTicks(sim, 60 * 4, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.ok(player.grounded, 'still standing on the ferry');
+  assert.ok(Math.abs(player.pos.x - startX) > 3, `carried to x=${player.pos.x}`);
+  assert.ok(Math.abs(player.pos.y - (ferry.y + ferry.h)) < 0.2);
 });
 
 test('the dead pick a loadout with A/D and it locks in on respawn', () => {
@@ -485,6 +762,26 @@ test('the dead pick a loadout with A/D and it locks in on respawn', () => {
   const results = sim.results();
   assert.deepEqual(results.ranking[0], ['p1']);
   assert.equal(results.bonus.p1, 2);
+});
+
+test('standing up under the rooftops water tank stays crouched until clear', () => {
+  const sim = makeSim();
+  const world = getMapWorld(mapById('rooftops'));
+  const player = place(sim, 0, { x: 23, y: 2.5, z: 23 });
+  // No crouch input: the tank body (bottom at y 3.8, only 1.3 m above the
+  // roof) must keep the player crouched instead of growing into it.
+  for (let tick = 0; tick < 90; tick += 1) {
+    sim.step({
+      p1: makeInput({ move: { x: 0, y: 1 } }),
+      p2: makeInput({}),
+    });
+    sim.drainEvents();
+    assert.equal(bodyOverlaps(world, player).length, 0, `overlap at tick ${tick}`);
+    if (tick === 0) {
+      assert.equal(player.crouch, true, 'forced to stay crouched under the tank');
+    }
+  }
+  assert.equal(player.crouch, false, 'stands once clear of the tank');
 });
 
 test('lag compensation hits where the target was, not where it is now', () => {
@@ -656,6 +953,17 @@ test('every blaster event type is handled with and without a rig', () => {
     { type: 'swap', data: { playerId: 'p1', weapon: 'boomer' } },
     { type: 'throwPad', data: { playerId: 'p1', x: 0, y: 1, z: 0 } },
     { type: 'padLaunch', data: { playerId: 'p1', x: 0, y: 0, z: 0, yaw: 0 } },
+    { type: 'explode', data: { propId: 'barrelA', x: 5, y: 0, z: -5, radius: 4.4 } },
+    { type: 'teleport', data: { propId: 'tpA', toPropId: 'tpB', bodyId: 'p1', x: 5, y: -5, z: -5 } },
+    { type: 'propHit', data: { propId: 'padA', kind: 'jump', bodyId: 'p1', x: 0, y: 0, z: 0 } },
+    { type: 'propHit', data: { propId: 'barrelA', kind: 'fuse', bodyId: 'p2', x: 5, y: 0 } },
+    { type: 'propHit', data: { propId: 'crateA', kind: 'crate', bodyId: 'p1', x: 0, y: 0 } },
+    { type: 'break', data: { propId: 'crateA', propType: 'crate', x: 0, y: 0, z: 0 } },
+    { type: 'switch', data: { propId: 'swA', link: 'gateA', on: true, bodyId: 'p1', x: 0, y: 0 } },
+    { type: 'gate', data: { propId: 'gateA', link: 'gateA', open: true, x: 0, y: 0 } },
+    { type: 'pedestalTaken', data: { propId: 'pedA', item: 'overcharge', bodyId: 'p1', x: 0, y: 0, z: 0 } },
+    { type: 'pickupReady', data: { propId: 'pedA', item: 'health', x: 0, y: 0, z: 0 } },
+    { type: 'respawn', data: { propId: 'crateA', propType: 'crate', x: 0, y: 0, z: 0 } },
   ];
   for (const event of events) {
     handleBlasterEvent(rig, hudState, r, event, ctx);
@@ -666,6 +974,50 @@ test('every blaster event type is handled with and without a rig', () => {
   assert.ok(record.hurtUntil > rig.time, 'victim avatar flashes hurt');
   assert.ok(calls.bursts > 0 && calls.rings > 0, 'bursts and rings spawned');
   assert.equal(calls.swaps, 1, 'my swap animates the viewmodel');
+});
+
+test('own hits stack damage numbers and a knockout fills the eliminated card', () => {
+  const { rig } = fakeRig();
+  const hudState = { hitmarkT: 0, hitmarkHead: false, damageT: 0, damageAngle: 0, hurtT: 0 };
+  const r = { palette };
+  const ctx = {
+    myId: 'p1',
+    mode: 'ffa',
+    players: [
+      { id: 'p1', slot: 0, team: null, name: 'You' },
+      { id: 'p2', slot: 1, team: null, name: 'Pickles' },
+    ],
+  };
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'hit', data: { playerId: 'p2', byId: 'p1', damage: 12, x: 5, y: 1, z: -5 },
+  }, ctx);
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'headshot', data: { playerId: 'p2', byId: 'p1', damage: 18, x: 5, y: 1.5, z: -5 },
+  }, ctx);
+  assert.deepEqual(hudState.dmgNumbers.map((n) => n.value), [12, 18]);
+  assert.equal(hudState.dmgNumbers[1].head, true);
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'ko', data: { playerId: 'p2', byId: 'p1', weapon: 'zapper', x: 5, y: 0, z: -5 },
+  }, ctx);
+  assert.equal(hudState.hitmarkKo, true, 'knockout hitmarker is the big one');
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'ko',
+    data: {
+      playerId: 'p1', byId: 'p2', byName: 'Pickles', remainingHp: 42,
+      weapon: 'longshot', headshot: true, x: 0, y: 0, z: 0,
+    },
+  }, ctx);
+  assert.equal(hudState.eliminated.name, 'Pickles');
+  assert.equal(hudState.eliminated.label, 'Longshot');
+  assert.equal(hudState.eliminated.hp, 42);
+  assert.equal(hudState.eliminated.headshot, true);
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'emptyClick', data: { playerId: 'p1', weapon: 'zapper' },
+  }, ctx);
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'respawn', data: { playerId: 'p1', x: 0, y: 0, z: 0 },
+  }, ctx);
+  assert.equal(hudState.eliminated, null, 'respawn clears the card');
 });
 
 test('a throwing onEvent handler cannot break the match loop', () => {
@@ -707,6 +1059,42 @@ test('a throwing onEvent handler cannot break the match loop', () => {
   }
   assert.equal(warnings, 1);
   assert.deepEqual(session.hud.lines, ['Hello.']);
+});
+
+test('bots never overlap a solid block on any map over a long run', () => {
+  const difficulties = ['easy', 'normal', 'hard', 'normal', 'hard', 'easy', 'hard', 'normal'];
+  for (const map of MAPS) {
+    const players = difficulties.map((difficulty, index) => ({
+      id: `p${index + 1}`,
+      name: `Bot ${index + 1}`,
+      slot: index,
+      team: null,
+      isBot: true,
+      difficulty,
+    }));
+    const sim = createSimulation(blaster, {
+      players, teams: [], mode: 'ffa', seed: 99, settings: { map: map.id },
+    });
+    const world = getMapWorld(map);
+    // Four minutes of eight-bot combat per map: roam, fight, strafe, slide,
+    // crouch and respawn, checking every body capsule after every tick.
+    for (let tick = 0; tick < 60 * 240; tick += 1) {
+      sim.step();
+      sim.drainEvents();
+      for (const player of sim.state.players) {
+        if (!player.alive) continue;
+        const hits = bodyOverlaps(world, player);
+        assert.equal(
+          hits.length, 0,
+          `${map.id} tick ${sim.tick} ${player.id} overlaps at `
+          + `${player.pos.x.toFixed(2)},${player.pos.y.toFixed(2)},${player.pos.z.toFixed(2)}`
+          + ` crouch=${player.crouch}`,
+        );
+      }
+    }
+    const kos = sim.state.players.reduce((sum, player) => sum + player.kos, 0);
+    assert.ok(kos > 0, `${map.id} bots actually fought (kos=${kos})`);
+  }
 });
 
 test('the view for 8 players stays inside the size budget', () => {

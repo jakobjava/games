@@ -16,6 +16,7 @@ export const BOOST_ACCELERATION = 1750;
 export const TURN_RATE = 3.2;
 export const DRIFT_TURN_RATE = 4.6;
 export const HOP_TIME = 0.45;
+export const JUMP_PAD_TIME = 0.72;
 export const DRIFT_BOOST_THRESHOLDS = [0.6, 1.2, 1.8];
 export const BOOST_DURATIONS = [0, 0.55, 0.9, 1.35];
 export const BOOST_SPEED_FACTORS = [1, 1.27, 1.44, 1.62];
@@ -79,10 +80,10 @@ export function applyBoost(kart, level) {
  * @param {object} kart - The kart to hop.
  * @returns {boolean} True when the hop started.
  */
-export function startHop(kart) {
+export function startHop(kart, duration = HOP_TIME) {
   normalizeKart(kart);
   if (kart.hopTime > 0) return false;
-  kart.hopTime = HOP_TIME;
+  kart.hopTime = duration;
   // A hop cancels a drift with no boost; a new one can start mid-air.
   kart.drifting = false;
   kart.driftTime = 0;

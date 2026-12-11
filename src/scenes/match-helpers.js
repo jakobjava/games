@@ -3,6 +3,8 @@
 // scene itself stays readable.
 
 import { drawCountdown, drawIntro, drawResults, countdownStep } from '../match/cards.js';
+import { drawGenericFinale, genericFinaleState } from '../gfx/finale.js';
+import { progressFraction } from '../match/transitions.js';
 import { clamp, ease } from '../engine/math.js';
 import { deepClone, interpolateViews } from '../net/interp.js';
 
@@ -237,6 +239,81 @@ export function processGameEvents(session, renderer, events) {
 }
 
 /**
+ * Move a session into the framework's generic finale phase: the ending
+ * banner, the last-to-first reveal and the winner moment, drawn over
+ * the final frame while the drumroll builds. The results are already
+ * known (the host measured them), so the finale only presents them.
+ * @param {object} session - The match session.
+ * @param {object} results - The final results object.
+ * @returns {void}
+ */
+export function enterFinalePhase(session, results) {
+  if (!session || session.destroyed || session.done) {
+    return;
+  }
+  session.resultsData = results;
+  session.phase = 'finale';
+  session.phaseTime = 0;
+  session.finaleRevealsPlayed = 0;
+  session.finaleHitPlayed = false;
+  releasePointerLock(session);
+  playSound(session, 'drumroll');
+}
+
+/**
+ * Move a session into the (short) framework results card, playing the
+ * win or lose sound for the local player once. In an Olympiad the card
+ * is skipped: the phase still starts (and the sound plays), and the
+ * phase timer ends the session on the next frame.
+ * @param {object} session - The match session.
+ * @returns {void}
+ */
+export function enterResultsPhase(session) {
+  if (!session || session.destroyed || session.done) {
+    return;
+  }
+  session.phase = 'results';
+  session.phaseTime = 0;
+  releasePointerLock(session);
+  if (!session.resultsSoundPlayed) {
+    session.resultsSoundPlayed = true;
+    const sound = resultSound(session, session.resultsData);
+    if (sound) {
+      playSound(session, sound);
+    }
+  }
+}
+
+/**
+ * Play the generic finale's tick and reveal-hit cues as its reveal
+ * crosses them. Call once per frame while the finale phase runs.
+ * @param {object} session - The match session.
+ * @returns {void}
+ */
+export function updateFinaleSounds(session) {
+  if (!session || session.phase !== 'finale') {
+    return;
+  }
+  const results = session.resultsData || {};
+  const teamMode = session.mode === 'teams' && Array.isArray(results.teamRanking)
+    && results.teamRanking.length > 0;
+  const groups = teamMode ? results.teamRanking : (results.ranking || []);
+  const state = genericFinaleState(session.phaseTime, Math.max(1, groups.length));
+  const played = session.finaleRevealsPlayed || 0;
+  if (state.revealedCount > played) {
+    session.finaleRevealsPlayed = state.revealedCount;
+    // The winning reveal gets the hit below, not a tick.
+    if (!state.winnerVisible) {
+      playSound(session, 'tick');
+    }
+  }
+  if (state.winnerVisible && !session.finaleHitPlayed) {
+    session.finaleHitPlayed = true;
+    playSound(session, 'revealHit');
+  }
+}
+
+/**
  * Draw the host-left card over the last view a client received.
  * @param {object} r - The renderer drawing kit.
  * @returns {void}
@@ -283,6 +360,15 @@ export function drawPhaseOverlay(session, renderer, view) {
   } else if (session.phase === 'countdown') {
     const stepInfo = countdownStep(session.phaseTime);
     drawCountdown(renderer, stepInfo.label, stepInfo.progress);
+  } else if (session.phase === 'finale') {
+    drawGenericFinale(renderer, {
+      results: session.resultsData,
+      participants,
+      teams,
+      mode,
+      elapsed: session.phaseTime,
+      time: session.elapsed,
+    });
   } else if (session.phase === 'results') {
     drawResults(renderer, {
       results: session.resultsData,
@@ -291,6 +377,7 @@ export function drawPhaseOverlay(session, renderer, view) {
       mode,
       time: session.elapsed,
       alpha: ease.outCubic(clamp(session.phaseTime / 0.25, 0, 1)),
+      progress: progressFraction(session.phaseTime, session.resultsSeconds),
     });
   } else {
     session.hud.draw(renderer, view, {

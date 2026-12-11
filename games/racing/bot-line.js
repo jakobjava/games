@@ -9,6 +9,9 @@
 // (forward pass), so hard bots brake exactly late enough.
 
 import { clamp, wrapAngle } from '../../src/engine/math.js';
+import {
+  createProps, pointInProp, surfaceAt as propsSurfaceAt,
+} from '../../src/props/index.js';
 import { TOP_SPEED } from './kart.js';
 import { SURFACES, distanceToPolyline } from './track.js';
 import { optimumForTrack } from './bot-optimum.js';
@@ -17,6 +20,7 @@ const LINE_LIMIT = 0.74;
 const CORNER_SPEED_K = 450;
 const SURFACE_FACTOR = {
   road: 1, dirt: 0.97, grass: 0.9, sand: 0.88, ice: 0.78, snow: 0.92,
+  mud: 0.72, water: 0.8, lava: 0.75,
 };
 const packCache = new Map();
 
@@ -93,10 +97,19 @@ function polylineCurvature(points, span) {
  * @param {number} y - Point y.
  * @returns {number} The factor, at most 1.
  */
-function lineSurfaceFactor(track, x, y) {
+function lineSurfaceFactor(track, x, y, surfaceProps) {
   let surface = track.roadSurface;
   for (const zone of track.zones) {
     if (Math.hypot(x - zone.x, y - zone.y) <= zone.r) surface = zone.surface;
+  }
+  if (surfaceProps && surfaceProps.length > 0) {
+    const zone = propsSurfaceAt(surfaceProps, x, y);
+    if (zone) surface = zone.type;
+    else {
+      for (const prop of surfaceProps) {
+        if (prop.type === 'pit' && pointInProp(prop, x, y, false, 0)) surface = 'lava';
+      }
+    }
   }
   return SURFACE_FACTOR[surface] || 1;
 }
@@ -175,12 +188,29 @@ function buildPack(track, params) {
 
   let kappa = polylineCurvature(points, 3);
   kappa = smoothValues(samples, kappa, 2, 1, 10);
+  const surfaceProps = createProps(
+    (track.propDefs || []).filter((prop) => (
+      prop.type === 'ice' || prop.type === 'mud' || prop.type === 'water' || prop.type === 'pit'
+    )),
+    { dimension: '2d' },
+  );
   const cornerSpeed = samples.map((sample, i) => {
     const base = TOP_SPEED / (1 + Math.abs(kappa[i]) * cornerSpeedK);
-    return base * lineSurfaceFactor(track, points[i].x, points[i].y);
+    return base * lineSurfaceFactor(track, points[i].x, points[i].y, surfaceProps);
   });
 
-  const pads = track.pads.map((pad) => {
+  // Boost pads the bot can aim for: the classic pads plus props boost
+  // strips, so bots thread the strips exactly like pads.
+  const aimPads = [
+    ...track.pads,
+    ...(track.propDefs || [])
+      .filter((prop) => prop.type === 'boost')
+      .map((prop) => ({
+        id: prop.id, x: prop.x, y: prop.y, r: Math.max(prop.w || 200, prop.h || 120) / 2,
+        level: 2, trackLevel: prop.trackLevel || 0,
+      })),
+  ];
+  const pads = aimPads.map((pad) => {
     let bestIndex = 0;
     let bestDistSq = Infinity;
     for (let i = 0; i < count; i += 1) {
@@ -267,6 +297,68 @@ function buildPack(track, params) {
     };
   });
 
+  // Teleporter pairs as bot shortcuts: entering keeps the kart's
+  // speed, so the cut costs about a second (aim, exit settle) against
+  // the main road timed at corner speeds, like the corridor cuts.
+  const nearestPackDist = (prop) => {
+    let bestIndex = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const dx = samples[i].x - prop.x;
+      const dy = samples[i].y - prop.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestIndex = i;
+      }
+    }
+    return cum[bestIndex];
+  };
+  const teleportGroups = new Map();
+  for (const prop of track.propDefs || []) {
+    if (prop.type !== 'teleporter') continue;
+    const key = prop.link || '';
+    if (!teleportGroups.has(key)) teleportGroups.set(key, []);
+    teleportGroups.get(key).push(prop);
+  }
+  const teleporters = [];
+  for (const [link, group] of teleportGroups) {
+    if (group.length < 2) continue;
+    // A portal pair works both ways for drivers, but bots only use
+    // the intended direction when the map flags an entry portal:
+    // the reverse trip would skip the gates after the exit portal
+    // and break lap counting. Unflagged pairs offer both directions.
+    const flagged = group.filter((prop) => prop.entry);
+    const entries = flagged.length > 0 ? flagged : group;
+    for (const entryProp of entries) {
+      const entry = entryProp;
+      const exit = group[(group.indexOf(entryProp) + 1) % group.length];
+      const entryPackDist = nearestPackDist(entry);
+      const exitPackDist = nearestPackDist(exit);
+      const mainLength = ((exitPackDist - entryPackDist) % loopLength + loopLength) % loopLength;
+      let mainTime = 0;
+      let cursor = indexAtPackDist(entryPackDist);
+      let walked = 0;
+      while (walked < mainLength && mainLength > 0) {
+        const next = (cursor + 1) % count;
+        const ds = next === 0 ? loopLength - cum[cursor] : cum[next] - cum[cursor];
+        mainTime += ds / Math.max(140, cornerSpeed[cursor]);
+        walked += ds;
+        cursor = next;
+      }
+      teleporters.push({
+        id: `teleport-${entry.id || link || entryPackDist}`,
+        link: link || null,
+        entry: { x: entry.x, y: entry.y, r: entry.r || 54 },
+        exit: { x: exit.x, y: exit.y, r: exit.r || 54 },
+        entryPackDist,
+        exitPackDist,
+        mainLength,
+        ratio: mainTime > 0 ? 1.1 / mainTime : 2,
+      });
+    }
+  }
+
   return {
     trackId: track.id,
     lineParams: params || lineParamsFor(track, null),
@@ -278,6 +370,7 @@ function buildPack(track, params) {
     cornerSpeed,
     pads,
     shortcuts,
+    teleporters,
     profiles: new Map(),
   };
 }

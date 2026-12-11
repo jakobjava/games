@@ -173,15 +173,55 @@ function emitTankEffects(r, tank, time) {
 }
 
 /**
+ * Draw the homing lock warning on a targeted tank: corner brackets spin
+ * slowly while the missile locks, with a ring closing in as lock nears.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} tank - The view tank.
+ * @param {number} lock - Lock fraction 0 to 1 from the missile view.
+ * @param {number} time - The render time in seconds.
+ * @returns {void}
+ */
+function drawLockWarning(r, tank, lock, time) {
+  const radius = 52;
+  const spinSpeed = lock < 1 ? 2.6 : 0.8;
+  const base = time * spinSpeed;
+  const ink = palette.danger;
+  for (let corner = 0; corner < 4; corner += 1) {
+    const angle = base + (corner * Math.PI) / 2 + Math.PI / 4;
+    const cx = tank.x + Math.cos(angle) * radius;
+    const cy = tank.y + Math.sin(angle) * radius;
+    const tangentX = -Math.sin(angle);
+    const tangentY = Math.cos(angle);
+    const radialX = Math.cos(angle);
+    const radialY = Math.sin(angle);
+    const arm = 15;
+    r.shape.line([
+      { x: cx - tangentX * arm + radialX * 6, y: cy - tangentY * arm + radialY * 6 },
+      { x: cx + radialX * 6, y: cy + radialY * 6 },
+      { x: cx + tangentX * arm + radialX * 6, y: cy + tangentY * arm + radialY * 6 },
+    ], { outline: ink, width: 4 });
+  }
+  if (lock < 1) {
+    const ringR = 92 - 40 * lock;
+    r.shape.circle(tank.x, tank.y, ringR, {
+      fill: null,
+      outline: alpha(palette.danger, 0.35 + 0.4 * lock),
+      width: 3,
+    });
+  }
+}
+
+/**
  * Draw one tank (or wreck) and its driver. Returns the local you-marker
  * top point when this is the local tank.
  * @param {object} r - The renderer drawing kit.
  * @param {object} tank - The view tank.
  * @param {object} ctx - The render context.
  * @param {number} time - The render time in seconds.
+ * @param {Array<object>} missiles - Missile view entries targeting tanks.
  * @returns {?{x: number, y: number}} The marker top point, or null.
  */
-function drawTank(r, tank, ctx, time) {
+function drawTank(r, tank, ctx, time, missiles) {
   const info = infoOf(ctx, tank.id);
   const color = colorFor(info, ctx.mode);
   const wreck = Boolean(tank.out);
@@ -203,6 +243,39 @@ function drawTank(r, tank, ctx, time) {
     r.youMarker.ground(tank.x, tank.y + MARKER_Y, { scale: MARKER_SCALE, time });
   } else if (isMine && typeof r.youMarker === 'function') {
     r.youMarker(tank.x, tank.y + MARKER_Y, { scale: MARKER_SCALE, time });
+  }
+
+  if (!wreck && typeof tank.sh === 'number' && tank.sh > 0) {
+    const pulse = 0.55 + 0.3 * Math.sin(time * 4 + slotPhase);
+    r.shape.circle(tank.x, tank.y, 42, {
+      fill: null,
+      outline: alpha(palette.props.bounce, pulse),
+      width: 4,
+    });
+    r.shape.circle(tank.x, tank.y, 46, {
+      fill: null,
+      outline: alpha(palette.props.bounce, pulse * 0.4),
+      width: 2,
+    });
+  }
+  if (!wreck && missiles) {
+    for (const missile of missiles) {
+      if (missile.targetId === tank.id) {
+        drawLockWarning(r, tank, typeof missile.lock === 'number' ? missile.lock : 1, time);
+      }
+    }
+  }
+  if (!wreck) {
+    const pips = [];
+    if (typeof tank.tr === 'number' && tank.tr > 0) pips.push(palette.accent);
+    if (typeof tank.bo === 'number' && tank.bo > 0) pips.push(palette.props.movement);
+    if (tank.hm) pips.push(palette.danger);
+    pips.forEach((pip, index) => {
+      const pipX = tank.x + (index - (pips.length - 1) / 2) * 18;
+      r.shape.circle(pipX, tank.y - 46, 5, {
+        fill: pip, outline: palette.ink, width: 2,
+      });
+    });
   }
 
   const ctx2d = r.ctx;
@@ -291,6 +364,7 @@ function drawTank(r, tank, ctx, time) {
  */
 export function drawTanks(r, view, ctx, time) {
   const tanks = (view && view.tanks) || [];
+  const missiles = ((view && view.shells) || []).filter((shell) => shell && shell.missile);
   const wrecks = tanks.filter((tank) => tank.out);
   const alive = tanks
     .filter((tank) => !tank.out)
@@ -304,16 +378,16 @@ export function drawTanks(r, view, ctx, time) {
   }
   let markerTop = null;
   for (const tank of wrecks) {
-    const marker = drawTank(r, tank, ctx, time);
+    const marker = drawTank(r, tank, ctx, time, missiles);
     if (marker) {
       markerTop = marker;
     }
   }
   for (const tank of alive) {
-    drawTank(r, tank, ctx, time);
+    drawTank(r, tank, ctx, time, missiles);
   }
   if (localAlive) {
-    markerTop = drawTank(r, localAlive, ctx, time);
+    markerTop = drawTank(r, localAlive, ctx, time, missiles);
   }
   if (!markerTop || !r.youMarker || typeof r.youMarker.top !== 'function') {
     return;

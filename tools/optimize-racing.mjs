@@ -1,15 +1,21 @@
 // Offline optimizer for Drift Derby hard bots. Run by hand:
 //
-//   timeout 900 node tools/optimize-racing.mjs [trackId ...]
+//   timeout 1500 node tools/optimize-racing.mjs [trackId ...]
 //
 // It searches the best driving per track (racing-line width and corner
 // speed shape, braking and acceleration profile, drift start and
-// release timing, boost-pad aim, shortcut use) with real simulated
-// laps of the actual kart physics: every candidate drives two laps
-// through the real game step and its best lap is scored. The winners
-// are written to games/racing/bot-optimum.js, which the bot follows
-// (hard with tiny noise, normal scaled back). Nothing here is part of
-// the game at runtime; it only produces that data file.
+// release timing, boost-pad aim, shortcut and teleporter use, hazard
+// handling, and per-corner drift start/release points) with real
+// simulated laps of the actual kart physics: every candidate drives
+// two laps through the real game step and its best lap is scored.
+// The search is coordinate descent with shrinking steps, seeded
+// random probes, a local refinement around the incumbent, and a
+// per-corner drift pass; each entry also records the theoretical
+// bound (the racing line driven flat out at top speed) and how far
+// the validated lap sits from it. Winners are written to
+// games/racing/bot-optimum.js, which the bot follows (hard with tiny
+// noise, normal scaled back). Nothing here is part of the game at
+// runtime; it only produces that data file.
 
 import { writeFileSync } from 'node:fs';
 import { createSimulation } from '../src/engine/sim.js';
@@ -17,6 +23,10 @@ import { createRng } from '../src/engine/rng.js';
 import racing from '../games/racing/game.js';
 import { botInputWith } from '../games/racing/bot.js';
 import { BOT_OPTIMUM } from '../games/racing/bot-optimum.js';
+import { TOP_SPEED } from '../games/racing/kart.js';
+import { SURFACES } from '../games/racing/track.js';
+import { getLinePack } from '../games/racing/bot-line.js';
+import { findNextCorner, getSpeedProfile } from '../games/racing/bot-plan.js';
 import { TRACK_IDS, getTrack } from '../games/racing/tracks/index.js';
 
 const SEARCH_SEED = 7;
@@ -39,6 +49,10 @@ const BASELINE = {
   padAimRange: 330,
   shortcutMaxRatio: 0.97,
   shortcutSpeedScale: 1,
+  teleportMaxRatio: 0.98,
+  hazardRange: 420,
+  hazardSlow: 0.55,
+  driftCorners: {},
 };
 
 // Coordinate search space: [flat key or line key, step, min, max].
@@ -58,6 +72,9 @@ const SPACE = [
   ['padAimRange', 60, 120, 600],
   ['shortcutMaxRatio', 0.12, 0, 1.05],
   ['shortcutSpeedScale', 0.06, 0.82, 1.08],
+  ['teleportMaxRatio', 0.12, 0, 1.05],
+  ['hazardRange', 60, 140, 640],
+  ['hazardSlow', 0.08, 0.35, 0.95],
   ['line.limit', 0.06, 0.5, 0.74],
   ['line.cornerK', 90, 220, 850],
 ];
@@ -90,7 +107,11 @@ function writeField(params, key, value) {
  * @returns {object} An independent copy.
  */
 function cloneParams(params) {
-  return { ...params, lineParams: { ...params.lineParams } };
+  return {
+    ...params,
+    lineParams: { ...params.lineParams },
+    driftCorners: JSON.parse(JSON.stringify(params.driftCorners || {})),
+  };
 }
 
 /**
@@ -154,10 +175,74 @@ function validate(trackId, params) {
 }
 
 /**
+ * Theoretical bound for a track: the length of the racing line (with
+ * the candidate line parameters) driven flat out at the road surface
+ * top speed, ignoring braking, corners and acceleration. Boost pads
+ * and shortcuts can beat it, so it is a reference line, not a wall:
+ * the gap says how much cornering and traffic still cost.
+ * @param {string} trackId - The track to measure.
+ * @param {object} params - The candidate parameters (line shape).
+ * @returns {number} Bound lap time in seconds.
+ */
+function boundLapTime(trackId, params) {
+  const track = getTrack(trackId);
+  const pack = getLinePack(track, params.lineParams);
+  const samples = track.samples;
+  const count = samples.length;
+  let length = 0;
+  for (let i = 0; i < count; i += 1) {
+    const a = samples[i];
+    const b = samples[(i + 1) % count];
+    const ax = a.x + a.nx * pack.offsets[i];
+    const ay = a.y + a.ny * pack.offsets[i];
+    const nextOffset = pack.offsets[(i + 1) % count];
+    const bx = b.x + b.nx * nextOffset;
+    const by = b.y + b.ny * nextOffset;
+    length += Math.hypot(bx - ax, by - ay);
+  }
+  const surface = SURFACES[track.roadSurface] || SURFACES.road;
+  return length / (TOP_SPEED * surface.speed);
+}
+
+/**
+ * Enumerate the corners of a track as tuning buckets: repeatedly ask
+ * the bot planner for the next corner, stepping past each exit.
+ * @param {string} trackId - The track to enumerate.
+ * @param {object} params - The candidate parameters for the profile.
+ * @returns {Array<string>} Corner keys (entry distance buckets).
+ */
+function cornerBuckets(trackId, params) {
+  const track = getTrack(trackId);
+  const pack = getLinePack(track, params.lineParams);
+  const profile = getSpeedProfile(track, pack, `optimize-${trackId}`, {
+    cornerScale: params.cornerScale,
+    topSpeed: TOP_SPEED,
+    brakeDecel: params.brakeDecel,
+    accel: params.accel,
+  });
+  const keys = [];
+  const seen = new Set();
+  // Sweep the whole loop in steps and collect every distinct corner
+  // the planner sees; entry buckets deduplicate the repeats.
+  for (let cursor = 0; cursor < pack.length; cursor += 400) {
+    const corner = findNextCorner(track, pack, profile, cursor, params.kappaThresh, 2200);
+    if (!corner) continue;
+    const key = `${Math.round(corner.entryDist / 50)}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      keys.push(key);
+    }
+  }
+  return keys;
+}
+
+/**
  * Search one track: baseline, coordinate descent with shrinking
- * steps, then seeded random probes, keeping only real improvements.
+ * steps, seeded random probes, a local refinement around the best,
+ * then per-corner drift start/release tuning, keeping only real
+ * improvements on the search seed.
  * @param {string} trackId - The track to optimize.
- * @returns {{params: object, time: number, baselineTime: number}} Winner.
+ * @returns {{params: object, time: number, baselineTime: number, evaluations: number}} Winner.
  */
 function optimizeTrack(trackId) {
   const rng = createRng(`optimize-search-${trackId}`);
@@ -169,11 +254,11 @@ function optimizeTrack(trackId) {
   // generated file instead of starting over from the baseline.
   const previous = BOT_OPTIMUM[trackId];
   if (previous && previous.driving) {
-    const incumbent = {
+    const incumbent = cloneParams({
       ...cloneParams(BASELINE),
       ...previous.driving,
       lineParams: { ...previous.line },
-    };
+    });
     const incumbentResult = evaluate(trackId, incumbent, SEARCH_SEED);
     evaluations += 1;
     if (incumbentResult.finished && incumbentResult.time < bestTime) {
@@ -191,9 +276,7 @@ function optimizeTrack(trackId) {
     }
     return false;
   };
-
-  let scale = 1;
-  for (let round = 0; round < 3; round += 1) {
+  const coordinateRound = (scale) => {
     for (const [key, step, min, max] of SPACE) {
       for (const direction of [1, -1]) {
         const candidate = cloneParams(best);
@@ -206,27 +289,77 @@ function optimizeTrack(trackId) {
         tryCandidate(candidate);
       }
     }
+  };
+
+  // Phase 1: coordinate descent with shrinking steps.
+  let scale = 1;
+  for (let round = 0; round < 4; round += 1) {
+    coordinateRound(scale);
     scale *= 0.55;
   }
 
-  // Seeded random probes around the incumbent catch interactions the
-  // one-coordinate steps miss (early drift starts with longer holds).
-  for (let probe = 0; probe < 28; probe += 1) {
+  // Phase 2: seeded random probes around the incumbent catch
+  // interactions the one-coordinate steps miss (early drift starts
+  // with longer holds, wider lines with later braking).
+  for (let probe = 0; probe < 90; probe += 1) {
     const candidate = cloneParams(best);
     for (const [key, step, min, max] of SPACE) {
       if (!rng.chance(0.45)) continue;
-      let value = readField(candidate, key) + rng.range(-1.6, 1.6) * step;
+      let value = readField(candidate, key) + rng.range(-1.8, 1.8) * step;
       if (key === 'driftCooldownTicks') value = Math.round(value);
       writeField(candidate, key, Math.min(max, Math.max(min, value)));
     }
     tryCandidate(candidate);
   }
 
+  // Phase 3: local refinement tight around the best, in ever finer
+  // steps, until a full round stops improving.
+  for (const fineScale of [0.3, 0.16, 0.08]) {
+    const before = bestTime;
+    coordinateRound(fineScale);
+    if (bestTime >= before - 0.005 && fineScale < 0.16) break;
+  }
+
+  // Phase 4: per-corner drift tuning. Each corner gets its own drift
+  // start and release multipliers, searched one corner at a time
+  // against the full simulated lap (a corner's tuning only pays if
+  // the whole lap still improves).
+  const corners = cornerBuckets(trackId, best);
+  const variants = [
+    [0.65, 1], [1.35, 1], [1, 0.8], [1, 1.25],
+    [0.8, 1.2], [1.25, 0.85], [0.7, 1.3], [1, 1],
+  ];
+  for (const key of corners) {
+    const current = best.driftCorners[key] || { start: 1, dur: 1 };
+    for (const [startMul, durMul] of variants) {
+      const start = Math.round(current.start * startMul * 100) / 100;
+      const dur = Math.round(current.dur * durMul * 100) / 100;
+      if (start === current.start && dur === current.dur) continue;
+      const candidate = cloneParams(best);
+      candidate.driftCorners[key] = {
+        start: Math.min(1.8, Math.max(0.45, start)),
+        dur: Math.min(1.7, Math.max(0.6, dur)),
+      };
+      tryCandidate(candidate);
+    }
+  }
+  // Phase 5: one last fine global round with the corner tuning in place.
+  coordinateRound(0.12);
+
+  const bound = boundLapTime(trackId, best);
   process.stdout.write(
     `${trackId}: baseline ${baselineResult.time.toFixed(2)}s -> `
-    + `${bestTime.toFixed(2)}s (${evaluations} simulated candidates)\n`,
+    + `${bestTime.toFixed(2)}s (${evaluations} simulated candidates, `
+    + `${corners.length} corners tuned, top-speed bound ${bound.toFixed(2)}s, `
+    + `gap ${(((bestTime - bound) / bound) * 100).toFixed(1)}%)\n`,
   );
-  return { params: best, time: bestTime, baselineTime: baselineResult.time };
+  return {
+    params: best,
+    time: bestTime,
+    baselineTime: baselineResult.time,
+    evaluations,
+    boundTime: bound,
+  };
 }
 
 /**
@@ -260,16 +393,33 @@ function entrySource(result) {
     padAimRange: Math.round(params.padAimRange),
     shortcutMaxRatio: rounded(params.shortcutMaxRatio),
     shortcutSpeedScale: rounded(params.shortcutSpeedScale),
+    teleportMaxRatio: rounded(params.teleportMaxRatio ?? 0.98),
+    hazardRange: Math.round(params.hazardRange ?? 420),
+    hazardSlow: rounded(params.hazardSlow ?? 0.55),
   };
+  const driftCorners = {};
+  for (const [key, tuning] of Object.entries(params.driftCorners || {})) {
+    if (!tuning) continue;
+    const start = rounded(tuning.start);
+    const dur = rounded(tuning.dur);
+    if (start !== 1 || dur !== 1) driftCorners[key] = { start, dur };
+  }
+  if (Object.keys(driftCorners).length > 0) driving.driftCorners = driftCorners;
   const line = {
     limit: rounded(params.lineParams.limit),
     cornerK: Math.round(params.lineParams.cornerK),
   };
+  const boundGap = result.boundTime > 0
+    ? Math.round(((result.validatedTime - result.boundTime) / result.boundTime) * 1000) / 10
+    : null;
   return {
     lapTime: rounded(result.time),
     baselineLapTime: rounded(result.baselineTime),
     validatedLapTime: rounded(result.validatedTime),
     baselineValidatedLapTime: rounded(result.baselineValidatedTime),
+    boundLapTime: rounded(result.boundTime || 0),
+    boundGapPct: boundGap,
+    candidates: Math.round(result.evaluations || 0),
     line,
     driving,
   };
@@ -298,6 +448,7 @@ function main() {
       result.params = cloneParams(BASELINE);
       result.time = result.baselineTime;
       result.validatedTime = result.baselineValidatedTime;
+      result.boundTime = boundLapTime(trackId, result.params);
     }
     results[trackId] = entrySource(result);
     process.stdout.write(

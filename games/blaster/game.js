@@ -6,8 +6,14 @@ import {
 import { resolveShot, snapshotPositions } from './combat.js';
 import {
   isRoundOver, limitsFor, updateFalls,
-  updateHealth, updateLoadout, updatePacks, updateRespawns, MAX_HP,
+  updateHealth, updateLoadout, updateRespawns, MAX_HP,
 } from './rules.js';
+import {
+  applyPropsTick, createMapProps, propRowsForView,
+} from './props-step.js';
+import {
+  platformsForTick, platformsFromView, predictMapProps,
+} from './prop-platforms.js';
 import { buildResults } from './results.js';
 import { getMapWorld, mapById, pickMap } from './maps/index.js';
 import { botInput } from './bot.js';
@@ -66,12 +72,15 @@ function createPlayer(info, spawn) {
     readyTimer: 0,
     wasSprinting: false,
     sprinting: false,
-    heat: 0,
+    recoilIndex: 0,
+    lastShotAt: -100,
     chargeTime: 0,
     charging: false,
     zooming: false,
     abilityCd: 0,
     crouch: false,
+    radius: 0.4,
+    overcharge: 0,
     sliding: false,
     slideTime: 0,
     slideCooldown: 0,
@@ -134,7 +143,7 @@ export default {
    * @returns {object} The initial state.
    */
   setup(ctx) {
-    const map = pickMap(ctx.settings || {}, ctx.rng);
+    const map = pickMap(ctx.settings || {}, ctx.rng, (ctx.players || []).length);
     const limits = limitsFor(ctx);
     return {
       mapId: map.id,
@@ -144,9 +153,8 @@ export default {
       players: ctx.players.map((info, index) => createPlayer(
         info, map.spawns[index % map.spawns.length],
       )),
-      packs: map.healthPacks.map((pack, index) => ({
-        id: index, x: pack.x, y: pack.y, z: pack.z, active: true, timer: 0,
-      })),
+      props: createMapProps(map),
+      propAttackers: {},
       pads: [],
       projectiles: [],
       nextPadId: 1,
@@ -186,13 +194,16 @@ export default {
     updateRespawns(state, ctx, map, resetWeapons);
 
     updateProjectiles(state, ctx, world);
-    const pads = map.jumpPads.concat(state.pads.map((pad) => ({
+    // Map jump pads are library props stepped after movement; only
+    // thrown bounce pads launch inside applyMovement.
+    const pads = state.pads.map((pad) => ({
       x: pad.x, y: pad.y, z: pad.z, yaw: pad.yaw, id: pad.id,
-    })));
+    }));
+    const platforms = platformsForTick(state, ctx.time);
 
     for (const player of state.players) {
       if (!player.alive) continue;
-      const outcome = applyMovement(player, inputs[player.id], world, ctx.dt, pads);
+      const outcome = applyMovement(player, inputs[player.id], world, ctx.dt, pads, platforms);
       if (outcome.launchedPad) {
         ctx.emit('padLaunch', {
           playerId: player.id,
@@ -208,12 +219,12 @@ export default {
       if (!player.alive) continue;
       const shots = updateWeapons(state, player, inputs[player.id], ctx);
       for (const shot of shots) {
-        resolveShot(state, player, shot, inputs[player.id], ctx, world);
+        resolveShot(state, player, shot, inputs[player.id], ctx, world, state.props);
       }
     }
 
     updateHealth(state, ctx);
-    updatePacks(state, ctx);
+    applyPropsTick(state, ctx);
     updateFalls(state, ctx, map.killY);
   },
 
@@ -282,12 +293,14 @@ export default {
       }
       if (player.reloadTimer > 0) entry.reload = wire(player.reloadTimer);
       if (player.chargeTime > 0) entry.charge = wire(player.chargeTime);
+      if ((player.recoilIndex || 0) > 0) entry.recoil = player.recoilIndex;
       if (player.zooming) entry.zoom = true;
       if (player.crouch) entry.crouch = true;
       if (player.sprinting) entry.sprint = true;
       if (player.sliding) entry.slide = true;
       if ((player.slideTime || 0) > 0) entry.slideT = wire(player.slideTime);
       if ((player.protection || 0) > 0) entry.prot = true;
+      if ((player.overcharge || 0) > 0) entry.over = round1(player.overcharge);
       if ((player.abilityCd || 0) > 0) entry.ability = round1(player.abilityCd);
       return entry;
     });
@@ -297,7 +310,7 @@ export default {
       target: state.scoreLimit || 0,
       scores,
       players,
-      packs: state.packs.map((pack) => (pack.active ? 1 : 0)),
+      props: propRowsForView(state.props),
       pads: state.pads.map((pad) => [wire(pad.x), wire(pad.y), wire(pad.z), wire(pad.yaw || 0, 'angle')]),
     };
   },
@@ -371,11 +384,13 @@ export default {
       slideDz: me.slideDz || 0,
       currentWeapon: me.weapon || 'zapper',
       zooming: Boolean(me.zoom),
+      overcharge: me.over || 0,
     };
-    const pads = map.jumpPads.concat(
-      ((view && view.pads) || []).map((pad) => ({ x: pad[0], y: pad[1], z: pad[2], yaw: pad[3] || 0 })),
-    );
-    applyMovement(temp, input, getMapWorld(map), dt, pads);
+    const pads = ((view && view.pads) || []).map((pad) => ({
+      x: pad[0], y: pad[1], z: pad[2], yaw: pad[3] || 0,
+    }));
+    applyMovement(temp, input, getMapWorld(map), dt, pads, platformsFromView(view, map));
+    predictMapProps(map.propDefs, temp);
     me.x = temp.pos.x;
     me.y = temp.pos.y;
     me.z = temp.pos.z;

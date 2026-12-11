@@ -9,17 +9,23 @@ const SETTINGS = {
   easy: {
     reactTicks: 27, aimError: 0.06, turnRate: 2.2, speedScale: 0.9,
     trackingRate: 0.35, fireAngle: 0.32, headChance: 0.1, slideChance: 0,
-    retreatChance: 0.15, crouchChance: 0.05, loadoutWeights: [0.6, 0.25, 0.15],
+    retreatChance: 0.15, crouchChance: 0.05, recoilCompensation: 0.25,
+    barrelChance: 0.15, contestChance: 0.2,
+    loadoutWeights: [0.6, 0.25, 0.15],
   },
   normal: {
     reactTicks: 17, aimError: 0.03, turnRate: 3.6, speedScale: 0.95,
     trackingRate: 0.75, fireAngle: 0.2, headChance: 0.45, slideChance: 0.15,
-    retreatChance: 0.85, crouchChance: 0.15, loadoutWeights: [0.4, 0.3, 0.3],
+    retreatChance: 0.85, crouchChance: 0.15, recoilCompensation: 0.65,
+    barrelChance: 0.55, contestChance: 0.55,
+    loadoutWeights: [0.4, 0.3, 0.3],
   },
   hard: {
     reactTicks: 11, aimError: 0.028, turnRate: 5.5, speedScale: 1,
     trackingRate: 0.9, fireAngle: 0.12, headChance: 0.55, slideChance: 0.4,
-    retreatChance: 1, crouchChance: 0.3, loadoutWeights: [0.25, 0.25, 0.5],
+    retreatChance: 1, crouchChance: 0.3, recoilCompensation: 0.95,
+    barrelChance: 0.8, contestChance: 0.9,
+    loadoutWeights: [0.25, 0.25, 0.5],
   },
 };
 
@@ -130,6 +136,29 @@ export function decideBot(state, me, ctx, settings, map, world) {
     }
     memory.aimErrYaw = ctx.rng.range(-error, error);
     memory.aimErrPitch = ctx.rng.range(-error * 0.6, error * 0.6);
+    // A barrel standing next to the target is worth a shot of its own:
+    // the bot aims at it instead (only what it can actually see).
+    memory.propTargetId = null;
+    memory.propTargetPos = null;
+    const eye = eyePosition(me);
+    for (const prop of state.props || []) {
+      if (prop.type !== 'barrel' || prop.hidden || prop.fusing) continue;
+      const enemyDist = Math.hypot(
+        visible.player.pos.x - prop.x, visible.player.pos.z - (prop.z || 0),
+      );
+      const blast = (prop.blastRadius || 4.6) - 0.4;
+      if (enemyDist > blast) continue;
+      const barrelDist = Math.hypot(prop.x - me.pos.x, prop.z - (prop.z || 0));
+      if (barrelDist > 30) continue;
+      const centre = { x: prop.x, y: prop.y + 0.6, z: prop.z || 0 };
+      if (!lineOfSight(world, eye, centre)) continue;
+      if (!ctx.rng.chance(settings.barrelChance || 0)) continue;
+      memory.propTargetId = prop.id;
+      memory.propTargetPos = centre;
+      memory.propDist = barrelDist;
+      memory.propTargetSinceTick = ctx.tick;
+      break;
+    }
     memory.intent = 'fight';
     if (ctx.rng.chance(0.4)) {
       memory.strafeDir = ctx.rng.chance(0.5) ? 1 : -1;
@@ -138,27 +167,47 @@ export function decideBot(state, me, ctx, settings, map, world) {
   } else {
     memory.visibleId = null;
     memory.visibleDist = 0;
+    memory.propTargetId = null;
+    memory.propTargetPos = null;
     memory.chargingBot = false;
     memory.crouchMode = false;
-    // Low health means a trip to a health pack (easy bots rarely bother).
-    let pack = null;
+    // Supplies: low health means a health pedestal (easy bots rarely
+    // bother); otherwise a ready overcharge is worth contesting.
+    let supply = null;
+    let supplyIntent = 'pack';
+    const pedestals = (state.props || []).filter(
+      (prop) => prop.type === 'pedestal' && prop.ready,
+    );
     if (me.hp < 40 && ctx.rng.chance(settings.retreatChance)) {
       let bestDist = Infinity;
-      for (const entry of state.packs) {
-        if (!entry.active) continue;
-        const dist = Math.hypot(entry.x - me.pos.x, entry.z - me.pos.z);
+      for (const entry of pedestals) {
+        if (entry.item !== 'health') continue;
+        const dist = Math.hypot(entry.x - me.pos.x, entry.z - (entry.z || 0));
         if (dist < bestDist) {
           bestDist = dist;
-          pack = entry;
+          supply = entry;
+        }
+      }
+    }
+    if (!supply) {
+      const overcharge = pedestals.find((prop) => prop.item === 'overcharge') || null;
+      if (overcharge) {
+        const dist = Math.hypot(
+          overcharge.x - me.pos.x, (overcharge.z || 0) - me.pos.z,
+        );
+        if ((settings === SETTINGS.hard || dist < 20)
+          && ctx.rng.chance(settings.contestChance || 0)) {
+          supply = overcharge;
+          supplyIntent = 'contest';
         }
       }
     }
     const destReached = memory.dest && Math.hypot(
       memory.dest.x - me.pos.x, memory.dest.z - me.pos.z,
     ) < 2 && Math.abs(memory.dest.y - me.pos.y) < 1.5;
-    if (pack && !(destReached && memory.intent === 'pack')) {
-      memory.intent = 'pack';
-      memory.dest = { x: pack.x, y: pack.y, z: pack.z };
+    if (supply && !(destReached && memory.intent === supplyIntent)) {
+      memory.intent = supplyIntent;
+      memory.dest = { x: supply.x, y: supply.y, z: supply.z || 0 };
     } else if (memory.lastSeenPos && ctx.tick - (memory.lastSeenTick || 0) < 300
       && !(memory.intent === 'hunt' && destReached)) {
       memory.intent = 'hunt';
@@ -215,6 +264,78 @@ function pickRoamDest(state, memory, ctx, settings, map) {
 }
 
 /**
+ * Whether two XZ segments touch or cross (collinear overlaps included,
+ * since a lane can run straight through a gate gap).
+ * @param {number} ax - First segment start x. @param {number} az - Start z.
+ * @param {number} bx - First segment end x. @param {number} bz - End z.
+ * @param {number} cx - Second segment start x. @param {number} cz - Start z.
+ * @param {number} dx - Second segment end x. @param {number} dz - End z.
+ * @returns {boolean} True when the segments meet.
+ */
+function segmentsCross(ax, az, bx, bz, cx, cz, dx, dz) {
+  const cross = (ox, oz, px, pz, qx, qz) => (px - ox) * (qz - oz) - (pz - oz) * (qx - ox);
+  const onSegment = (px, pz, qx, qz, rx, rz) => qx >= Math.min(px, rx) - 1e-9
+    && qx <= Math.max(px, rx) + 1e-9 && qz >= Math.min(pz, rz) - 1e-9
+    && qz <= Math.max(pz, rz) + 1e-9;
+  const d1 = cross(cx, cz, dx, dz, ax, az);
+  const d2 = cross(cx, cz, dx, dz, bx, bz);
+  const d3 = cross(ax, az, bx, bz, cx, cz);
+  const d4 = cross(ax, az, bx, bz, dx, dz);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
+    && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return true;
+  }
+  if (Math.abs(d1) < 1e-9 && onSegment(cx, cz, ax, az, dx, dz)) return true;
+  if (Math.abs(d2) < 1e-9 && onSegment(cx, cz, bx, bz, dx, dz)) return true;
+  if (Math.abs(d3) < 1e-9 && onSegment(ax, az, cx, cz, bx, bz)) return true;
+  return Math.abs(d4) < 1e-9 && onSegment(ax, az, dx, dz, bx, bz);
+}
+
+/**
+ * Whether a nav edge would walk through a closed gate: the edge's XZ
+ * segment crosses the gate panel and both ends are at gate height.
+ * @param {object} a - Edge start {x, y, z}.
+ * @param {object} b - Edge end {x, y, z}.
+ * @param {object} gate - The closed gate prop.
+ * @returns {boolean} True when the edge is blocked by the gate.
+ */
+function edgeCrossesGate(a, b, gate) {
+  if (a.y > gate.y + 1.8 || b.y > gate.y + 1.8) return false;
+  const angle = gate.angle || 0;
+  const half = (gate.w || 2.7) / 2;
+  const gx = gate.x;
+  const gz = gate.z || 0;
+  return segmentsCross(
+    a.x, a.z, b.x, b.z,
+    gx - Math.cos(angle) * half, gz - Math.sin(angle) * half,
+    gx + Math.cos(angle) * half, gz + Math.sin(angle) * half,
+  );
+}
+
+/**
+ * The nav graph with edges through currently closed gates removed, so
+ * bots route around a shut flank (and use it again once a switch --
+ * touched or shot -- opens it). The base graph is never mutated.
+ * @param {object} graph - The cached augmented graph.
+ * @param {Array<object>} props - The live props.
+ * @returns {object} The graph to path on.
+ */
+function graphWithClosedGates(graph, props) {
+  const closed = (props || []).filter(
+    (prop) => prop.type === 'gate' && (prop.open01 || 0) < 0.8,
+  );
+  if (closed.length === 0) {
+    return graph;
+  }
+  const adjacency = graph.adjacency.map((list, index) => list.filter(
+    (edge) => !closed.some(
+      (gate) => edgeCrossesGate(graph.nodes[index].pos, graph.nodes[edge.to].pos, gate),
+    ),
+  ));
+  return { ...graph, adjacency };
+}
+
+/**
  * Rebuild the nav path to the current destination when it changed or ended.
  * @param {object} state - The game state.
  * @param {object} me - The bot player.
@@ -232,7 +353,7 @@ function refreshPath(state, me, ctx, memory, map) {
     return;
   }
   if (key !== memory.pathKey || reached) {
-    const graph = getMapNav(map);
+    const graph = graphWithClosedGates(getMapNav(map), state.props);
     const path = findPath(graph, me.pos, dest) || [];
     path.push({ x: dest.x, y: dest.y, z: dest.z });
     memory.path = path;

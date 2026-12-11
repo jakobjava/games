@@ -12,7 +12,7 @@ import { createViewmodel } from './viewmodel.js';
 import { createEffects } from './effects.js';
 import { createHudState, drawHud } from './hud.js';
 import { drawRespawn } from './respawn.js';
-import { handleBlasterEvent, colorOfPlayer } from './events.js';
+import { handleBlasterEvent, colorOfPlayer, playFootstepAt } from './events.js';
 import { disposeBlasterGeometries } from './blaster.js';
 
 
@@ -61,9 +61,12 @@ function createRig(r3d) {
     mapRecord: null,
     world: null,
     avatars: new Map(),
+    propById: new Map(),
     placedPads: [],
     placedPadData: null,
     lastPlayers: new Map(),
+    footsteps: new Map(),
+    lastFootstepAt: -10,
     hasLocalPose: false,
     localX: 0,
     localZ: 0,
@@ -266,7 +269,10 @@ function updateScene(view, ctx, r, dt) {
   syncAvatars(ctx);
   syncPlacedPads(view);
   if (rig.mapRecord) {
-    rig.mapRecord.update(rig.time, dt, view.packs || []);
+    rig.mapRecord.update(rig.time, dt, view.props || []);
+    rig.propById = new Map(
+      (rig.mapRecord.liveProps || []).map((prop) => [prop.id, prop]),
+    );
   }
   for (const pad of rig.placedPads) {
     pad.update(rig.time);
@@ -282,6 +288,28 @@ function updateScene(view, ctx, r, dt) {
   const me = ctx.myId ? players.find((player) => player.id === ctx.myId) || null : null;
 
   for (const entry of players) {
+    // Footsteps for nearby enemies: accumulate ground distance travelled
+    // since the last pose and patter every stride or so (distance, pan and
+    // the global throttle live in playFootstepAt).
+    const prevPose = rig.lastPlayers.get(entry.id);
+    if (prevPose && prevPose.alive && entry.alive && entry.id !== ctx.myId) {
+      const info = infos[entry.id];
+      const isEnemy = !meInfo || !info || ctx.mode !== 'teams'
+        || info.team === null || info.team === undefined || meInfo.team !== info.team;
+      const track = rig.footsteps.get(entry.id);
+      if (isEnemy && entry.grounded) {
+        const acc = (track ? track.acc : 0)
+          + Math.hypot((entry.x || 0) - prevPose.x, (entry.z || 0) - prevPose.z);
+        if (acc >= 2.1) {
+          rig.footsteps.set(entry.id, { acc: acc - 2.1 });
+          playFootstepAt(rig, entry.x || 0, entry.z || 0);
+        } else {
+          rig.footsteps.set(entry.id, { acc });
+        }
+      } else if (track) {
+        track.acc = 0;
+      }
+    }
     rememberPose(entry);
     const record = rig.avatars.get(entry.id);
     if (!record) {
@@ -380,7 +408,7 @@ export function renderBlaster(r, view, ctx) {
   }
 
   if (me && !me.alive) {
-    drawRespawn(r, me, colorOfPlayer(ctx, ctx.myId, r));
+    drawRespawn(r, me, colorOfPlayer(ctx, ctx.myId, r), hudState.eliminated);
   } else {
     drawHud(r, view, ctx, hudState, dt);
   }

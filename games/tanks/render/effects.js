@@ -2,6 +2,7 @@
 // firing, bounces, knockouts, mines and round changes. Feed lines are
 // handled by the framework and ignored here.
 
+import { propEventFx } from '../../../src/gfx/props/index.js';
 import { colorFor, palette } from '../../../src/gfx/palette.js';
 import { sfx } from '../../../src/audio/sfx.js';
 import { clamp } from '../../../src/engine/math.js';
@@ -110,6 +111,50 @@ export function onTanksEvent(r, event, ctx) {
   const involvesMe = Boolean(ctx && ctx.myId
     && (data.playerId === ctx.myId || data.byId === ctx.myId));
 
+  const PROP_EVENT_TYPES = new Set([
+    'teleport', 'explode', 'break', 'respawn', 'switch', 'plate', 'gate',
+    'propHit', 'pickupReady', 'pedestalTaken', 'capture', 'spikeHit', 'pitFall',
+  ]);
+  if (PROP_EVENT_TYPES.has(event.type)) {
+    const sound = propEventFx(r, { type: event.type, ...data });
+    if (sound) {
+      playAt(sound, data.x, data.y, ctx, { volume: 0.8 });
+    }
+    return;
+  }
+
+  if (event.type === 'powerup') {
+    playAt('pickup', data.x, data.y, ctx, { volume: 0.9 });
+    burstAt(r, data.x, data.y, {
+      count: 14,
+      colors: [palette.props.reward, palette.success, palette.text],
+      shape: 'star',
+      speed: [120, 300],
+      size: [4, 8],
+      life: [0.3, 0.55],
+    });
+    return;
+  }
+
+  if (event.type === 'shieldHit') {
+    playAt('bounce', data.x, data.y, ctx, { volume: 0.85, pitch: 1.2 });
+    burstAt(r, data.x, data.y, {
+      count: 14,
+      colors: [palette.props.bounce, palette.text],
+      shape: 'spark',
+      speed: [180, 380],
+      size: [3, 7],
+      life: [0.2, 0.4],
+    });
+    return;
+  }
+
+  if (event.type === 'shrinkWarn') {
+    playAt('tick', 960, 540, ctx, { volume: 0.9, pitch: 0.7 });
+    shakeBy(r, 0.15);
+    return;
+  }
+
   if (event.type === 'fire') {
     const color = colorOf(ctx, data.playerId);
     playAt('putt', data.x, data.y, ctx, { volume: 0.55, pitch: 1.05 });
@@ -182,7 +227,7 @@ export function onTanksEvent(r, event, ctx) {
       life: [0.2, 0.4],
     });
     if (data.playerId !== undefined) {
-      markHit(data.playerId, time, data.cause === 'mine' ? 1 : 0.8);
+      markHit(data.playerId, time, (data.cause === 'mine' || data.cause === 'barrel') ? 1 : 0.8);
     }
     return;
   }

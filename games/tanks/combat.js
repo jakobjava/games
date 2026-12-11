@@ -1,6 +1,9 @@
 // Knockouts, mines and explosions. One hit of any kind knocks a tank out.
 
+import { damageProp } from '../../src/props/index.js';
 import { playerName, statsFor } from './results.js';
+import { grantDrop, shieldActive } from './powerups.js';
+import { TANK_RADIUS } from './movement.js';
 
 export const MINE_RADIUS = 14;
 export const MINE_ARM_SECONDS = 1;
@@ -18,6 +21,9 @@ export const MINE_COOLDOWN = 0.4;
  */
 function knockoutFeed(ctx, victimId, byId, cause) {
   const victimName = playerName(ctx, victimId);
+  if (cause === 'shrink') {
+    return `${victimName} got caught by the shrinking arena.`;
+  }
   if (!byId || byId === victimId) {
     if (cause === 'mine') {
       return ctx.rng.pick([
@@ -29,6 +35,21 @@ function knockoutFeed(ctx, victimId, byId, cause) {
       `${victimName} drove into their own shell.`,
       `That shell came back faster than expected. ${victimName} should have moved.`,
     ]);
+  }
+  if (cause === 'shrink') {
+    return `${victimName} got caught by the shrinking arena.`;
+  }
+  if (cause === 'barrel') {
+    if (!byId || byId === victimId) {
+      return `${victimName} stood next to a barrel at the wrong moment.`;
+    }
+    return ctx.rng.pick([
+      `${playerName(ctx, byId)} blew up a barrel next to ${victimName}.`,
+      `${victimName} met ${playerName(ctx, byId)}'s barrel up close.`,
+    ]);
+  }
+  if (cause === 'missile') {
+    return `${playerName(ctx, byId)}'s homing missile found ${victimName}.`;
   }
   const attackerName = playerName(ctx, byId);
   if (cause === 'mine') {
@@ -57,6 +78,17 @@ function knockoutFeed(ctx, victimId, byId, cause) {
  */
 export function knockOutTank(state, victim, byId, cause, x, y, ctx) {
   if (!victim || !victim.alive) {
+    return false;
+  }
+  // A shield soaks one hit of any kind except the shrinking arena,
+  // which is a place, not a hit. The shell or blast is spent either way.
+  if (cause !== 'shrink' && shieldActive(victim, state.roundTime || 0)) {
+    victim.shieldUp = false;
+    const credited = byId && byId !== victim.id ? byId : null;
+    ctx.emit('shieldHit', {
+      playerId: victim.id, byId: credited, x, y, cause,
+    });
+    ctx.emit('feed', { text: `${playerName(ctx, victim.id)}'s shield took the hit.` });
     return false;
   }
   victim.alive = false;
@@ -158,6 +190,36 @@ export function detonateMines(state, initial, ctx) {
       }
     }
 
+    // The blast also sets off barrels and breaks crates nearby.
+    if (!state.barrelLitBy) {
+      state.barrelLitBy = {};
+    }
+    for (const prop of state.props || []) {
+      if (prop.hidden) {
+        continue;
+      }
+      const reach = Math.max(prop.r || 0, Math.max(prop.w || 0, prop.h || 0) / 2);
+      if (Math.hypot(prop.x - mine.x, prop.y - mine.y) > MINE_BLAST_RADIUS + reach) {
+        continue;
+      }
+      if (prop.type === 'barrel') {
+        const wasFusing = Boolean(prop.fusing);
+        damageProp(state.props, ctx, prop.id, 1, { bodyId: mine.ownerId, kind: 'mine' });
+        if (!wasFusing && prop.fusing) {
+          state.barrelLitBy[prop.id] = mine.ownerId;
+        }
+      } else if (prop.type === 'crate' || prop.type === 'glass') {
+        const events = damageProp(state.props, ctx, prop.id, Infinity, {
+          bodyId: mine.ownerId, kind: 'explosion',
+        });
+        for (const event of events) {
+          if (event.type === 'break' && event.drop) {
+            grantDrop(state, event.drop, event.x, event.y, ctx);
+          }
+        }
+      }
+    }
+
     for (const other of state.mines) {
       if (queued.has(other.id)) {
         continue;
@@ -197,5 +259,53 @@ export function updateMineTouches(state, ctx) {
   if (touched.length > 0) {
     touched.sort((a, b) => a.id - b.id);
     detonateMines(state, touched, ctx);
+  }
+}
+
+/**
+ * React to props-library events the game owns: barrel explosions knock
+ * tanks out (credited to whoever lit the fuse, chains included) and
+ * broken crates may spill a power-up to the nearest tank. Other prop
+ * events already reached clients through the library's own emit.
+ * @param {object} state - The game state.
+ * @param {Array<object>} events - Events returned by stepProps.
+ * @param {object} ctx - The simulation context.
+ * @returns {void}
+ */
+export function processPropEvents(state, events, ctx) {
+  if (!state.barrelLitBy) {
+    state.barrelLitBy = {};
+  }
+  for (const event of events || []) {
+    if (event.type === 'explode') {
+      const credit = state.barrelLitBy[event.propId] || null;
+      delete state.barrelLitBy[event.propId];
+      const radius = typeof event.radius === 'number' ? event.radius : 175;
+      // Barrels lit by this blast chain to whoever lit the first one.
+      for (const prop of state.props || []) {
+        if (prop.type !== 'barrel' || prop.hidden || !prop.fusing || prop.id === event.propId) {
+          continue;
+        }
+        if (Math.hypot(prop.x - event.x, prop.y - event.y) <= radius + (prop.r || 0)
+          && state.barrelLitBy[prop.id] === undefined) {
+          state.barrelLitBy[prop.id] = credit;
+        }
+      }
+      for (const tank of state.tanks || []) {
+        if (!tank.alive) {
+          continue;
+        }
+        if (Math.hypot(tank.x - event.x, tank.y - event.y) <= radius + TANK_RADIUS) {
+          knockOutTank(state, tank, credit, 'barrel', tank.x, tank.y, ctx);
+        }
+      }
+    } else if (event.type === 'break' && event.drop) {
+      grantDrop(state, event.drop, event.x, event.y, ctx);
+    } else if (event.type === 'propHit' && event.kind === 'hit' && event.bodyId) {
+      const prop = (state.props || []).find((entry) => entry.id === event.propId);
+      if (prop && prop.type === 'barrel' && prop.fusing) {
+        state.barrelLitBy[prop.id] = event.bodyId;
+      }
+    }
   }
 }

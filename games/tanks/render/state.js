@@ -11,6 +11,8 @@ const mineVisuals = new Map();
 let lastTime = -Infinity;
 let lastRound = null;
 let roundStartedAt = -Infinity;
+let lastZone = false;
+let shrinkStartedAt = -Infinity;
 
 const TRAIL_MAX_POINTS = 8;
 const TRAIL_MIN_STEP = 6;
@@ -27,6 +29,8 @@ export function resetRenderState() {
   lastTime = -Infinity;
   lastRound = null;
   roundStartedAt = -Infinity;
+  lastZone = false;
+  shrinkStartedAt = -Infinity;
 }
 
 /**
@@ -61,6 +65,12 @@ export function noteView(view, time) {
     }
     lastRound = round;
   }
+
+  const hasZone = Boolean(view && view.zone);
+  if (hasZone && !lastZone) {
+    shrinkStartedAt = time;
+  }
+  lastZone = hasZone;
 
   const tankIds = new Set();
   for (const tank of (view && view.tanks) || []) {
@@ -293,6 +303,22 @@ export function mineVisual(mineId, armed, time) {
     age: Math.max(0, time - visual.firstAt),
     armedAge: visual.armedAt === null ? -1 : Math.max(0, time - visual.armedAt),
   };
+}
+
+/**
+ * Sudden-death announcement data: age since the shrink zone appeared.
+ * @param {number} time - The current render time in seconds.
+ * @returns {?{age: number}} The announcement, or null.
+ */
+export function shrinkAnnouncement(time) {
+  if (typeof time !== 'number' || !lastZone) {
+    return null;
+  }
+  const age = time - shrinkStartedAt;
+  if (age < 0 || age > 1.4) {
+    return null;
+  }
+  return { age };
 }
 
 /**

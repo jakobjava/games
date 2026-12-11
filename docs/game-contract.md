@@ -105,6 +105,21 @@ and zero movement.
 }
 ```
 
+## Local judgment (rhythm games)
+
+Timing games where a few milliseconds matter cannot be judged by the host, because
+network latency would decide the result. A game may declare `localJudge: true`:
+
+1. The simulation sets a shared start time for the song (`state.songStart`, in the
+   shared clock's time) and generates the chart deterministically from the seed.
+2. Each machine judges its own player's key presses against the chart, using the
+   synced clock and the player's saved audio offset, in the client code (not in
+   `step`).
+3. The judgments are sent as part of the input (`input.hits`: an array of
+   `[noteIndex, offsetMs]`, only new ones), and `step` validates them (the note exists,
+   is not judged twice, and the offset is inside the window) and scores them.
+4. Bots are judged in `step` from the chart, as usual.
+
 ## Ending: settle and finale
 
 Every game ends with a short, epic finale inside the game, before the framework's

@@ -2,8 +2,9 @@ import { raycast } from '../../src/engine/ray3d.js';
 import { fromYawPitch, normalize } from '../../src/engine/vec3.js';
 import { CROUCH_HEIGHT } from './movement.js';
 import { PLAYER_HEIGHT } from '../../src/engine/mover3d.js';
-import { WEAPONS, damageForShot, spreadFor } from './weapons.js';
+import { WEAPONS, damageForShot, moveFracForPlayer, shotOffsetFor } from './weapons.js';
 import { applyDamage, isOpponent } from './rules.js';
+import { damageShotProp, raycastProps } from './prop-shots.js';
 
 const MAX_RANGE = 160;
 const HEAD_RADIUS = 0.32;
@@ -60,43 +61,44 @@ export function snapshotPositions(state) {
 }
 
 /**
- * Perturb a unit direction by a random cone angle, using the seeded rng.
+ * Perturb a unit direction by a fixed recoil or pellet-pattern offset.
+ * Deterministic by design: the same burst position always lands the same way.
  * @param {object} dir - Unit look direction.
  * @param {number} yaw - Shooter yaw (for the right vector).
- * @param {number} spread - Cone radius in radians.
- * @param {object} rng - The seeded simulation rng.
+ * @param {{x: number, y: number}} offset - Offset in radians (right, up).
  * @returns {object} A new unit direction.
  */
-function spreadDirection(dir, yaw, spread, rng) {
-  if (spread <= 0) return dir;
+function offsetDirection(dir, yaw, offset) {
+  if (!offset || (offset.x === 0 && offset.y === 0)) return dir;
   const right = { x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) };
   const up = {
     x: right.y * dir.z - right.z * dir.y,
     y: right.z * dir.x - right.x * dir.z,
     z: right.x * dir.y - right.y * dir.x,
   };
-  const a = rng.range(-spread, spread);
-  const b = rng.range(-spread, spread);
   return normalize({
-    x: dir.x + right.x * a + up.x * b,
-    y: dir.y + right.y * a + up.y * b,
-    z: dir.z + right.z * a + up.z * b,
+    x: dir.x + right.x * offset.x + up.x * offset.y,
+    y: dir.y + right.y * offset.x + up.y * offset.y,
+    z: dir.z + right.z * offset.x + up.z * offset.y,
   });
 }
 
 /**
  * Resolve one shot (one trigger pull, Boomer pellets included) against
- * lag-compensated target positions and the world. Emits shot, hit and
- * headshot events; knockouts are announced by the damage rules.
+ * lag-compensated target positions, the world and any library props a
+ * shot can hit (barrels, crates, switches, gates, moving platforms).
+ * Emits shot, hit and headshot events; knockouts are announced by the
+ * damage rules.
  * @param {object} state - The game state.
  * @param {object} shooter - The player firing.
  * @param {object} shot - {weapon, chargeFrac} from weapons update.
  * @param {object} input - The shooter's input (viewTick for lag comp).
  * @param {object} ctx - The simulation context.
  * @param {object} world - The collision world.
+ * @param {Array<object>} [props] - The map props in state.
  * @returns {void}
  */
-export function resolveShot(state, shooter, shot, input, ctx, world) {
+export function resolveShot(state, shooter, shot, input, ctx, world, props = []) {
   const def = WEAPONS[shot.weapon] || WEAPONS.zapper;
   const chargeFrac = typeof shot.chargeFrac === 'number' ? shot.chargeFrac : 1;
   const origin = eyePosition(shooter);
@@ -124,20 +126,24 @@ export function resolveShot(state, shooter, shot, input, ctx, world) {
     });
   }
 
-  const spread = spreadFor(shooter, shot.weapon, chargeFrac);
+  const recoilIndex = typeof shot.recoilIndex === 'number' ? shot.recoilIndex : 0;
+  const moveFrac = moveFracForPlayer(shooter);
   for (let pellet = 0; pellet < def.pellets; pellet += 1) {
-    const dir = spreadDirection(baseDir, shooter.yaw || 0, spread, ctx.rng);
+    const offset = shotOffsetFor(shot.weapon, recoilIndex, moveFrac, pellet, chargeFrac);
+    const dir = offsetDirection(baseDir, shooter.yaw || 0, offset);
     const hit = raycast(origin, dir, {
       world,
       targets,
       maxDist: MAX_RANGE,
       ignoreId: shooter.id,
     });
-    const end = hit ? hit.point : {
+    const propHit = raycastProps(props, origin, dir, MAX_RANGE);
+    const propNearer = propHit && (!hit || propHit.dist < hit.distance - 1e-6);
+    const end = propNearer ? propHit.point : (hit ? hit.point : {
       x: origin.x + dir.x * MAX_RANGE,
       y: origin.y + dir.y * MAX_RANGE,
       z: origin.z + dir.z * MAX_RANGE,
-    };
+    });
     ctx.emit('shot', {
       playerId: shooter.id,
       weapon: shot.weapon,
@@ -145,6 +151,13 @@ export function resolveShot(state, shooter, shot, input, ctx, world) {
       to: { x: end.x, y: end.y, z: end.z },
       charge: chargeFrac,
     });
+    if (propNearer) {
+      // A multi-pellet blast should not toggle a switch many times.
+      if (!(propHit.prop.type === 'switch' && def.pellets > 1)) {
+        damageShotProp(state, shooter, propHit.prop, ctx);
+      }
+      continue;
+    }
     if (!hit || (hit.kind !== 'head' && hit.kind !== 'body')) {
       continue;
     }

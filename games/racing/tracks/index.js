@@ -2,20 +2,20 @@
 // The simulation state only stores the track id, never this geometry.
 
 import { buildTrack } from '../track.js';
-import { meadowLoopTrack } from './meadow-loop.js';
-import { duneRunTrack } from './dune-run.js';
-import { iceRinkTrack } from './ice-rink.js';
-import { magmaCanyonTrack } from './magma-canyon.js';
-import { cityNightTrack } from './city-night.js';
-import { frozenSummitTrack } from './frozen-summit.js';
+import { backyardRallyTrack } from './backyard-rally.js';
+import { constructionSiteTrack } from './construction-site.js';
+import { neonCityTrack } from './neon-city.js';
+import { glacierPassTrack } from './glacier-pass.js';
+import { lavaFoundryTrack } from './lava-foundry.js';
+import { pinballParkTrack } from './pinball-park.js';
 
 export const trackDefs = [
-  meadowLoopTrack,
-  duneRunTrack,
-  iceRinkTrack,
-  magmaCanyonTrack,
-  cityNightTrack,
-  frozenSummitTrack,
+  backyardRallyTrack,
+  constructionSiteTrack,
+  neonCityTrack,
+  glacierPassTrack,
+  lavaFoundryTrack,
+  pinballParkTrack,
 ];
 export const tracks = trackDefs.map((def) => {
   const track = buildTrack(def);

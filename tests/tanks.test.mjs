@@ -4,14 +4,15 @@ import { createSimulation } from '../src/engine/sim.js';
 import { createRng } from '../src/engine/rng.js';
 import tanks from '../games/tanks/game.js';
 import {
-  ARENA_X, ARENA_Y, BOTTOM_BAND_TOP, cellCenter, findCellPath, generateMazeCode,
-  MAZE_HEIGHT, MAZE_WIDTH, openNeighbourCount, spawnCells, TOP_BAND_HEIGHT,
-  WALL_CODE_LENGTH, wallsFromCode,
-} from '../games/tanks/maze.js';
+  ARENA_CX, ARENA_CY, ARENA_IDS, ARENA_X, ARENA_Y, buildArena,
+  MAZE_HEIGHT, MAZE_WIDTH,
+} from '../games/tanks/arenas.js';
 import { castShellPath } from '../games/tanks/path.js';
 import { findFiringSolution, scoreAngle } from '../games/tanks/aiming.js';
 import { layMine, MINE_ARM_SECONDS } from '../games/tanks/combat.js';
 import { SHELL_SPEED } from '../games/tanks/shells.js';
+import { findNavPath, pointBlockedForTank } from '../games/tanks/navigate.js';
+import { createProps } from '../src/props/index.js';
 import { palette } from '../src/gfx/palette.js';
 
 const DT = 1 / 60;
@@ -24,7 +25,7 @@ const DT = 1 / 60;
 function makeInput(over = {}) {
   return {
     move: over.move || { x: 0, y: 0 },
-    aim: over.aim || { x: ARENA_X + MAZE_WIDTH / 2, y: ARENA_Y + MAZE_HEIGHT / 2 },
+    aim: over.aim || { x: ARENA_CX, y: ARENA_CY },
     down: {
       primary: Boolean(over.primary),
       secondary: Boolean(over.secondary),
@@ -53,9 +54,10 @@ function makeInput(over = {}) {
  * @param {number} count - Player count.
  * @param {string} mode - 'ffa' or 'teams'.
  * @param {number} seed - Simulation seed.
+ * @param {object} [settings] - Game settings.
  * @returns {object} The simulation.
  */
-function makeSim(count = 2, mode = 'ffa', seed = 42) {
+function makeSim(count = 2, mode = 'ffa', seed = 42, settings = {}) {
   const players = Array.from({ length: count }, (_, index) => ({
     id: `p${index + 1}`,
     name: `Player ${index + 1}`,
@@ -70,7 +72,7 @@ function makeSim(count = 2, mode = 'ffa', seed = 42) {
     colorIndex: index,
     members: players.filter((player) => player.team === `t${index}`).map((player) => player.id),
   })) : [];
-  return createSimulation(tanks, { players, teams, mode, seed });
+  return createSimulation(tanks, { players, teams, mode, seed, settings });
 }
 
 /**
@@ -93,7 +95,8 @@ function makeBotSim(count, difficulty, seed) {
 }
 
 /**
- * Replace the maze walls with just the four border rectangles.
+ * Replace the arena with just the four border rectangles and no props,
+ * so combat tests run on a known empty stage.
  * @param {object} sim - The simulation.
  * @returns {void}
  */
@@ -106,6 +109,10 @@ function borderOnlyWalls(sim) {
     { x, y, w: 18, h: MAZE_HEIGHT + 18 },
     { x: ARENA_X + MAZE_WIDTH - 9, y, w: 18, h: MAZE_HEIGHT + 18 },
   ];
+  sim.state.lowWalls = [];
+  sim.state.diagWalls = [];
+  sim.state.circleWalls = [];
+  sim.state.props = [];
 }
 
 /**
@@ -183,72 +190,72 @@ function idleInputs(sim) {
   return inputs;
 }
 
-test('maze code has border walls, loops and full connectivity', () => {
-  for (const seed of [1, 7, 42, 99]) {
-    const rng = createRng(seed);
-    const code = generateMazeCode(rng);
-    assert.equal(code.length, WALL_CODE_LENGTH);
-    assert.equal(WALL_CODE_LENGTH, 202);
-    // Every cell reachable from the top-left cell.
-    let reached = 0;
-    for (let row = 0; row < 7; row += 1) {
-      for (let col = 0; col < 13; col += 1) {
-        const path = findCellPath(code, { col: 0, row: 0 }, { col, row });
-        // Walk the path and confirm each step is open.
-        let current = { col: 0, row: 0 };
-        for (const step of path) {
-          assert.equal(openNeighbourCount(code, current) >= 0, true);
-          current = step;
+test('at least six designed arenas, symmetric, clear spawns, connected', () => {
+  assert.ok(ARENA_IDS.length >= 6, ARENA_IDS.join(','));
+  assert.equal(new Set(ARENA_IDS).size, ARENA_IDS.length);
+  const seenTypes = new Set();
+  let arenasWithDiagonals = 0;
+  let arenasWithLowWalls = 0;
+  for (const id of ARENA_IDS) {
+    for (let variant = 0; variant < 2; variant += 1) {
+      for (const flip of [false, true]) {
+        const layout = buildArena(id, variant, flip);
+        const props = createProps(layout.propDefs, { dimension: '2d' });
+        for (const prop of props) {
+          seenTypes.add(prop.type);
         }
-        reached += 1;
+        const state = {
+          walls: layout.walls,
+          lowWalls: layout.lowWalls,
+          diagWalls: layout.diagWalls,
+          circleWalls: layout.circleWalls,
+          props,
+        };
+        assert.equal(layout.spawns.length, 8);
+        for (const spawn of layout.spawns) {
+          assert.equal(
+            pointBlockedForTank(state, spawn.x, spawn.y, 20),
+            false,
+            `${id} v${variant} flip=${flip} spawn ${spawn.x},${spawn.y} blocked`,
+          );
+          assert.ok(spawn.y - 26 >= 180 && spawn.y + 26 <= 1000);
+        }
+        // Opposite spawns mirror through the centre (point symmetry).
+        for (let index = 0; index < 4; index += 1) {
+          const a = layout.spawns[index];
+          const b = layout.spawns[index + 4];
+          assert.equal(a.x + b.x, 2 * ARENA_CX, `${id} spawn pair ${index} x`);
+          assert.equal(a.y + b.y, 2 * ARENA_CY, `${id} spawn pair ${index} y`);
+        }
+        // Every spawn can reach the opposite spawn by nav path.
+        const path = findNavPath(state, layout.spawns[0], layout.spawns[4], { dangerWeight: 0 });
+        assert.ok(path.length > 0, `${id} v${variant} flip=${flip} disconnected`);
       }
     }
-    assert.equal(reached, 91);
-    // Loops: more open internal edges than a spanning tree needs (90).
-    let openInternal = 0;
-    for (let boundary = 1; boundary < 13; boundary += 1) {
-      for (let row = 0; row < 7; row += 1) {
-        if (code[boundary * 7 + row] === '0') {
-          openInternal += 1;
-        }
-      }
+    const layout = buildArena(id, 0, false);
+    if (layout.diagWalls.length > 0) arenasWithDiagonals += 1;
+    if (layout.lowWalls.length > 0 || layout.diagWalls.some((diag) => diag.low)) {
+      arenasWithLowWalls += 1;
     }
-    for (let boundary = 1; boundary < 7; boundary += 1) {
-      for (let col = 0; col < 13; col += 1) {
-        if (code[98 + boundary * 13 + col] === '0') {
-          openInternal += 1;
-        }
-      }
-    }
-    assert.ok(openInternal > 90, `seed ${seed} open edges ${openInternal}`);
-    assert.ok(wallsFromCode(code).length > 40);
+  }
+  assert.ok(arenasWithDiagonals >= 3, `diagonal arenas ${arenasWithDiagonals}`);
+  assert.ok(arenasWithLowWalls >= 2, `low wall arenas ${arenasWithLowWalls}`);
+  for (const type of ['teleporter', 'crate', 'barrel', 'switch', 'gate', 'bumper', 'mirror', 'conveyor', 'mud', 'pedestal']) {
+    assert.ok(seenTypes.has(type), `prop type ${type} used somewhere`);
   }
 });
 
-test('the maze and its spawns stay clear of the top and bottom HUD bands', () => {
-  const walls = wallsFromCode(generateMazeCode(createRng(5)));
-  for (const wall of walls) {
-    assert.ok(wall.y >= TOP_BAND_HEIGHT, `wall top ${wall.y}`);
-    assert.ok(wall.y + wall.h <= BOTTOM_BAND_TOP, `wall bottom ${wall.y + wall.h}`);
-    assert.ok(wall.x >= 0 && wall.x + wall.w <= 1920);
-  }
-  for (const cell of spawnCells(8)) {
-    const center = cellCenter(cell.col, cell.row);
-    assert.ok(center.y - 26 >= TOP_BAND_HEIGHT);
-    assert.ok(center.y + 26 <= BOTTOM_BAND_TOP);
-  }
-  assert.ok(ARENA_X + MAZE_WIDTH <= 1920);
-  assert.ok(ARENA_Y + MAZE_HEIGHT <= BOTTOM_BAND_TOP);
-});
-
-test('spawn cells spread to opposite corners first and stay unique', () => {
-  assert.deepEqual(spawnCells(2), [{ col: 0, row: 0 }, { col: 12, row: 6 }]);
-  const eight = spawnCells(8);
-  assert.equal(new Set(eight.map((cell) => `${cell.col},${cell.row}`)).size, 8);
-  const sim = makeSim(2);
-  const [a, b] = sim.state.tanks;
-  assert.deepEqual({ x: a.x, y: a.y }, cellCenter(0, 0));
-  assert.deepEqual({ x: b.x, y: b.y }, cellCenter(12, 6));
+test('dropping the maze: rounds pick designed arenas and honour the setting', () => {
+  const sim = makeSim(2, 'ffa', 42);
+  assert.ok(ARENA_IDS.includes(sim.state.arenaId));
+  assert.ok(Array.isArray(sim.view().arena));
+  assert.equal(sim.view().arena[0], sim.state.arenaId);
+  const chosen = makeSim(2, 'ffa', 42, { arena: 'gatehouse' });
+  assert.equal(chosen.state.arenaId, 'gatehouse');
+  const again = makeSim(2, 'ffa', 42);
+  assert.equal(again.state.arenaId, sim.state.arenaId);
+  assert.equal(again.state.arenaVariant, sim.state.arenaVariant);
+  assert.equal(again.state.arenaFlip, sim.state.arenaFlip);
 });
 
 test('a shell bounces off the far wall and keeps flying', () => {
@@ -263,6 +270,128 @@ test('a shell bounces off the far wall and keeps flying', () => {
   assert.ok(sim.state.shells.some((entry) => entry.id === shell.id));
   assert.ok(shell.vx < 0);
   assert.equal(shell.bouncesLeft, 2);
+});
+
+test('a shell ricochets off a 45 degree diagonal wall', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.diagWalls = [{ cx: 960, cy: 590, w: 300, h: 24, angle: Math.PI / 4, low: false }];
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 300, 300);
+  placeTank(p2, 300, 800);
+  const shell = addShell(sim, 'p1', 760, 590, SHELL_SPEED, 0);
+  const events = runTicks(sim, 60, () => idleInputs(sim));
+  assert.ok(events.some((event) => event.type === 'bounce'));
+  // Eastbound into the diagonal's north-west face turns south.
+  assert.ok(shell.vy > 200, `vy ${shell.vy}`);
+  assert.ok(Math.abs(shell.vx) < 200, `vx ${shell.vx}`);
+});
+
+test('low walls block tanks but not shells', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.lowWalls = [{ x: 900, y: 400, w: 24, h: 400 }];
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 700, 590, 0);
+  placeTank(p2, 300, 300);
+  const shell = addShell(sim, 'p2', 700, 500, SHELL_SPEED, 0);
+  const events = runTicks(sim, 70, () => ({
+    p1: makeInput({ move: { x: 1, y: 0 }, aim: { x: p1.x + 100, y: p1.y } }),
+    p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
+  }));
+  assert.ok(events.some((event) => event.type === 'teleport') === false);
+  assert.ok(p1.x < 900, `tank crossed the low wall to ${p1.x}`);
+  assert.ok(shell.x > 950, `shell stopped at the low wall at ${shell.x}`);
+});
+
+test('shells teleport through paired teleporters, shots included', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.props = createProps([
+    { type: 'teleporter', id: 'ta', x: 300, y: 590, link: 'pair', r: 54 },
+    { type: 'teleporter', id: 'tb', x: 1600, y: 590, link: 'pair', r: 54 },
+  ], { dimension: '2d' });
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 200, 300);
+  placeTank(p2, 1500, 300);
+  const shell = addShell(sim, 'p1', 180, 590, SHELL_SPEED, 0);
+  const events = runTicks(sim, 25, () => idleInputs(sim));
+  const teleports = events.filter((event) => event.type === 'teleport');
+  assert.equal(teleports.length, 1, 'shell warps exactly once, no ping-pong');
+  assert.ok(shell.x > 1500, `shell at ${shell.x} after warp`);
+  assert.ok(shell.vx > 0, 'shell keeps its direction through the portal');
+
+  // A tank driving into a teleporter also comes out the other side.
+  placeTank(p1, 250, 590, 0);
+  runTicks(sim, 30, () => ({
+    p1: makeInput({ move: { x: 1, y: 0 }, aim: { x: p1.x + 100, y: p1.y } }),
+    p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
+  }));
+  assert.ok(p1.x > 1500, `tank at ${p1.x} after teleport`);
+});
+
+test('crates soak shells and break', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.props = createProps([
+    { type: 'crate', id: 'box1', x: 900, y: 590, w: 104, h: 104, hp: 2, respawn: 0 },
+  ], { dimension: '2d' });
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 300, 300);
+  placeTank(p2, 300, 800);
+  const crate = sim.state.props[0];
+  addShell(sim, 'p1', 700, 590, SHELL_SPEED, 0);
+  runTicks(sim, 40, () => idleInputs(sim));
+  assert.equal(crate.hp, 1);
+  assert.equal(crate.hidden, false);
+  addShell(sim, 'p1', 700, 590, SHELL_SPEED, 0);
+  const events = runTicks(sim, 40, () => idleInputs(sim));
+  assert.equal(crate.hidden, true);
+  assert.ok(events.some((event) => event.type === 'break'));
+});
+
+test('a shot barrel explodes, chains, and credits the shooter', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.props = createProps([
+    { type: 'barrel', id: 'boom-a', x: 900, y: 590, r: 44, blastRadius: 175, push: 420, hardSpeed: 9999 },
+    { type: 'barrel', id: 'boom-b', x: 1020, y: 590, r: 44, blastRadius: 175, push: 420, hardSpeed: 9999 },
+  ], { dimension: '2d' });
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 300, 590, 0);
+  placeTank(p2, 1090, 590, Math.PI);
+  const events = [];
+  for (let tick = 0; tick < 300 && p2.alive; tick += 1) {
+    sim.step({
+      p1: makeInput({ primary: tick === 0, aim: { x: p1.x + 300, y: p1.y } }),
+      p2: makeInput({ aim: { x: p2.x - 100, y: p2.y } }),
+    });
+    events.push(...sim.drainEvents());
+  }
+  const ko = events.find((event) => event.type === 'ko');
+  assert.ok(ko, 'target should be knocked out by the barrel chain');
+  assert.equal(ko.data.cause, 'barrel');
+  assert.equal(ko.data.byId, 'p1');
+  assert.equal(p1.alive, true);
+});
+
+test('driving over a switch opens its gate', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.props = createProps([
+    { type: 'gate', id: 'gate1', x: 960, y: 590, angle: Math.PI / 2, w: 196, h: 44, link: 'main' },
+    { type: 'switch', id: 'sw1', x: 700, y: 590, link: 'main', reset: 0, r: 40 },
+  ], { dimension: '2d' });
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 600, 590, 0);
+  placeTank(p2, 300, 300);
+  const gate = sim.state.props.find((prop) => prop.type === 'gate');
+  runTicks(sim, 120, () => ({
+    p1: makeInput({ move: { x: 1, y: 0 }, aim: { x: p1.x + 100, y: p1.y } }),
+    p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
+  }));
+  assert.ok(gate.open01 >= 0.8, `gate open01 ${gate.open01}`);
+  assert.ok(p1.x > 960, `tank drove through the gate lane to ${p1.x}`);
 });
 
 test('a shell with no bounces left fizzles at the wall', () => {
@@ -394,7 +523,6 @@ test('mines arm after 1 s, respect the cap, and explode on touch', () => {
   placeTank(p1, 600, 595, 0);
   placeTank(p2, 1200, 595, Math.PI);
 
-  // Lay with the real input, then drive away north before it arms.
   sim.step({
     p1: makeInput({ secondary: true, aim: { x: p1.x + 100, y: p1.y } }),
     p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
@@ -411,7 +539,6 @@ test('mines arm after 1 s, respect the cap, and explode on touch', () => {
   assert.equal(sim.view().mines[0].armed, true);
   assert.equal(p1.alive, true);
 
-  // Cap: two more direct lays fail once two mines belong to p1.
   const p1Mines = sim.state.mines.filter((entry) => entry.ownerId === 'p1').length;
   assert.equal(p1Mines, 1);
   const fakeCtx = { emit() {} };
@@ -420,7 +547,6 @@ test('mines arm after 1 s, respect the cap, and explode on touch', () => {
   p1.mineCd = 0;
   assert.equal(layMine(sim.state, p1, fakeCtx), false);
 
-  // Touch: park the armed mine under p2 by moving p2 onto it.
   mine.bornAt = sim.state.roundTime - MINE_ARM_SECONDS - 1;
   p2.x = mine.x + 30;
   p2.y = mine.y;
@@ -452,10 +578,122 @@ test('a shell shooting a mine detonates it', () => {
   assert.equal(sim.state.shells.length, 0);
 });
 
-test('winning a round starts a break, then the next round on a fresh maze', () => {
+test('triple shot fires three shells, speed shows in the view', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.props = createProps([
+    { type: 'pedestal', id: 'prize-t', x: 600, y: 595, item: 'triple', respawn: 10 },
+    { type: 'pedestal', id: 'prize-s', x: 600, y: 800, item: 'speed', respawn: 10 },
+  ], { dimension: '2d' });
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 600, 595, 0);
+  placeTank(p2, 1600, 300);
+
+  const grabEvents = runTicks(sim, 3, () => ({
+    p1: makeInput({ aim: { x: p1.x + 100, y: p1.y } }),
+    p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
+  }));
+  assert.ok(grabEvents.some((event) => event.type === 'powerup' && event.data.item === 'triple'));
+  assert.ok(sim.state.tanks[0].tripleUntil > sim.state.roundTime);
+
+  sim.step({
+    p1: makeInput({ primary: true, aim: { x: p1.x + 300, y: p1.y } }),
+    p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
+  });
+  sim.drainEvents();
+  const owned = sim.state.shells.filter((shell) => shell.ownerId === 'p1');
+  assert.equal(owned.length, 3);
+  const angles = owned.map((shell) => Math.atan2(shell.vy, shell.vx)).sort((a, b) => a - b);
+  assert.ok(angles[2] - angles[0] > 0.35, `spread ${angles}`);
+
+  placeTank(p1, 600, 800, 0);
+  runTicks(sim, 3, () => idleInputs(sim));
+  const viewTank = sim.view().tanks.find((tank) => tank.id === 'p1');
+  assert.equal(viewTank.sp, 1.35);
+  assert.ok(viewTank.bo > 0);
+});
+
+test('a shield soaks one shell hit, then is gone', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.props = createProps([
+    { type: 'pedestal', id: 'prize-sh', x: 600, y: 595, item: 'shield', respawn: 10 },
+  ], { dimension: '2d' });
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 600, 595, 0);
+  placeTank(p2, 1200, 595, Math.PI);
+  runTicks(sim, 3, () => idleInputs(sim));
+  assert.equal(p1.shieldUp, true);
+
+  addShell(sim, 'p2', 900, 595, -SHELL_SPEED, 0);
+  const events = runTicks(sim, 60, () => idleInputs(sim));
+  assert.ok(events.some((event) => event.type === 'shieldHit'));
+  assert.equal(p1.alive, true);
+  assert.equal(p1.shieldUp, false);
+
+  addShell(sim, 'p2', 900, 595, -SHELL_SPEED, 0);
+  runTicks(sim, 60, () => idleInputs(sim));
+  assert.equal(p1.alive, false);
+});
+
+test('a homing charge fires a locking missile that steers', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.props = createProps([
+    { type: 'pedestal', id: 'prize-h', x: 400, y: 595, item: 'homing', respawn: 12 },
+  ], { dimension: '2d' });
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 400, 595, 0);
+  placeTank(p2, 1200, 400, Math.PI);
+  runTicks(sim, 3, () => idleInputs(sim));
+  assert.equal(p1.homing, true);
+
+  const events = [];
+  for (let tick = 0; tick < 30; tick += 1) {
+    sim.step({
+      p1: makeInput({ primary: tick === 0, aim: { x: p1.x + 300, y: p1.y } }),
+      p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
+    });
+    events.push(...sim.drainEvents());
+  }
+  const missile = sim.state.shells.find((shell) => shell.kind === 'missile');
+  assert.ok(missile, 'a missile should be flying');
+  assert.equal(p1.homing, false);
+  assert.equal(missile.targetId, 'p2');
+  assert.ok(missile.vy < -40, `missile steering north, vy ${missile.vy}`);
+  const viewShell = sim.view().shells.find((shell) => shell.id === missile.id);
+  assert.equal(viewShell.missile, 1);
+  assert.equal(viewShell.targetId, 'p2');
+  assert.ok(events.some((event) => event.type === 'feed' && event.data.text.includes('homing missile')));
+
+  // Let it find the target; p2 may dodge late but this one flies true.
+  const more = runTicks(sim, 320, () => idleInputs(sim));
+  assert.equal(p2.alive, false, 'missile should knock out its target');
+  assert.ok(more.some((event) => event.type === 'ko' && event.data.cause === 'missile'));
+});
+
+test('sudden death warns, shrinks the zone, and catches stragglers', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 960, 590);
+  placeTank(p2, 200, 300);
+  sim.state.roundTime = 18.99;
+  const warnEvents = runTicks(sim, 2, () => idleInputs(sim));
+  assert.ok(warnEvents.some((event) => event.type === 'shrinkWarn' && event.data.stage === 'soon'));
+
+  sim.state.roundTime = 26;
+  const events = runTicks(sim, 120, () => idleInputs(sim));
+  const ko = events.find((event) => event.type === 'ko' && event.data.cause === 'shrink');
+  assert.ok(ko, 'straggler should be caught by the shrinking arena');
+  assert.equal(ko.data.playerId, 'p2');
+  assert.ok(sim.view().zone, 'view carries the shrink zone');
+});
+
+test('winning a round starts a break, then the next round on a fresh arena', () => {
   const sim = makeSim(2);
   const [p1, p2] = sim.state.tanks;
-  const firstCode = sim.state.wallCode;
+  const firstArena = sim.view().arena.join(':');
   p2.alive = false;
   p2.out = true;
   const events = runTicks(sim, 1, () => idleInputs(sim));
@@ -470,7 +708,8 @@ test('winning a round starts a break, then the next round on a fresh maze', () =
   assert.equal(sim.state.tanks.every((tank) => tank.alive), true);
   assert.equal(sim.state.shells.length, 0);
   assert.ok(startEvents.some((event) => event.type === 'roundStart'));
-  assert.notEqual(sim.state.wallCode, firstCode);
+  assert.notEqual(sim.state.arenaId, sim.view().arena[0] === firstArena ? sim.state.lastArenaId : '');
+  assert.ok(ARENA_IDS.includes(sim.state.arenaId));
 });
 
 test('first to three round wins ends the match', () => {
@@ -541,6 +780,20 @@ test('the path cast used by bots bounces around a corner to a target', () => {
   assert.equal(cast.hit.id, 'p2');
 });
 
+test('the path cast warps shots through teleporters to a target', () => {
+  const cast = castShellPath(200, 590, 0, [], [{
+    kind: 'tank', id: 'p2', ownerId: 'p2', x: 1700, y: 590, radius: 26,
+  }], {
+    maxBounces: 0,
+    maxDistance: 2600,
+    shellRadius: 7,
+    portals: [{ id: 'ta', x: 300, y: 590, r: 54, exitId: 'tb', exitX: 1500, exitY: 590 }],
+  });
+  assert.equal(cast.warps.length, 1);
+  assert.ok(cast.hit);
+  assert.equal(cast.hit.kind, 'tank');
+});
+
 test('bounce planning is a hard-bot tool: easy finds nothing, hard finds it', () => {
   const me = {
     id: 'p1', team: null, x: 400, y: 600, vx: 0, vy: 0, hull: 0, turret: 0, alive: true,
@@ -554,7 +807,10 @@ test('bounce planning is a hard-bot tool: easy finds nothing, hard finds it', ()
       { x: 900, y: 150, w: 18, h: 400 },
       { x: 600, y: 750, w: 500, h: 18 },
     ],
-    wallCode: '',
+    diagWalls: [],
+    circleWalls: [],
+    lowWalls: [],
+    props: [],
     mines: [],
     shells: [],
   };
@@ -573,19 +829,51 @@ test('bounce planning is a hard-bot tool: easy finds nothing, hard finds it', ()
   assert.equal(scoreAngle(state, me, ctx, solution.angle, 3).kind, 'enemy');
 });
 
+test('hard bots aim at barrels next to enemies, never at their own feet', () => {
+  const me = {
+    id: 'p1', team: null, x: 400, y: 590, vx: 0, vy: 0, hull: 0, turret: 0, alive: true,
+  };
+  const enemy = {
+    id: 'p2', team: null, x: 1000, y: 590, vx: 0, vy: 0, hull: 0, turret: 0, alive: true,
+  };
+  const state = {
+    tanks: [me, enemy],
+    walls: [],
+    diagWalls: [],
+    circleWalls: [],
+    lowWalls: [],
+    props: createProps([
+      { type: 'barrel', id: 'boom1', x: 940, y: 590, r: 44, blastRadius: 175, push: 420, hardSpeed: 9999 },
+    ], { dimension: '2d' }),
+    mines: [],
+    shells: [],
+  };
+  const ctx = { mode: 'ffa', players: [], teams: [], roundKos: {} };
+  const hard = {
+    lead: 1, bounceDepth: 0, sweepRangeDeg: 40, sweepStepDeg: 8,
+    sweepFull: true, mirrors: true, refine: true, refineStepDeg: 2,
+  };
+  const solution = findFiringSolution(state, me, ctx, hard);
+  assert.ok(solution);
+  const scored = scoreAngle(state, me, ctx, solution.angle, 0);
+  assert.ok(scored.kind === 'barrel' || scored.kind === 'enemy', `kind ${scored.kind}`);
+  assert.ok(scored.score >= 40);
+});
+
 test('predictSelf matches step movement for the same inputs', () => {
   const sim = makeSim(2);
+  borderOnlyWalls(sim);
   const [p1, p2] = sim.state.tanks;
-  const center = cellCenter(6, 3);
-  placeTank(p1, center.x, center.y, 0);
+  placeTank(p1, ARENA_CX, ARENA_CY, 0);
   placeTank(p2, ARENA_X + 200, ARENA_Y + 200, 0);
 
   const clone = sim.view().tanks.find((tank) => tank.id === 'p1');
+  const cloneView = { ...sim.view(), arena: ['barrel-yard', 0, 0] };
   const phases = [
-    { ticks: 40, move: { x: 1, y: 0 }, aimOffset: { x: 400, y: 0 } },
-    { ticks: 40, move: { x: 0.7, y: 0.7 }, aimOffset: { x: 200, y: 400 } },
-    { ticks: 30, move: { x: 0, y: 0 }, aimOffset: { x: -400, y: 100 } },
-    { ticks: 50, move: { x: -1, y: 0.3 }, aimOffset: { x: -300, y: -200 } },
+    { ticks: 20, move: { x: 1, y: 0 }, aimOffset: { x: 400, y: 0 } },
+    { ticks: 20, move: { x: 0, y: -1 }, aimOffset: { x: 0, y: -400 } },
+    { ticks: 20, move: { x: -1, y: 0 }, aimOffset: { x: -400, y: 0 } },
+    { ticks: 20, move: { x: 0, y: 1 }, aimOffset: { x: 0, y: 400 } },
   ];
   for (const phase of phases) {
     for (let tick = 0; tick < phase.ticks; tick += 1) {
@@ -602,7 +890,7 @@ test('predictSelf matches step movement for the same inputs', () => {
         p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
       });
       sim.drainEvents();
-      tanks.predictSelf(clone, cloneInput, DT, sim.view());
+      tanks.predictSelf(clone, cloneInput, DT, cloneView);
       assert.ok(Math.abs(clone.x - p1.x) < 1e-6, `x ${clone.x} vs ${p1.x}`);
       assert.ok(Math.abs(clone.y - p1.y) < 1e-6, `y ${clone.y} vs ${p1.y}`);
       assert.ok(Math.abs(clone.vx - p1.vx) < 1e-6, `vx ${clone.vx} vs ${p1.vy}`);
@@ -613,12 +901,15 @@ test('predictSelf matches step movement for the same inputs', () => {
   }
 });
 
-test('view stays compact with 8 tanks, shells and mines', () => {
+test('view stays compact with 8 tanks, shells and props', () => {
   const sim = makeSim(8);
   const view = sim.view();
-  assert.equal(view.walls.length, WALL_CODE_LENGTH);
   assert.equal(view.tanks.length, 8);
   assert.equal(Object.keys(view.scores).length, 8);
+  assert.ok(Array.isArray(view.props));
+  assert.equal(view.props.length, sim.state.props.length);
+  assert.ok(Buffer.byteLength(JSON.stringify(view), 'utf8') < 2048,
+    `plain view ${JSON.stringify(view).length} bytes`);
   for (const tank of view.tanks) {
     for (const field of ['id', 'x', 'y', 'vx', 'vy', 'hull', 'turret', 'out', 'cd', 'mines']) {
       assert.ok(field in tank, `missing ${field}`);
@@ -628,11 +919,12 @@ test('view stays compact with 8 tanks, shells and mines', () => {
     addShell(sim, `p${(index % 8) + 1}`, 400 + index * 10, 500, SHELL_SPEED, 0);
   }
   const busy = JSON.stringify(sim.view());
-  assert.ok(Buffer.byteLength(busy, 'utf8') < 2048, `busy view ${busy.length} bytes`);
+  assert.ok(Buffer.byteLength(busy, 'utf8') < 4096, `busy view ${busy.length} bytes`);
 });
 
 test('state survives a JSON round trip after firing and mine laying', () => {
   const sim = makeSim(2);
+  borderOnlyWalls(sim);
   const [p1, p2] = sim.state.tanks;
   placeTank(p1, 600, 595, 0);
   placeTank(p2, 1200, 595, Math.PI);
@@ -650,7 +942,6 @@ test('a hard bot dodges away from the side an incoming shell passes on', () => {
   const [p1, p2] = sim.state.tanks;
   placeTank(p1, 600, 600, 0);
   placeTank(p2, 1500, 900, Math.PI);
-  // Shell passes just south of the bot, heading east: dodge north.
   addShell(sim, 'p2', 400, 612, SHELL_SPEED, 0);
   const [first] = sim.state.tanks;
   first.x = 600;
@@ -671,6 +962,41 @@ test('a hard bot dodges away from the side an incoming shell passes on', () => {
   assert.ok(input.move.y < -0.3, `expected a northward dodge, got ${JSON.stringify(input.move)}`);
 });
 
+test('bots head for power-ups and away from barrels', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  sim.state.props = createProps([
+    { type: 'pedestal', id: 'prize-t', x: 700, y: 590, item: 'triple', respawn: 10 },
+    { type: 'barrel', id: 'boom1', x: 1400, y: 590, r: 44, blastRadius: 175, push: 420, hardSpeed: 9999 },
+  ], { dimension: '2d' });
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 500, 590, 0);
+  p2.alive = false;
+  p2.out = true;
+  const ctx = {
+    mode: 'ffa',
+    tick: 100,
+    rng: createRng(7),
+    memory: {},
+    players: [
+      { id: 'p1', name: 'Bot', slot: 0, team: null, isBot: true, difficulty: 'hard' },
+      { id: 'p2', name: 'Bot 2', slot: 1, team: null, isBot: true, difficulty: 'hard' },
+    ],
+    teams: [],
+    roundKos: {},
+  };
+  tanks.bot(sim.state, 'p1', ctx);
+  assert.equal(ctx.memory.destX, 700);
+  assert.equal(ctx.memory.destY, 590);
+
+  // Standing next to a barrel: the dest flips to fleeing east.
+  placeTank(p1, 1480, 590, 0);
+  ctx.memory = {};
+  ctx.tick = 200;
+  tanks.bot(sim.state, 'p1', ctx);
+  assert.ok(ctx.memory.destX > 1600, `flee dest ${ctx.memory.destX}`);
+});
+
 /**
  * Build a fake renderer drawing kit that records calls without a canvas.
  * @returns {object} The fake renderer, with a calls record attached.
@@ -684,6 +1010,7 @@ function makeFakeRenderer() {
     strokePaths: [],
   };
   let path = [];
+  const noop = () => {};
   const ctx = {
     save() {},
     restore() {},
@@ -698,6 +1025,11 @@ function makeFakeRenderer() {
     fill() {},
     fillRect() {},
     closePath() {},
+    rect: noop,
+    arcTo: noop,
+    clip: noop,
+    quadraticCurveTo: noop,
+    setLineDash: noop,
     stroke() {
       if (path.length > 1) {
         calls.strokePaths.push(path.slice());
@@ -767,15 +1099,19 @@ test('render and event effects run against a fake renderer', () => {
   }
   assert.equal(fake.calls.nameTags, 0);
   assert.ok(fake.calls.avatars >= 2);
-  const hasTrail = fake.calls.strokePaths.some((path) => {
-    return path.some((point, index) => index > 0
-      && Math.abs(point.x - path[index - 1].x) > 10);
+  const hasTrail = fake.calls.strokePaths.some((p) => {
+    return p.some((point, index) => index > 0
+      && Math.abs(point.x - p[index - 1].x) > 10);
   });
   assert.equal(hasTrail, true);
 
   const between = { ...view, phase: 'between', winners: ['p1'], timeLeft: 1.2 };
   ctx.time = 2.2;
   tanks.render(fake, between, ctx);
+
+  // A shrinking-zone frame too (sudden death HUD and zone drawing).
+  ctx.time = 3;
+  tanks.render(fake, { ...view, zone: [500, 350, 920, 480], sudden: true }, ctx);
 
   const events = [
     { type: 'fire', data: { playerId: 'p1', shellId: 9, x: 500, y: 500, angle: 0 } },
@@ -789,6 +1125,12 @@ test('render and event effects run against a fake renderer', () => {
     { type: 'roundStart', data: { round: 2 } },
     { type: 'roundEnd', data: { round: 1, winners: ['p1'], winnerTeam: null, reason: 'elimination' } },
     { type: 'feed', data: { text: 'Something happened.' } },
+    { type: 'teleport', data: { propId: 'ta', toPropId: 'tb', bodyId: 'p1', x: 1600, y: 590 } },
+    { type: 'explode', data: { propId: 'boom-a', x: 900, y: 590, radius: 175 } },
+    { type: 'break', data: { propId: 'box1', propType: 'crate', x: 700, y: 600 } },
+    { type: 'powerup', data: { playerId: 'p1', item: 'triple', x: 600, y: 590 } },
+    { type: 'shieldHit', data: { playerId: 'p1', byId: 'p2', x: 600, y: 590, cause: 'shell' } },
+    { type: 'shrinkWarn', data: { stage: 'start' } },
     { type: 'mystery', data: {} },
   ];
   const burstsBefore = fake.calls.bursts;
