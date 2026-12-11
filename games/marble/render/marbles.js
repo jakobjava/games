@@ -90,6 +90,65 @@ function ballTextureFor(three, colorHex, slot) {
 }
 
 /**
+ * Collect this record's materials for fading, cloning shared ones (the
+ * shared toon cache and outline shaders) so fading one marble never
+ * fades another. Outline shader clones gain a uOpacity uniform.
+ * @param {object} record - The marble record.
+ * @returns {void}
+ */
+function ensureFadeMaterials(record) {
+  if (!record.fadeMaterials) record.fadeMaterials = new Map();
+  const owned = new Set([record.ballMaterial, record.highlightMaterial]);
+  record.holder.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+    materials.forEach((mat, index) => {
+      if (record.fadeMaterials.has(mat)) return;
+      const isOwn = owned.has(mat) || obj.name === 'face' || obj.name === 'belly-symbol';
+      let use = mat;
+      let cloned = false;
+      if (!isOwn) {
+        use = mat.clone();
+        cloned = true;
+        if (use.isShaderMaterial && use.uniforms && use.uniforms.uColor) {
+          use.fragmentShader = use.fragmentShader
+            .replace('uniform vec3 uColor;', 'uniform vec3 uColor;\nuniform float uOpacity;')
+            .replace('vec4(uColor, 1.0)', 'vec4(uColor, uOpacity)');
+          use.uniforms.uOpacity = { value: 1 };
+          use.transparent = true;
+        } else {
+          use.transparent = true;
+          use.depthWrite = false;
+        }
+        use.needsUpdate = true;
+        if (Array.isArray(obj.material)) obj.material[index] = use;
+        else obj.material = use;
+      }
+      record.fadeMaterials.set(use, {
+        base: mat.opacity === undefined ? 1 : mat.opacity,
+        shader: Boolean(use.uniforms && use.uniforms.uOpacity),
+        cloned,
+      });
+    });
+  });
+}
+
+/**
+ * Apply a fade factor (1 = solid, 0.35 = ghost) to a marble's materials.
+ * @param {object} record - The marble record.
+ * @param {number} fade - Opacity multiplier 0..1.
+ * @returns {void}
+ */
+function applyFade(record, fade) {
+  if (fade < 0.999) ensureFadeMaterials(record);
+  if (!record.fadeMaterials) return;
+  for (const [mat, entry] of record.fadeMaterials) {
+    if (entry.shader) mat.uniforms.uOpacity.value = fade;
+    else mat.opacity = entry.base * fade;
+  }
+}
+
+/**
  * Create one marble record.
  * @param {object} three - The three.js namespace.
  * @param {object} info - Participant info {id, slot, team}.
@@ -164,6 +223,8 @@ export function createMarbleRecord(three, info, mode, shared, actorGroup, shadow
     hurtUntil: -1,
     groundY: null,
     disposed: false,
+    fade: 1,
+    fadeMaterials: null,
     axis: new three.Vector3(),
     quat: new three.Quaternion(),
     scratch: new three.Vector3(),
@@ -211,6 +272,8 @@ export function updateMarbleRecord(record, entry, opts) {
   record.groundY = null;
   if (waiting) {
     record.hasPrev = false;
+    record.fade = 1;
+    applyFade(record, 1);
     return;
   }
 
@@ -218,6 +281,37 @@ export function updateMarbleRecord(record, entry, opts) {
   const y = entry.y || 0;
   const z = entry.z || 0;
   record.holder.position.set(x, y, z);
+
+  // Fade marbles sitting between the camera and the local marble (close
+  // to the camera, near the camera-to-local line) so the view stays open.
+  let targetFade = 1;
+  if (!opts.isLocal && opts.localPos && cameraPos) {
+    const dx = opts.localPos.x - cameraPos.x;
+    const dy = opts.localPos.y - cameraPos.y;
+    const dz = opts.localPos.z - cameraPos.z;
+    const distLocal = Math.hypot(dx, dy, dz);
+    if (distLocal > 0.5) {
+      const ux = dx / distLocal;
+      const uy = dy / distLocal;
+      const uz = dz / distLocal;
+      const along = clamp(
+        ((x - cameraPos.x) * ux + (y - cameraPos.y) * uy + (z - cameraPos.z) * uz) / distLocal,
+        0, 1,
+      );
+      const lateral = Math.hypot(
+        x - (cameraPos.x + ux * along * distLocal),
+        y - (cameraPos.y + uy * along * distLocal),
+        z - (cameraPos.z + uz * along * distLocal),
+      );
+      const distMarble = Math.hypot(x - cameraPos.x, y - cameraPos.y, z - cameraPos.z);
+      if (lateral < 1.35 && distMarble < distLocal - 0.4 && distMarble < 5.5) {
+        targetFade = 1 - clamp((5.5 - distMarble) / 3.5, 0, 1) * 0.65;
+      }
+    }
+  }
+  record.fade += (targetFade - record.fade) * Math.min(1, dt * 10);
+  if (Math.abs(targetFade - record.fade) < 0.01) record.fade = targetFade;
+  applyFade(record, record.fade);
 
   // Roll the ball by the horizontal travel since the last frame. Big
   // jumps (respawns) snap without rolling so the ball does not spin in place.
@@ -368,6 +462,11 @@ export function disposeMarbleRecord(record) {
   if (!record || record.disposed) return;
   record.disposed = true;
   record.avatar.dispose();
+  if (record.fadeMaterials) {
+    for (const [mat, entry] of record.fadeMaterials) {
+      if (entry.cloned) mat.dispose();
+    }
+  }
   record.ballMaterial.dispose();
   record.highlightMaterial.dispose();
   if (record.holder.parent) record.holder.parent.remove(record.holder);

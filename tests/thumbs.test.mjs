@@ -92,14 +92,21 @@ test('game sections split entries by dimension, 2D first', () => {
   assert.deepEqual(only3d.map((section) => section.id), ['3d']);
 });
 
-test('registry sections put the hidden 3D game in its own section', () => {
+test('registry sections split every entry by its dimension', () => {
   const sections = gameSections(registryGames);
   const byId = Object.fromEntries(sections.map((section) => [
     section.id, section.games.map((game) => game.id),
   ]));
-  assert.ok(byId['2d'].includes('tanks'));
-  assert.ok(byId['2d'].includes('golf'));
-  assert.deepEqual(byId['3d'], ['blaster']);
+  // Whatever games the registry holds today, each section must contain
+  // exactly the entries of its dimension, in registry order.
+  const expected3d = registryGames
+    .filter((game) => game.dimension === '3d')
+    .map((game) => game.id);
+  const expected2d = registryGames
+    .filter((game) => game.dimension !== '3d')
+    .map((game) => game.id);
+  assert.deepEqual(byId['3d'] || [], expected3d);
+  assert.deepEqual(byId['2d'] || [], expected2d);
 });
 
 test('plain vote options resolve back to a registry thumb loader', () => {

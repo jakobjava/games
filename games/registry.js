@@ -331,6 +331,7 @@ export const games = [
         ]
       }
     ],
+    thumb: () => import('./marble/thumb.js'),
     load: () => import('./marble/game.js'),
   },
 ];

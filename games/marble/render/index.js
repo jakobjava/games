@@ -195,11 +195,18 @@ function updateScene(view, ctx, dt) {
   const camera = rig.camera;
   const cameraPos = camera.position;
 
+  const fadeFocus = local || ranked[0] || null;
+  const fadeFocusPos = fadeFocus ? subjectPosition(fadeFocus, rig.courseData) : null;
   for (const entry of marbles) {
     const record = rig.marbles.get(entry.id);
     if (!record) continue;
     updateMarbleRecord(record, entry, {
-      dt, time: rig.time, world: rig.world, cameraPos,
+      dt,
+      time: rig.time,
+      world: rig.world,
+      cameraPos,
+      isLocal: entry.id === ctx.myId,
+      localPos: fadeFocusPos,
     });
   }
 

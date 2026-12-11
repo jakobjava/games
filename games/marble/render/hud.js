@@ -104,7 +104,7 @@ export function drawHud(r, view, ctx, course, ranked, hudState) {
   } else {
     const nextCp = course.checkpoints[(subject.cp || 0) + 1];
     const target = nextCp ? nextCp.progress : total;
-    const label = nextCp ? `Checkpoint ${(subject.cp || 0) + 1}` : 'Finish';
+    const label = nextCp ? `Next checkpoint ${(subject.cp || 0) + 1}` : 'Finish';
     hint = `${label} · ${Math.max(0, Math.round(target - subjectProg))} m`;
   }
   r.text(hint, panelX + 24, panelY + 96, {
