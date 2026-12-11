@@ -139,4 +139,70 @@ export const games = [
     ],
     load: () => import('./blaster/game.js'),
   },
+  {
+    id: 'racing',
+    title: 'Drift Derby',
+    tagline: 'Drift the corners, grab the boost, beat your friends to the line.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 150,
+    kind: 'skill',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [
+      {
+        key: 'track',
+        label: 'Track',
+        default: 'random',
+        options: [
+          {
+            value: 'random',
+            label: 'Random'
+          },
+          {
+            value: 'meadow-loop',
+            label: 'Meadow Loop'
+          },
+          {
+            value: 'dune-run',
+            label: 'Dune Run'
+          },
+          {
+            value: 'ice-rink',
+            label: 'Ice Rink'
+          }
+        ]
+      },
+      {
+        key: 'laps',
+        label: 'Laps',
+        default: 3,
+        options: [
+          {
+            value: 2,
+            label: '2 laps'
+          },
+          {
+            value: 3,
+            label: '3 laps'
+          },
+          {
+            value: 5,
+            label: '5 laps'
+          }
+        ]
+      }
+    ],
+    load: () => import('./racing/game.js'),
+  },
 ];
