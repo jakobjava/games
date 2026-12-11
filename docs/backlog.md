@@ -14,3 +14,7 @@ Things noticed in reviews, to fix in a polish pass.
   can run different versions after an update. Add a build version to the lobby
   profile and show "Please reload the page" on a mismatch (needed before online
   play is shared with friends).
+- Online Olympiad: if the host leaves mid-run, the run is aborted. A new host
+  should continue from the shared Olympiad state (as `olympiad.md` describes).
+- Deploy step: bump `src/version.js` on every push that changes game code, so the
+  lobby's version check catches stale caches.
