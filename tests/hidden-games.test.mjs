@@ -66,12 +66,16 @@ const CATALOG = [
   catalogGame('gamma', { dimension: '3d' }),
 ];
 
-test('blaster is hidden in the registry and listed again with dev on', () => {
-  const blaster = registryGames.find((game) => game.id === 'blaster');
-  assert.equal(blaster.hidden, true);
-  assert.ok(!visibleGames(registryGames).some((game) => game.id === 'blaster'));
-  assert.equal(visibleGames(registryGames).length, registryGames.filter((game) => !game.hidden).length);
-  assert.ok(visibleGames(registryGames, { dev: true }).some((game) => game.id === 'blaster'));
+test('hidden registry games are left out, and listed again with dev on', () => {
+  const hiddenIds = registryGames.filter((game) => game.hidden).map((game) => game.id);
+  const visibleIds = visibleGames(registryGames).map((game) => game.id);
+  const devIds = visibleGames(registryGames, { dev: true }).map((game) => game.id);
+  for (const id of hiddenIds) {
+    assert.ok(!visibleIds.includes(id));
+    assert.ok(devIds.includes(id));
+  }
+  assert.equal(visibleIds.length, registryGames.length - hiddenIds.length);
+  assert.equal(devIds.length, registryGames.length);
   assert.deepEqual(
     visibleGames(FAKE_GAMES).map((game) => game.id),
     ['visible-game'],

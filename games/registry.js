@@ -111,7 +111,6 @@ export const games = [
     roundSeconds: 360,
     kind: 'skill',
     dimension: '3d',
-    hidden: true,
     ownTimer: true,
     settings: [
       {
