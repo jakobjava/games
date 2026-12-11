@@ -1,0 +1,166 @@
+// Junk Tower lane layout: lane widths, the metre-to-pixel scale and the
+// smooth per-lane vertical scroll that keeps each tower top in view. The
+// last geometry computed here is remembered so effect events (which carry
+// lane-local metres, no view) can be placed on screen.
+
+import { clamp } from '../../../src/engine/math.js';
+import { objectByCode, objectTopOffset } from '../objects.js';
+
+export const WIDTH = 1920;
+export const HEIGHT = 1080;
+export const HEADER_H = 86;
+export const RAIL_Y = HEADER_H + 34;
+export const GROUND_Y = HEIGHT - 46;
+export const PLATFORM_METRES = 8;
+
+const scrollById = new Map();
+const layoutById = new Map();
+let lastRenderTime = -Infinity;
+
+/**
+ * The lane width and pixels-per-metre scale for a player count.
+ * Fewer lanes are wider, and the scale grows with them (capped so a
+ * single lane does not become absurdly tall in metres).
+ * @param {number} count - The number of lanes.
+ * @returns {{laneWidth: number, scale: number}} The lane geometry numbers.
+ */
+export function laneScaleFor(count) {
+  const safeCount = Math.max(1, Math.floor(count) || 1);
+  const laneWidth = WIDTH / safeCount;
+  const scale = clamp((laneWidth * 0.9) / PLATFORM_METRES, 20, 64);
+  return { laneWidth, scale };
+}
+
+/**
+ * Parse a packed object string from the view.
+ * @param {string} packed - Objects as code,x10,y10[,angle100] joined by semicolons.
+ * @returns {Array<object>} The parsed objects with def, x, y and angle.
+ */
+export function parseLaneObjects(packed) {
+  if (!packed) return [];
+  const objects = [];
+  for (const chunk of packed.split(';')) {
+    if (!chunk) continue;
+    const def = objectByCode(chunk.charAt(0));
+    if (!def) continue;
+    const parts = chunk.slice(1).split(',');
+    const x = Number.parseInt(parts[0], 10) / 10;
+    const y = Number.parseInt(parts[1], 10) / 10;
+    const angle = parts[2] === undefined ? 0 : Number.parseInt(parts[2], 10) / 100;
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(angle)) {
+      objects.push({ def, x, y, angle });
+    }
+  }
+  return objects;
+}
+
+/**
+ * The scroll target (metres hidden below the viewport) for a lane: zero
+ * while the tower top and crane fit, then just enough that the highest
+ * point sits about 82% of the way up the visible world.
+ * @param {object} lane - The view lane.
+ * @param {number} scale - Pixels per metre.
+ * @returns {number} The target scroll in metres.
+ */
+function scrollTargetFor(lane, scale) {
+  const visible = (GROUND_Y - RAIL_Y - 34) / scale;
+  let topNeeded = Math.max(0, lane.top || 0, lane.h || 0);
+  if (lane.held) {
+    const def = objectByCode(lane.held.charAt(0));
+    const steps = Number.parseInt(lane.held.slice(1), 10) || 0;
+    if (def) topNeeded = Math.max(topNeeded, (lane.cy || 0) + objectTopOffset(def, (steps * Math.PI) / 4));
+  } else if (lane.cy) {
+    topNeeded = Math.max(topNeeded, lane.cy);
+  }
+  return topNeeded > visible * 0.82 ? topNeeded - visible * 0.82 : 0;
+}
+
+/**
+ * Build (and remember) the screen geometry for one lane this frame,
+ * easing its scroll toward the target. The first sighting of a lane
+ * snaps to the target so fast-forwarded previews start framed right.
+ * @param {object} view - The interpolated snapshot.
+ * @param {object} ctx - The render context.
+ * @param {object} lane - The view lane.
+ * @param {number} index - The lane index.
+ * @returns {object} Geometry with laneX, centreX, scale, groundY and scroll.
+ */
+export function laneGeometry(view, ctx, lane, index) {
+  const count = view && Array.isArray(view.lanes) ? view.lanes.length : 1;
+  const { laneWidth, scale } = laneScaleFor(count);
+  const laneX = index * laneWidth;
+  const centreX = laneX + laneWidth / 2;
+
+  const now = ctx && Number.isFinite(ctx.time) ? ctx.time : 0;
+  if (now < lastRenderTime - 0.001) scrollById.clear();
+  lastRenderTime = now;
+
+  const target = scrollTargetFor(lane, scale);
+  let scroll = scrollById.get(lane.id);
+  if (scroll === undefined) {
+    scroll = target;
+  } else {
+    const rawDt = ctx && Number.isFinite(ctx.dt) ? ctx.dt : 1 / 60;
+    const dt = clamp(rawDt > 0 ? rawDt : 1 / 60, 0.001, 0.05);
+    const factor = 1 - Math.exp(-dt * 3.5);
+    scroll += (target - scroll) * factor;
+    if (Math.abs(target - scroll) < 0.02) scroll = target;
+  }
+  scrollById.set(lane.id, scroll);
+
+  const geometry = {
+    id: lane.id,
+    index,
+    count,
+    laneX,
+    laneWidth,
+    centreX,
+    scale,
+    scroll,
+    groundY: GROUND_Y + scroll * scale,
+  };
+  layoutById.set(lane.id, geometry);
+  return geometry;
+}
+
+/**
+ * Convert a lane-local point (metres, origin at the platform centre)
+ * to logical screen pixels for a lane geometry.
+ * @param {object} geometry - A geometry from laneGeometry.
+ * @param {number} x - The local x in metres.
+ * @param {number} y - The local height in metres.
+ * @returns {{x: number, y: number}} The screen point.
+ */
+export function toScreen(geometry, x, y) {
+  return {
+    x: geometry.centreX + x * geometry.scale,
+    y: geometry.groundY - y * geometry.scale,
+  };
+}
+
+/**
+ * The most recent geometry for a player, for placing effect events.
+ * Falls back to a freshly computed unscrolled geometry from the render
+ * context's player list when no frame has been drawn yet.
+ * @param {string} playerId - The player id.
+ * @param {object} ctx - The render context, may be null.
+ * @returns {?object} The lane geometry, or null when unknown.
+ */
+export function layoutForPlayer(playerId, ctx) {
+  if (layoutById.has(playerId)) return layoutById.get(playerId);
+  const players = ctx && Array.isArray(ctx.players) ? ctx.players : [];
+  const index = players.findIndex((player) => player.id === playerId);
+  if (index < 0) return null;
+  const { laneWidth, scale } = laneScaleFor(players.length);
+  return {
+    id: playerId,
+    index,
+    count: players.length,
+    laneX: index * laneWidth,
+    laneWidth,
+    centreX: index * laneWidth + laneWidth / 2,
+    scale,
+    scroll: 0,
+    groundY: GROUND_Y,
+  };
+}
