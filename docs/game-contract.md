@@ -156,3 +156,29 @@ by sharing a function. Leave out combat and collisions with other players.
   empty.
 - The game must end by itself, at the latest after `roundSeconds * 1.5`.
 - Bots must be beatable on easy and a real challenge on hard.
+
+## 3D games (`dimension: '3d'`)
+
+- **Rendering**: the framework creates a 3D layer (`src/gfx3d/`) under the 2D canvas.
+  `render(r, view, ctx)` gets the same 2D `r` (for the HUD, name tags and cards) plus
+  `r.r3d`, which is `{ three, scene, camera, ... }` from `createRenderer3d`. The game
+  builds and updates its 3D scene in `render`. The framework calls `r.r3d.render()`
+  after the game's `render`, then draws the 2D layer on top. Optional
+  `setup3d(r3d, ctx)` and `dispose3d()` let the game build and clean up its scene once
+  per match.
+- **First-person games** declare `firstPerson: true`. The framework enables pointer
+  lock, shows "Click to play" until the pointer is locked, and opens the match menu
+  when the lock is released (Esc).
+- **Snapshot rate**: `netRate: 30` asks for 30 snapshots per second instead of 20.
+  The view budget stays 4 KB maximum.
+- **Lag compensation**: every Input carries `viewTick`, the simulation tick the
+  player was looking at when the input was made. It is the client's interpolated
+  render time; on the host and for bots it equals the current tick. The framework
+  clamps it to the last 60 ticks. Games with `lagCompensation: true` provide
+  `history(state)`, which returns a small JSON object (for example
+  `{ [playerId]: { x, y, z, crouch } }`) that the simulation records every tick, for
+  the last 60 ticks. In `step`, `ctx.historyAt(tick)` returns the recorded object for
+  that tick (or the oldest one available). A hitscan shot uses
+  `ctx.historyAt(input.viewTick)` to test against where the targets were on the
+  shooter's screen. The history is kept outside the game state.
+
