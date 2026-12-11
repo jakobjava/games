@@ -1,0 +1,474 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { startQuickPlay } from '../src/app/flow.js';
+import { createLobbyState, syncAssignments } from '../src/lobby/state.js';
+import { VERSION_MISMATCH_MESSAGE, hasVersionMismatch } from '../src/lobby/version-check.js';
+import { VERSION } from '../src/version.js';
+import {
+  applyLeftPlayers,
+  attachNetListeners,
+  markLeftPlayer,
+  netTiming,
+  rankLeaversLast,
+  setupMatchNet,
+  syncNetPhase,
+} from '../src/scenes/match-net.js';
+import { createSimulation } from '../src/engine/sim.js';
+import { emptyInput } from '../src/engine/input-state.js';
+import dummyGame from '../games/dummy/game.js';
+
+const BRAWL = {
+  id: 'brawl',
+  title: 'Brawl Ring',
+  tagline: 'Punch your friends off a shrinking platform.',
+  modes: ['ffa', 'teams'],
+  players: { min: 2, max: 8 },
+  teams: { min: 2, max: 4 },
+  roundSeconds: 90,
+  settings: [],
+};
+const GAMES = [BRAWL];
+
+/** A fake room: records sends, captures handlers, serves one shared state. */
+function fakeRoom({ myId = 'p1', hostId = 'p1', players = [] } = {}) {
+  const handlers = new Map();
+  const sent = [];
+  let playersCallback = null;
+  let shared = null;
+  const room = {
+    myId,
+    hostId,
+    players,
+    get isHost() {
+      return room.hostId === room.myId;
+    },
+    sent,
+    on(type, handler) {
+      if (!handlers.has(type)) handlers.set(type, new Set());
+      handlers.get(type).add(handler);
+      return () => handlers.get(type)?.delete(handler);
+    },
+    send(type, data, to = null) {
+      sent.push({ type, data, to });
+    },
+    sendToHost(type, data) {
+      sent.push({ type, data, to: room.hostId });
+    },
+    onPlayersChange(handler) {
+      playersCallback = handler;
+      return () => {
+        playersCallback = null;
+      };
+    },
+    sharedState() {
+      return shared;
+    },
+    setShared(next) {
+      shared = next;
+    },
+    emit(type, data, from) {
+      for (const handler of [...(handlers.get(type) ?? [])]) handler(data, from);
+    },
+    emitPlayers() {
+      if (playersCallback) playersCallback(room.players);
+    },
+    handlerCount(type) {
+      return handlers.get(type)?.size ?? 0;
+    },
+  };
+  return room;
+}
+
+/** A fake shared state handle with change callbacks. */
+function fakeShared(initial = {}) {
+  let value = initial;
+  const sets = [];
+  let changeCallback = null;
+  return {
+    sets,
+    get value() {
+      return value;
+    },
+    get() {
+      return value;
+    },
+    set(next) {
+      sets.push(next);
+      value = next;
+    },
+    onChange(handler) {
+      changeCallback = handler;
+      return () => {
+        changeCallback = null;
+      };
+    },
+    emitChange() {
+      if (changeCallback) changeCallback(value);
+    },
+  };
+}
+
+/** A fake simulation with the surface net setup uses. */
+function fakeSim() {
+  const sim = {
+    tick: 0,
+    time: 0,
+    state: { balls: [{ id: 'p1' }, { id: 'p2' }] },
+    events: [],
+    view() {
+      return { tick: sim.tick };
+    },
+    step() {
+      sim.tick += 1;
+      sim.time = sim.tick / 60;
+    },
+    drainEvents() {
+      const drained = sim.events;
+      sim.events = [];
+      return drained;
+    },
+  };
+  return sim;
+}
+
+/** A lobby with the given players assigned. */
+function lobbyWith(ids, games = GAMES) {
+  return syncAssignments(createLobbyState(games), ids);
+}
+
+test('version mismatch needs a reported different version', () => {
+  assert.equal(hasVersionMismatch([{ version: VERSION }], VERSION), false);
+  assert.equal(hasVersionMismatch([{ version: '2020-old' }], VERSION), true);
+  assert.equal(hasVersionMismatch([{ version: null }, {}], VERSION), false);
+  assert.equal(hasVersionMismatch('nope', VERSION), false);
+  assert.equal(hasVersionMismatch(null, VERSION), false);
+});
+
+test('online quick play writes the shared match and returns everyone to the lobby', async () => {
+  const fakeGame = { id: 'brawl' };
+  const loaded = [{ ...BRAWL, load: async () => ({ default: fakeGame }) }];
+  const room = fakeRoom({
+    players: [
+      { id: 'p1', name: 'Host', version: VERSION },
+      { id: 'p2', name: 'Guest', version: VERSION },
+    ],
+  });
+  const shared = fakeShared({ scene: 'lobby', lobby: { note: 'keep-me' } });
+  room.setShared(shared);
+  const clock = {
+    hostNow: () => 1000,
+    destroyed: false,
+    destroy() {
+      this.destroyed = true;
+    },
+  };
+  const seen = [];
+  const started = await startQuickPlay({
+    lobby: lobbyWith(['p1', 'p2'], loaded),
+    humans: [
+      { id: 'p1', name: 'Host', version: VERSION },
+      { id: 'p2', name: 'Guest', version: VERSION },
+    ],
+    games: loaded,
+    seed: 9,
+    myId: 'p1',
+    room,
+    clock,
+    goto: (name, params) => seen.push({ name, params }),
+    showMessage: (message) => assert.fail(`unexpected message: ${message}`),
+  });
+
+  assert.equal(started, true);
+  assert.equal(shared.value.scene, 'match');
+  assert.deepEqual(shared.value.lobby, { note: 'keep-me' });
+  assert.equal(shared.value.match.gameId, 'brawl');
+  assert.equal(shared.value.match.mode, 'ffa');
+  assert.equal(shared.value.match.seed, 9);
+  assert.equal(shared.value.match.startAt, 7000);
+  assert.deepEqual(
+    shared.value.match.participants.map((player) => player.id),
+    ['p1', 'p2', 'bot-2', 'bot-3'],
+  );
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].name, 'match');
+  assert.equal(seen[0].params.game, fakeGame);
+  assert.equal(seen[0].params.net.isHost, true);
+  assert.equal(seen[0].params.net.clock, clock);
+  assert.equal(seen[0].params.net.startAt, 7000);
+  assert.equal(seen[0].params.net.room, room);
+
+  // When the host's match ends, the shared scene goes back to the lobby.
+  seen[0].params.onDone({ ranking: [['p1']] });
+  assert.equal(shared.value.scene, 'lobby');
+  assert.equal(shared.value.match, null);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].name, 'lobby');
+  assert.equal(seen[1].params.room, room);
+});
+
+test('a version mismatch blocks an online start before anything is written', async () => {
+  const loaded = [{ ...BRAWL, load: async () => ({ default: { id: 'brawl' } }) }];
+  const room = fakeRoom({ players: [{ id: 'p1' }, { id: 'p2' }] });
+  const shared = fakeShared({ scene: 'lobby' });
+  room.setShared(shared);
+  const messages = [];
+  const started = await startQuickPlay({
+    lobby: lobbyWith(['p1', 'p2'], loaded),
+    humans: [
+      { id: 'p1', name: 'Host', version: VERSION },
+      { id: 'p2', name: 'Guest', version: '2020-old' },
+    ],
+    games: loaded,
+    seed: 1,
+    myId: 'p1',
+    room,
+    goto: () => assert.fail('should not enter a match'),
+    showMessage: (message) => messages.push(message),
+  });
+  assert.equal(started, false);
+  assert.deepEqual(messages, [VERSION_MISMATCH_MESSAGE]);
+  assert.deepEqual(shared.sets, []);
+});
+
+test('players without a reported version do not block an online start', async () => {
+  const loaded = [{ ...BRAWL, load: async () => ({ default: { id: 'brawl' } }) }];
+  const room = fakeRoom({ players: [{ id: 'p1' }, { id: 'p2' }] });
+  const shared = fakeShared({ scene: 'lobby' });
+  room.setShared(shared);
+  const started = await startQuickPlay({
+    lobby: lobbyWith(['p1', 'p2'], loaded),
+    humans: [{ id: 'p1', name: 'Host' }, { id: 'p2', name: 'Guest' }],
+    games: loaded,
+    seed: 1,
+    myId: 'p1',
+    room,
+    clock: { hostNow: () => 0 },
+    goto: () => {},
+    showMessage: (message) => assert.fail(`unexpected message: ${message}`),
+  });
+  assert.equal(started, true);
+  assert.equal(shared.value.match.startAt, 6000);
+});
+
+test('net timing puts the countdown right before the shared start', () => {
+  assert.equal(netTiming(10000, 4000).phase, 'intro');
+  const countStart = netTiming(10000, 6600);
+  assert.equal(countStart.phase, 'countdown');
+  assert.ok(Math.abs(countStart.phaseTime) < 1e-9);
+  const mid = netTiming(10000, 8300);
+  assert.equal(mid.phase, 'countdown');
+  assert.ok(Math.abs(mid.phaseTime - 1.7) < 1e-9);
+  assert.equal(netTiming(10000, 10000).phase, 'play');
+  assert.equal(netTiming(10000, 12000).phase, 'play');
+});
+
+test('syncNetPhase walks intro, countdown sounds, then play exactly once', () => {
+  let now = 0;
+  const sounds = [];
+  let plays = 0;
+  const session = {
+    netSetup: { clock: { hostNow: () => now } },
+    netStartAt: 10000,
+    netEnteredAt: 0,
+    phase: 'intro',
+    phaseTime: 0,
+    countdownSoundsPlayed: 0,
+  };
+  const handlers = {
+    playSound: (name) => sounds.push(name),
+    onPlay: () => {
+      plays += 1;
+    },
+  };
+  syncNetPhase(session, handlers);
+  now = 2000;
+  syncNetPhase(session, handlers);
+  assert.equal(session.phase, 'intro');
+  assert.equal(session.phaseTime, 2);
+
+  now = 6600;
+  syncNetPhase(session, handlers);
+  assert.equal(session.phase, 'countdown');
+  assert.deepEqual(sounds, ['tick']);
+
+  now = 8700;
+  syncNetPhase(session, handlers);
+  assert.deepEqual(sounds, ['tick', 'tick']);
+
+  now = 9700;
+  syncNetPhase(session, handlers);
+  assert.deepEqual(sounds, ['tick', 'tick', 'go']);
+
+  now = 10000;
+  syncNetPhase(session, handlers);
+  assert.equal(session.phase, 'play');
+  assert.equal(plays, 1);
+  now = 11000;
+  syncNetPhase(session, handlers);
+  assert.equal(plays, 1);
+});
+
+test('host net setup tees snapshot events for the host screen and destroys cleanly', () => {
+  const room = fakeRoom({
+    players: [{ id: 'p1' }, { id: 'p2' }],
+  });
+  const sim = fakeSim();
+  sim.events = [{ type: 'hit', data: {}, tick: 0 }];
+  const clock = {
+    hostNow: () => 5000,
+    destroyed: false,
+    destroy() {
+      this.destroyed = true;
+    },
+  };
+  const setup = setupMatchNet(
+    { room, isHost: true, hostId: 'p1', clock, startAt: 9999 },
+    {
+      game: { entities: [] },
+      simulation: sim,
+      participants: [{ id: 'p1', isBot: false }, { id: 'p2', isBot: false }],
+      myId: 'p1',
+    },
+  );
+  assert.equal(setup.isHost, true);
+  assert.equal(setup.startAt, 9999);
+  setup.sync.tick();
+  assert.deepEqual(setup.capturedEvents, [{ type: 'hit', data: {}, tick: 0 }]);
+  assert.equal(room.sent.filter((message) => message.type === 'snap').length, 1);
+  setup.destroy();
+  assert.equal(clock.destroyed, true);
+  assert.equal(room.handlerCount('in'), 0);
+});
+
+test('client net setup defaults the start time from its clock', () => {
+  const room = fakeRoom({ myId: 'p2', hostId: 'p1', players: [{ id: 'p1' }, { id: 'p2' }] });
+  const setup = setupMatchNet(
+    { room, isHost: false, hostId: 'p1', clock: { hostNow: () => 2000 } },
+    { game: { entities: [] }, simulation: fakeSim(), participants: [], myId: 'p2' },
+  );
+  assert.equal(setup.isHost, false);
+  assert.equal(setup.startAt, 8000);
+  assert.equal(setup.sync.getView(), null);
+  setup.destroy();
+});
+
+test('a player who left on a bot game is driven by the game bot on the host', () => {
+  const participants = [
+    { id: 'p1', name: 'One', slot: 0, team: null, isBot: false, difficulty: null },
+    { id: 'p2', name: 'Two', slot: 1, team: null, isBot: false, difficulty: null },
+  ];
+  const simulation = createSimulation(dummyGame, { players: participants, mode: 'ffa', seed: 7 });
+  const session = {
+    game: dummyGame,
+    simulation,
+    participants,
+    teams: [],
+    mode: 'ffa',
+    settings: {},
+    seed: 7,
+    leftPlayers: new Map(),
+    leftOrder: [],
+  };
+  assert.equal(markLeftPlayer(session, 'p2'), true);
+  assert.equal(markLeftPlayer(session, 'p2'), false);
+  assert.deepEqual(session.leftOrder, ['p2']);
+
+  const inputs = { p2: emptyInput() };
+  applyLeftPlayers(session, inputs);
+  assert.ok(inputs.p2.move.x !== 0 || inputs.p2.move.y !== 0);
+
+  const before = { ...simulation.state.players.find((player) => player.id === 'p2') };
+  simulation.step({ p1: emptyInput(), p2: inputs.p2 });
+  const after = simulation.state.players.find((player) => player.id === 'p2');
+  assert.ok(after.x !== before.x || after.y !== before.y);
+});
+
+test('a player who left on a remove game loses their entity and ranks last', () => {
+  const simulation = fakeSim();
+  const session = {
+    game: { onLeave: 'remove', entities: ['balls'] },
+    simulation,
+    participants: [{ id: 'p2', isBot: false }],
+    teams: [],
+    mode: 'ffa',
+    settings: {},
+    seed: 3,
+    leftPlayers: new Map(),
+    leftOrder: [],
+  };
+  assert.equal(markLeftPlayer(session, 'p2'), true);
+  assert.deepEqual(simulation.state.balls, [{ id: 'p1' }]);
+  const inputs = { p2: { move: { x: 1, y: 0 } } };
+  applyLeftPlayers(session, inputs);
+  assert.deepEqual(inputs.p2, emptyInput());
+
+  const results = {
+    ranking: [['a', 'b'], ['c'], ['d']],
+    bonus: { a: 3, b: 5 },
+    teamRanking: [['t0']],
+  };
+  const adjusted = rankLeaversLast(results, ['b']);
+  assert.deepEqual(adjusted.ranking, [['a'], ['c'], ['d'], ['b']]);
+  assert.deepEqual(adjusted.bonus, { a: 3 });
+  assert.deepEqual(adjusted.teamRanking, [['t0']]);
+  assert.deepEqual(results.ranking, [['a', 'b'], ['c'], ['d']]);
+  assert.equal(rankLeaversLast(results, []), results);
+});
+
+test('client listeners report a changed host and a lobby abort', () => {
+  const room = fakeRoom({ myId: 'p2', hostId: 'p1', players: [{ id: 'p1' }, { id: 'p2' }] });
+  const shared = fakeShared({ scene: 'match' });
+  room.setShared(shared);
+  const setup = setupMatchNet(
+    { room, isHost: false, hostId: 'p1', clock: { hostNow: () => 0 } },
+    { game: { entities: [] }, simulation: fakeSim(), participants: [], myId: 'p2' },
+  );
+  const session = { netSetup: setup, participants: [], myId: 'p2' };
+  let hostLefts = 0;
+  const cleanups = attachNetListeners(session, {
+    onHostLeft: () => {
+      hostLefts += 1;
+    },
+  });
+  room.hostId = 'p9';
+  room.emitPlayers();
+  assert.equal(hostLefts, 1);
+
+  shared.set({ scene: 'lobby', match: null });
+  shared.emitChange();
+  assert.equal(hostLefts, 2);
+
+  for (const cleanup of cleanups) cleanup();
+  room.emitPlayers();
+  assert.equal(hostLefts, 2);
+  setup.destroy();
+});
+
+test('host listeners note a matchLeave message for the leaving player', () => {
+  const room = fakeRoom({ players: [{ id: 'p1' }, { id: 'p2' }] });
+  const simulation = fakeSim();
+  const setup = setupMatchNet(
+    { room, isHost: true, hostId: 'p1', clock: { hostNow: () => 0 }, startAt: 6000 },
+    {
+      game: { entities: ['balls'] },
+      simulation,
+      participants: [{ id: 'p1', isBot: false }, { id: 'p2', isBot: false }],
+      myId: 'p1',
+    },
+  );
+  const session = {
+    netSetup: setup,
+    game: { onLeave: 'remove', entities: ['balls'] },
+    simulation,
+    participants: [{ id: 'p1', isBot: false }, { id: 'p2', isBot: false }],
+    myId: 'p1',
+    leftPlayers: new Map(),
+    leftOrder: [],
+  };
+  const cleanups = attachNetListeners(session, {});
+  room.emit('matchLeave', { playerId: 'p2' }, { id: 'p2' });
+  assert.deepEqual(session.leftOrder, ['p2']);
+  assert.deepEqual(simulation.state.balls, [{ id: 'p1' }]);
+  for (const cleanup of cleanups) cleanup();
+  setup.destroy();
+});

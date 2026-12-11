@@ -8,6 +8,11 @@ import {
   syncAssignments,
   validateStart,
 } from '../lobby/state.js';
+import { createHostClock } from '../net/clock.js';
+import { VERSION_MISMATCH_MESSAGE, hasVersionMismatch } from '../lobby/version-check.js';
+import { VERSION } from '../version.js';
+
+const ONLINE_START_DELAY_MS = 6000;
 
 /**
  * Build the parameters handed to the match scene for quick play.
@@ -39,23 +44,20 @@ export function buildQuickPlayParams(lobby, humans, games, seed, extras = {}) {
 }
 
 /**
- * Check whether a start would be a multiplayer match (more than one human,
- * from the humans list or from a room's player list). Online matches are
- * not wired up yet, so these starts show a calm message instead.
- * @param {object} ctx - Start context, with an optional room.
- * @param {Array<object>} humans - The humans present.
- * @returns {boolean} True when other humans would be in the match.
+ * Merge a patch into the room's shared app state, keeping the lobby setup
+ * and anything else the host has written there.
+ * @param {object} room - The room.
+ * @param {object} patch - The fields to set.
+ * @returns {object|null} The shared state handle, or null without a room.
  */
-function isMultiplayerStart(ctx, humans) {
-  const humanCount = (humans || []).filter((human) => human && human.id).length;
-  if (humanCount > 1) {
-    return true;
+function writeSharedApp(room, patch) {
+  if (!room || typeof room.sharedState !== 'function') return null;
+  const shared = room.sharedState('app');
+  const current = shared && typeof shared.get === 'function' ? shared.get() : null;
+  if (shared && typeof shared.set === 'function') {
+    shared.set({ ...(current && typeof current === 'object' ? current : {}), ...patch });
   }
-  const room = ctx && ctx.room;
-  const roomPlayers = room && Array.isArray(room.players)
-    ? room.players.filter((player) => player && player.id).length
-    : 0;
-  return roomPlayers > 1;
+  return shared;
 }
 
 /**
@@ -97,8 +99,10 @@ export async function startQuickPlay(ctx = {}) {
   const games = ctx.games || [];
   const reason = validateStart(ctx.lobby, humans, games);
   if (reason) return fail(reason);
-  if (isMultiplayerStart(ctx, humans)) {
-    return fail('Online matches arrive with the next update');
+  if (hasVersionMismatch(humans, VERSION)) return fail(VERSION_MISMATCH_MESSAGE);
+  const room = ctx.room || null;
+  if (room && room.isHost === false) {
+    return fail('Only the host can start the match.');
   }
   const entry = games.find((game) => game && game.id === ctx.lobby.quick.gameId);
   if (!entry || typeof entry.load !== 'function') {
@@ -113,6 +117,68 @@ export async function startQuickPlay(ctx = {}) {
     return fail('That game could not be loaded.');
   }
   if (typeof ctx.goto !== 'function') return fail('Match scene not available yet');
+  const callerOnDone = typeof ctx.onDone === 'function' ? ctx.onDone : null;
+  const returnParams = lobbyReturnParams(ctx, humans);
+
+  if (room) {
+    // Online start: the host clock sets a shared start time, everyone in
+    // the lobby follows the shared state into the match scene (see the
+    // lobby watcher), and the host brings everyone back at the end.
+    if (typeof room.sharedState !== 'function') {
+      return fail('Online matches are not available right now.');
+    }
+    const clock = ctx.clock ?? ctx.net?.clock ?? createHostClock({ room });
+    const startAt = Number.isFinite(ctx.startAt)
+      ? ctx.startAt
+      : (Number.isFinite(ctx.net?.startAt)
+        ? ctx.net.startAt
+        : clock.hostNow() + ONLINE_START_DELAY_MS);
+    const net = {
+      ...(ctx.net && typeof ctx.net === 'object' ? ctx.net : {}),
+      room,
+      isHost: true,
+      hostId: ctx.net?.hostId ?? room.hostId ?? ctx.myId ?? null,
+      clock,
+      startAt,
+    };
+    const params = buildQuickPlayParams(ctx.lobby, humans, games, ctx.seed ?? 0, {
+      myId: ctx.myId,
+      net,
+      room,
+    });
+    params.game = game;
+    writeSharedApp(room, {
+      scene: 'match',
+      match: {
+        gameId: params.gameId,
+        mode: params.mode,
+        participants: params.participants,
+        teams: params.teams,
+        seed: params.seed,
+        settings: params.settings,
+        startAt,
+      },
+    });
+    params.onDone = (result, meta) => {
+      writeSharedApp(room, { scene: 'lobby', match: null });
+      ctx.goto('lobby', { ...returnParams, hostLeft: Boolean(meta && meta.hostLeft) });
+      if (callerOnDone) {
+        callerOnDone(result, meta);
+      }
+    };
+    try {
+      ctx.goto('match', params);
+    } catch (error) {
+      writeSharedApp(room, { scene: 'lobby', match: null });
+      if (error && typeof error.message === 'string'
+        && error.message.includes('Unknown scene')) {
+        return fail('Match scene not available yet');
+      }
+      throw error;
+    }
+    return true;
+  }
+
   const params = buildQuickPlayParams(ctx.lobby, humans, games, ctx.seed ?? 0, {
     myId: ctx.myId,
     onDone: ctx.onDone,
@@ -122,12 +188,10 @@ export async function startQuickPlay(ctx = {}) {
   params.game = game;
   // When the match ends, go back to the lobby with the same room and setup.
   // A caller-supplied onDone still hears the result afterwards.
-  const callerOnDone = typeof ctx.onDone === 'function' ? ctx.onDone : null;
-  const returnParams = lobbyReturnParams(ctx, humans);
-  params.onDone = (result) => {
+  params.onDone = (result, meta) => {
     ctx.goto('lobby', returnParams);
     if (callerOnDone) {
-      callerOnDone(result);
+      callerOnDone(result, meta);
     }
   };
   try {

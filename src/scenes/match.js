@@ -4,15 +4,23 @@ import { createInput } from '../engine/input.js';
 import { rawToTickInput } from '../engine/input-state.js';
 import { createSimulation } from '../engine/sim.js';
 import { createLoop } from '../engine/loop.js';
-import { clamp, ease } from '../engine/math.js';
 import { createHud } from '../match/hud.js';
-import {
-  drawIntro, drawCountdown, drawResults, countdownStep, COUNTDOWN_SECONDS,
-} from '../match/cards.js';
+import { COUNTDOWN_SECONDS } from '../match/cards.js';
 import { createMatchMenu } from './match-menu.js';
 import {
-  copyParticipants, copyTeams, playSound, renderContext, resultSound,
+  copyParticipants, copyTeams, drawPhaseOverlay, playSound, processGameEvents,
+  renderContext, resultSound,
 } from './match-helpers.js';
+import {
+  HOST_LEFT_SECONDS,
+  applyLeftPlayers,
+  attachNetListeners,
+  rankLeaversLast,
+  receiveResults,
+  setupMatchNet,
+  startHostLeft,
+  syncNetPhase,
+} from './match-net.js';
 import { sfx } from '../audio/sfx.js';
 
 const INTRO_SECONDS = 5;
@@ -65,9 +73,10 @@ function toggleMenu(session) {
  * outcome is the results object, or null when the player left early.
  * @param {object} session - The match session.
  * @param {object|null} result - The results to report.
+ * @param {object} [meta] - Extra finish info (for example `{ hostLeft: true }`).
  * @returns {void}
  */
-function finishSession(session, result) {
+function finishSession(session, result, meta) {
   if (session.destroyed || session.done) {
     return;
   }
@@ -75,7 +84,7 @@ function finishSession(session, result) {
   const onDone = session.onDone;
   teardownSession(session);
   if (typeof onDone === 'function') {
-    onDone(result);
+    onDone(result, meta);
   }
 }
 
@@ -95,6 +104,16 @@ function teardownSession(session) {
   }
   if (session.loop) {
     session.loop.stop();
+  }
+  if (Array.isArray(session.netCleanups)) {
+    for (const cleanup of session.netCleanups) {
+      if (typeof cleanup === 'function') cleanup();
+    }
+    session.netCleanups = [];
+  }
+  if (session.netSetup) {
+    session.netSetup.destroy();
+    session.netSetup = null;
   }
   if (session.offMenu) {
     session.offMenu();
@@ -129,6 +148,31 @@ function advancePhase(session, dt) {
     return;
   }
   session.elapsed += dt;
+
+  if (session.netSetup) {
+    // Online phases follow the shared start time; only the results and
+    // host-left cards run on the local clock.
+    if (session.phase === 'host-left') {
+      session.phaseTime += dt;
+      if (session.phaseTime >= HOST_LEFT_SECONDS) {
+        finishSession(session, null, { hostLeft: true });
+      }
+      return;
+    }
+    if (session.phase === 'results') {
+      session.phaseTime += dt;
+      if (session.phaseTime >= RESULTS_SECONDS) {
+        finishSession(session, session.resultsData);
+      }
+      return;
+    }
+    syncNetPhase(session, {
+      playSound: (name) => playSound(session, name),
+      onPlay: () => startPlay(session),
+    });
+    return;
+  }
+
   session.phaseTime += dt;
 
   if (session.phase === 'countdown') {
@@ -155,7 +199,9 @@ export default {
   /**
    * Start a match: intro card, countdown, play with bots, then results.
    * @param {object} params - Game, mode, participants, teams, seed, settings,
-   *   myId and onDone for the round (plus optional skipIntro and sfx for testing).
+   *   myId and onDone for the round (plus optional net, skipIntro and sfx).
+   *   With `net` ({ room, isHost, hostId, clock, startAt }) the host runs
+   *   the simulation and clients only render snapshots; offline stays local.
    * @param {{canvas: HTMLCanvasElement, ui: HTMLElement, goto: Function}} app - The app context.
    * @returns {void}
    */
@@ -205,6 +251,13 @@ export default {
       currentInput = rawToTickInput(input.read(), null).input;
     }
     const sounds = params.sfx && typeof params.sfx.play === 'function' ? params.sfx : sfx;
+    const netSetup = setupMatchNet(params.net || null, {
+      game,
+      simulation,
+      participants,
+      myId,
+      seed: params.seed,
+    });
 
     const session = {
       game,
@@ -236,16 +289,47 @@ export default {
       destroyed: false,
       onSkipKey: null,
       onSkipClick: null,
+      netSetup,
+      netStartAt: netSetup ? netSetup.startAt : null,
+      netEnteredAt: netSetup ? netSetup.clock.hostNow() : 0,
+      netCleanups: [],
+      seed: params.seed,
+      settings: params.settings || {},
+      leftPlayers: new Map(),
+      leftOrder: [],
     };
     activeSession = session;
 
+    if (netSetup) {
+      for (const cleanup of attachNetListeners(session, {
+        onHostLeft: () => startHostLeft(session),
+        onResults: (results) => receiveResults(session, results),
+      })) {
+        session.netCleanups.push(cleanup);
+      }
+    }
+
     session.menu = createMatchMenu(app, {
-      onLeave: () => finishSession(session, null),
+      onLeave: () => {
+        // Tell the host at once so the avatar can follow the game's
+        // onLeave (bot takeover or removal) instead of standing idle.
+        if (netSetup && !netSetup.isHost && session.isParticipant) {
+          const room = netSetup.room;
+          if (room && typeof room.sendToHost === 'function') {
+            room.sendToHost('matchLeave', { playerId: myId });
+          } else if (room && typeof room.send === 'function' && netSetup.hostId) {
+            room.send('matchLeave', { playerId: myId }, netSetup.hostId);
+          }
+        }
+        finishSession(session, null, { left: true });
+      },
     });
     session.offMenu = input.onMenu(() => toggleMenu(session));
 
     session.onSkipKey = (event) => {
-      if (session.destroyed || session.done || (session.menu && session.menu.isOpen)
+      // Online phases are timed by the shared start time, never skipped.
+      if (session.destroyed || session.done || session.netSetup
+        || (session.menu && session.menu.isOpen)
         || !event || event.code !== 'Space') {
         return;
       }
@@ -260,7 +344,8 @@ export default {
     }
 
     session.onSkipClick = () => {
-      if (session.destroyed || session.done || (session.menu && session.menu.isOpen)) {
+      if (session.destroyed || session.done || session.netSetup
+        || (session.menu && session.menu.isOpen)) {
         return;
       }
       if (session.phase === 'intro') {
@@ -283,7 +368,12 @@ export default {
         return;
       }
 
-      const view = simulation.view();
+      // Clients render the host's interpolated snapshots (falling back to
+      // the local setup view until the first snapshot arrives); the host
+      // and offline play render the simulation directly.
+      const view = netSetup && !netSetup.isHost
+        ? (netSetup.sync.getView() || simulation.view())
+        : simulation.view();
       const context = renderContext(session);
 
       renderer.begin();
@@ -291,39 +381,7 @@ export default {
         game.render(renderer, view, context);
       }
       renderer.drawEffects();
-      renderer.screenSpace(() => {
-        if (session.phase === 'intro') {
-          drawIntro(renderer, {
-            game,
-            mode,
-            participants,
-            teams,
-            time: session.elapsed,
-            alpha: ease.outCubic(clamp(session.phaseTime / 0.25, 0, 1)),
-          });
-        } else if (session.phase === 'countdown') {
-          const stepInfo = countdownStep(session.phaseTime);
-          drawCountdown(renderer, stepInfo.label, stepInfo.progress);
-        } else if (session.phase === 'results') {
-          drawResults(renderer, {
-            results: session.resultsData,
-            participants,
-            teams,
-            mode,
-            time: session.elapsed,
-            alpha: ease.outCubic(clamp(session.phaseTime / 0.25, 0, 1)),
-          });
-        } else {
-          session.hud.draw(renderer, view, {
-            players: participants,
-            teams,
-            mode,
-            myId,
-            ownTimer: Boolean(game && game.ownTimer),
-            showScoreboard: Boolean(input.scoreboard),
-          });
-        }
-      });
+      renderer.screenSpace(() => drawPhaseOverlay(session, renderer, view));
       renderer.end();
     };
 
@@ -337,26 +395,47 @@ export default {
         if (session.destroyed || session.phase !== 'play') {
           return;
         }
-        const humanInputs = {};
-        if (myId) {
-          humanInputs[myId] = converted.input;
-        }
-        simulation.step(humanInputs);
-        const events = simulation.drainEvents();
-        if (typeof game.onEvent === 'function' && events.length > 0) {
-          const eventContext = renderContext(session);
-          eventContext.dt = 1 / 60;
-          for (const event of events) {
-            game.onEvent(renderer, event, eventContext);
+        if (netSetup && !netSetup.isHost) {
+          // Clients never step the simulation: upload input (client sync
+          // throttles the sends and replays unacked inputs for prediction
+          // when the game provides predictSelf) and play due effects.
+          if (session.isParticipant) {
+            netSetup.sync.sendInput(input.read());
           }
+          processGameEvents(session, renderer, netSetup.sync.drainEvents());
+          return;
         }
-        for (const event of events) {
-          if (event.type === 'feed' && event.data && typeof event.data.text === 'string') {
-            session.hud.push(event.data.text);
+        if (netSetup) {
+          // Host: feed the local raw input to host sync and step with the
+          // tick inputs it built from every player, bots included by the sim.
+          if (session.isParticipant) {
+            netSetup.sync.receiveInput(myId, input.read());
           }
+          const netInputs = applyLeftPlayers(session, netSetup.sync.getInputs());
+          simulation.step(netInputs);
+          netSetup.sync.tick();
+          processGameEvents(
+            session,
+            renderer,
+            netSetup.capturedEvents.splice(0, netSetup.capturedEvents.length),
+          );
+        } else {
+          const humanInputs = {};
+          if (myId) {
+            humanInputs[myId] = converted.input;
+          }
+          simulation.step(humanInputs);
+          processGameEvents(session, renderer, simulation.drainEvents());
         }
         if (session.phase === 'play' && simulation.isOver()) {
-          session.resultsData = simulation.results();
+          let results = simulation.results();
+          if (netSetup) {
+            results = rankLeaversLast(results, session.leftOrder);
+          }
+          session.resultsData = results;
+          if (netSetup) {
+            netSetup.sync.sendResults(session.resultsData);
+          }
           session.phase = 'results';
           session.phaseTime = 0;
           if (!session.resultsSoundPlayed) {

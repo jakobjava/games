@@ -7,6 +7,7 @@
 // lobby scene (added in a later task) instead.
 
 import { joinRoom } from 'https://cdn.jsdelivr.net/npm/trystero@0.27.0/+esm';
+import { VERSION } from '../version.js';
 
 const APP_ID = 'jakobjava/games';
 
@@ -55,7 +56,7 @@ export class GameRoom {
     this.raw.onUserJoin(changed);
     this.raw.onUserLeave(changed);
 
-    await this._profiles.set({ name, joinedAt: Date.now() });
+    await this._profiles.set({ name, joinedAt: Date.now(), version: VERSION });
     if (create) await this._host.set(this.myId);
 
     setTimeout(() => {
@@ -77,6 +78,7 @@ export class GameRoom {
       .map((id) => ({
         id,
         name: profiles[id]?.name ?? 'Joining…',
+        version: typeof profiles[id]?.version === 'string' ? profiles[id].version : null,
         joinedAt: profiles[id]?.joinedAt ?? Infinity,
         isMe: id === this.myId,
         isHost: id === hostId,

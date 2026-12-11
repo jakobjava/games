@@ -9,6 +9,7 @@ import {
 } from './dom.js';
 import { playersPanel } from './players.js';
 import { effectiveFillTo, findGame, minimumPlayers } from './state.js';
+import { VERSION_MISMATCH_MESSAGE } from './version-check.js';
 
 /**
  * Format a players range for a game card.
@@ -265,7 +266,7 @@ function setupPanel(model, callbacks) {
   const startArea = element('div', 'start-area');
   if (isHost) {
     const startButton = button('Start', 'btn btn-primary start-btn',
-      () => callbacks.onStart(), Boolean(model.startReason));
+      () => callbacks.onStart(), Boolean(model.startReason || model.versionMismatch));
     startArea.appendChild(startButton);
     if (model.startReason) {
       startArea.appendChild(element('p', 'start-reason', model.startReason));
@@ -304,6 +305,12 @@ export function renderLobby(container, model, callbacks) {
     const notice = element('p', 'lobby-notice', model.notice);
     notice.setAttribute('role', 'status');
     wrap.appendChild(notice);
+  }
+
+  if (model.versionMismatch) {
+    const banner = element('p', 'lobby-notice', VERSION_MISMATCH_MESSAGE);
+    banner.setAttribute('role', 'status');
+    wrap.appendChild(banner);
   }
 
   const columns = element('div', 'lobby-columns');

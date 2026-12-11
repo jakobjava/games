@@ -26,8 +26,12 @@ import {
   validateStart,
 } from '../lobby/state.js';
 import { renderLobby } from '../lobby/view.js';
+import { buildClientMatchParams, createSharedSceneWatcher } from '../lobby/watcher.js';
+import { hasVersionMismatch } from '../lobby/version-check.js';
+import { VERSION } from '../version.js';
 
 const SOLO_PLAYER_ID = 'local-player';
+const LATE_JOIN_MESSAGE = 'A match is in progress. You join the next one.';
 let cleanups = [];
 
 /**
@@ -97,8 +101,12 @@ export default {
      * @returns {Array<{id: string, name: string}>} The humans.
      */
     function humans() {
-      if (!room) return [{ id: myId, name: params.name || 'Player 1' }];
-      return room.players.map((player) => ({ id: player.id, name: player.name }));
+      if (!room) return [{ id: myId, name: params.name || 'Player 1', version: VERSION }];
+      return room.players.map((player) => ({
+        id: player.id,
+        name: player.name,
+        version: player.version ?? null,
+      }));
     }
 
     /**
@@ -140,6 +148,7 @@ export default {
     function render() {
       const effective = effectiveLobby();
       const reason = isHost ? validateStart(effective, humans(), games) : null;
+      const versionMismatch = room ? hasVersionMismatch(humans(), VERSION) : false;
       renderLobby(app.ui, {
         lobby: effective,
         humans: humans(),
@@ -150,7 +159,8 @@ export default {
         roomCode: room ? room.code : null,
         hostId: room ? room.hostId : myId,
         games,
-        startReason: reason,
+        startReason: versionMismatch ? null : reason,
+        versionMismatch,
         notice,
       }, callbacks);
     }
@@ -430,6 +440,49 @@ export default {
         render();
       });
       if (typeof stopErrors === 'function') cleanups.push(stopErrors);
+
+      // Follow the host into a quick play match (and stay put, with a
+      // note, when this player is not in it).
+      const watcher = createSharedSceneWatcher({
+        shared,
+        games,
+        myId,
+        getIsHost: () => isHost,
+        onEnterMatch: (matchData, game) => {
+          const me = humans().find((human) => human.id === myId);
+          app.goto('match', buildClientMatchParams(matchData, game, {
+            room,
+            myId,
+            name: (me && me.name) || params.name || 'Player 1',
+            lobby: effectiveLobby(),
+            net: params.net,
+            callerOnDone: params.onDone,
+            gotoLobby: (next) => app.goto('lobby', next),
+          }));
+        },
+        onLateJoin: () => {
+          notice = LATE_JOIN_MESSAGE;
+          render();
+        },
+        onBackToLobby: () => {
+          if (notice === LATE_JOIN_MESSAGE) {
+            notice = '';
+            render();
+          }
+        },
+      });
+      cleanups.push(() => watcher.destroy());
+      // A new host coming back from an aborted match closes the stale
+      // shared match so everyone else is released to the lobby too.
+      if (room.isHost && params.hostLeft) {
+        const current = shared.get();
+        if (current && current.scene === 'match') {
+          shared.set({ ...current, scene: 'lobby', match: null });
+        }
+      }
+      if (!params.hostLeft) {
+        watcher.check(true);
+      }
     }
 
     render();

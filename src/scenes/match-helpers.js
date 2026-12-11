@@ -2,6 +2,9 @@
 // the render context and choosing sounds. Kept in their own file so the
 // scene itself stays readable.
 
+import { drawCountdown, drawIntro, drawResults, countdownStep } from '../match/cards.js';
+import { clamp, ease } from '../engine/math.js';
+
 /**
  * Copy participants and teams so the simulation cannot mutate caller data.
  * @param {Array<object>} participants - The participant list.
@@ -39,6 +42,101 @@ export function renderContext(session) {
     teams: session.teams,
     input: session.isParticipant ? session.currentInput : null,
   };
+}
+
+/**
+ * Play one-shot game events on the local screen: effects through the
+ * game's `onEvent`, and feed lines into the HUD.
+ * @param {object} session - The match session.
+ * @param {object} renderer - The renderer drawing kit.
+ * @param {Array<object>} events - Events drained from the simulation or sync.
+ * @returns {void}
+ */
+export function processGameEvents(session, renderer, events) {
+  if (!session || !Array.isArray(events) || events.length === 0) {
+    return;
+  }
+  const game = session.game;
+  if (game && typeof game.onEvent === 'function') {
+    const eventContext = renderContext(session);
+    eventContext.dt = 1 / 60;
+    for (const event of events) {
+      game.onEvent(renderer, event, eventContext);
+    }
+  }
+  for (const event of events) {
+    if (event.type === 'feed' && event.data && typeof event.data.text === 'string'
+      && session.hud) {
+      session.hud.push(event.data.text);
+    }
+  }
+}
+
+/**
+ * Draw the host-left card over the last view a client received.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {void}
+ */
+export function drawHostLeft(r) {
+  r.shape.rect(0, 0, r.width, r.height, {
+    fill: r.palette.ink,
+    outline: null,
+    width: 0,
+    alpha: 0.62,
+  });
+  r.text('The host left. Back to the lobby.', r.width / 2, r.height / 2, {
+    size: 56,
+    weight: 700,
+    align: 'center',
+    baseline: 'middle',
+    color: r.palette.text,
+    maxWidth: r.width - 240,
+  });
+}
+
+/**
+ * Draw the screen-space overlay for the session's current phase: intro
+ * card, countdown, results, host-left card, or the play HUD.
+ * @param {object} session - The match session.
+ * @param {object} renderer - The renderer drawing kit.
+ * @param {object} view - The view being rendered behind the overlay.
+ * @returns {void}
+ */
+export function drawPhaseOverlay(session, renderer, view) {
+  const { game, mode, participants, teams, myId } = session;
+  if (session.phase === 'host-left') {
+    drawHostLeft(renderer);
+  } else if (session.phase === 'intro') {
+    drawIntro(renderer, {
+      game,
+      mode,
+      participants,
+      teams,
+      time: session.elapsed,
+      alpha: ease.outCubic(clamp(session.phaseTime / 0.25, 0, 1)),
+    });
+  } else if (session.phase === 'countdown') {
+    const stepInfo = countdownStep(session.phaseTime);
+    drawCountdown(renderer, stepInfo.label, stepInfo.progress);
+  } else if (session.phase === 'results') {
+    drawResults(renderer, {
+      results: session.resultsData,
+      participants,
+      teams,
+      mode,
+      time: session.elapsed,
+      alpha: ease.outCubic(clamp(session.phaseTime / 0.25, 0, 1)),
+    });
+  } else {
+    session.hud.draw(renderer, view, {
+      players: participants,
+      teams,
+      mode,
+      myId,
+      ownTimer: Boolean(game && game.ownTimer),
+      showScoreboard: Boolean(session.input && session.input.scoreboard),
+    });
+  }
 }
 
 /**
