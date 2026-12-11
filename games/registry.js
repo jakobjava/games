@@ -384,7 +384,6 @@ export const games = [
     settings: [],
     load: () => import('./thruster/game.js'),
     thumb: () => import('./thruster/thumb.js'),
-    hidden: true,
   },
   {
     id: 'football',
@@ -432,7 +431,6 @@ export const games = [
     ],
     load: () => import('./football/game.js'),
     thumb: () => import('./football/thumb.js'),
-    hidden: true,
   },
 ];
 
