@@ -21,3 +21,11 @@ Things noticed in reviews, to fix in a polish pass.
 - Golf holes (after 019b): better than before, but rooms are still wide and some
   features (bumpers) can be avoided in open space. Wait for the next playtest before
   another redesign.
+
+## Finales for every game
+
+After task 044, each game gets its own finale (contract "Ending: settle and finale")
+in its next task: golf (the last putts roll in, then strokes count up), brawl (the last
+knockout in slow motion), fuse (the final explosion and the survivor), tanks (the last
+tank's victory lap), racing (the photo finish), blaster (the final kill cam and the
+scoreboard reveal), marble (the finish line replay). Tower is done in 045.

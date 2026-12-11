@@ -6,12 +6,21 @@ import {
   ACCELERATION, TOP_SPEED, driftBoostLevel, stepKart,
 } from '../games/racing/kart.js';
 import {
-  SURFACES, forwardDistance, sampleAtDistance,
+  SURFACES, forwardDistance, levelAtDistance, sampleAtDistance,
 } from '../games/racing/track.js';
-import { collideWalls, surfaceAt } from '../games/racing/track-query.js';
+import { collideWalls, crossedGate, surfaceAt } from '../games/racing/track-query.js';
 import { getTrack, tracks } from '../games/racing/tracks/index.js';
 import { getLinePack } from '../games/racing/bot-line.js';
 import { getSpeedProfile } from '../games/racing/bot-plan.js';
+import { BOT_OPTIMUM } from '../games/racing/bot-optimum.js';
+import { otherSoundPlan } from '../games/racing/render/effects.js';
+import { isUnderElevated } from '../games/racing/render/karts.js';
+import { formatLapTime } from '../games/racing/render/hud.js';
+import {
+  engineLevelForSpeed, enginePitchForSpeed, updateEngineHum,
+} from '../games/racing/render/engine-sound.js';
+import { drawDecor } from '../games/racing/render/track-decor.js';
+import { themeForTrack } from '../games/racing/render/track.js';
 
 const DT = 1 / 60;
 
@@ -463,6 +472,9 @@ test('view stays compact with 8 karts and carries live positions', () => {
     for (const field of ['id', 'x', 'y', 'vx', 'vy', 'a', 'drift', 'd', 'b', 'h', 'surf', 'lap', 'cp', 'pos', 'prog', 'fin']) {
       assert.ok(field in kart, `missing ${field}`);
     }
+    for (const field of ['lvl', 'lt', 'best']) {
+      assert.ok(field in kart, `missing ${field}`);
+    }
   }
 });
 
@@ -548,6 +560,180 @@ test('racing line stays on the road and profiles stay in range', () => {
       assert.ok(speed >= 119 && speed <= 651, `${track.id} profile speed ${speed}`);
     }
   }
+});
+
+test('elevated bands give a raised level on bridge sections only', () => {
+  const track = getTrack('magma-canyon');
+  assert.ok(track.elevatedBands.length >= 1, 'need a bridge band');
+  const band = track.elevatedBands[0];
+  const inside = (band.start + band.span / 2) % track.length;
+  const outside = (band.start + band.span + 600) % track.length;
+  assert.equal(levelAtDistance(track, inside), band.level);
+  assert.equal(levelAtDistance(track, outside), 0);
+  assert.equal(levelAtDistance(getTrack('meadow-loop'), 1000), 0);
+});
+
+test('karts on different levels never collide with each other', () => {
+  const sim = makeSim(2);
+  const [a, b] = sim.state.karts;
+  for (const kart of [a, b]) {
+    kart.x = 1200;
+    kart.y = 1200;
+    kart.vx = 0;
+    kart.vy = 0;
+  }
+  a.level = 0;
+  b.level = 1;
+  sim.step({ p1: makeInput({}), p2: makeInput({}) });
+  sim.drainEvents();
+  assert.equal(Math.hypot(b.x - a.x, b.y - a.y), 0,
+    'overlapping karts on different levels must not push each other');
+  // On the same level the usual separation applies again.
+  a.level = 1;
+  b.level = 1;
+  a.x = 1200;
+  a.y = 1200;
+  b.x = 1200;
+  b.y = 1200;
+  sim.step({ p1: makeInput({}), p2: makeInput({}) });
+  sim.drainEvents();
+  assert.ok(Math.hypot(b.x - a.x, b.y - a.y) > 1,
+    'same-level overlapping karts should be pushed apart');
+});
+
+test('a gate on the raised level is not crossed from the ground level', () => {
+  const track = getTrack('magma-canyon');
+  const raisedIndex = track.checkpoints.findIndex((gate) => gate.level === 1);
+  if (raisedIndex < 0) return;
+  const gate = track.checkpoints[raisedIndex];
+  const ax = gate.x - gate.tx * 20;
+  const ay = gate.y - gate.ty * 20;
+  const bx = gate.x + gate.tx * 20;
+  const by = gate.y + gate.ty * 20;
+  assert.equal(crossedGate(track, raisedIndex, ax, ay, bx, by, 1), true);
+  assert.equal(crossedGate(track, raisedIndex, ax, ay, bx, by, 0), false);
+});
+
+test('under-bridge detection only applies to ground karts', () => {
+  const extras = {
+    elevatedSegments: [{ points: [{ x: 100, y: 100, w: 150 }] }],
+  };
+  assert.equal(isUnderElevated({ x: 110, y: 105, lvl: 0 }, extras), true);
+  assert.equal(isUnderElevated({ x: 110, y: 105, lvl: 1 }, extras), false);
+  assert.equal(isUnderElevated({ x: 900, y: 900, lvl: 0 }, extras), false);
+});
+
+test('view carries current and best lap times', () => {
+  const sim = makeSim(1);
+  const kart = sim.state.karts[0];
+  kart.lapStartTime = sim.time - 12.34;
+  kart.bestLapTime = 11.5;
+  const view = sim.view();
+  const entry = view.karts[0];
+  assert.ok(Math.abs(entry.lt - 12.3) < 0.15, `current lap was ${entry.lt}`);
+  assert.equal(entry.best, 11.5);
+  assert.equal(typeof entry.lvl, 'number');
+});
+
+test('results carry every racer best lap', () => {
+  const sim = makeSim(2);
+  const [a, b] = sim.state.karts;
+  a.bestLapTime = 11.234;
+  b.bestLapTime = 12.5;
+  const results = sim.results();
+  assert.equal(results.bestLaps.p1, 11.23);
+  assert.equal(results.bestLaps.p2, 12.5);
+  assert.ok((results.highlights || []).some((line) => line.includes('Best laps')));
+});
+
+test('lap time formatting follows racing style', () => {
+  assert.equal(formatLapTime(65.25), '1:05.3');
+  assert.equal(formatLapTime(9.96), '0:10.0');
+  assert.equal(formatLapTime(null), '--:--.-');
+});
+
+test('every track has optimized bot data beating its baseline', () => {
+  for (const track of tracks) {
+    const entry = BOT_OPTIMUM[track.id];
+    assert.ok(entry, `${track.id} missing optimum data`);
+    assert.ok(entry.lapTime < entry.baselineLapTime,
+      `${track.id} optimum ${entry.lapTime} not faster than baseline ${entry.baselineLapTime}`);
+    assert.ok(entry.driving.cornerScale > 0, `${track.id} driving missing`);
+    assert.ok(entry.line.limit > 0, `${track.id} line missing`);
+  }
+});
+
+test('hard bot follows the optimum and normal stays clearly slower', () => {
+  const hard = runSoloBot('meadow-loop', 'hard', 2).kart;
+  const normal = runSoloBot('meadow-loop', 'normal', 2).kart;
+  const entry = BOT_OPTIMUM['meadow-loop'];
+  assert.equal(hard.finished, true);
+  assert.ok(hard.bestLapTime < entry.baselineLapTime * 1.02,
+    `hard ${hard.bestLapTime} should be at the old perfect pace or better`);
+  assert.ok(normal.bestLapTime > hard.bestLapTime * 1.06,
+    `normal ${normal.bestLapTime} too close to hard ${hard.bestLapTime}`);
+});
+
+test('other karts routine sounds fade with distance and stay quiet', () => {
+  assert.equal(otherSoundPlan(2000, 0.85, 100), null);
+  assert.equal(otherSoundPlan(Infinity, 0.85, 100), null);
+  const near = otherSoundPlan(60, 0.85, 60);
+  const far = otherSoundPlan(900, 0.85, 900);
+  assert.ok(near && far);
+  assert.ok(near.volume <= 0.27, `near volume ${near.volume} too loud`);
+  assert.ok(near.volume > far.volume, 'nearer should be louder');
+  assert.ok(far.pan > 0.9, 'pan should point at the other kart');
+});
+
+test('engine hum pitch and level follow speed', () => {
+  assert.ok(enginePitchForSpeed(600) > enginePitchForSpeed(100));
+  assert.equal(engineLevelForSpeed(0), 0);
+  assert.ok(engineLevelForSpeed(500) > 0);
+  assert.ok(engineLevelForSpeed(500) < 0.08, 'hum must stay quiet');
+  assert.equal(updateEngineHum(300), false, 'no AudioContext in Node');
+});
+
+/**
+ * Record every canvas call a fake 2D context receives.
+ * @returns {{ctx: object, calls: Array<Array<*>>}} The fake context.
+ */
+function recordingCtx() {
+  const calls = [];
+  const target = {};
+  const ctx = new Proxy(target, {
+    get(obj, prop) {
+      if (prop in obj) return obj[prop];
+      return (...args) => { calls.push([String(prop), ...args]); };
+    },
+    set(obj, prop, value) {
+      obj[prop] = value;
+      return true;
+    },
+  });
+  return { ctx, calls };
+}
+
+test('tile decor is identical from both neighbouring tiles (no seams)', () => {
+  const track = getTrack('meadow-loop');
+  const theme = themeForTrack(track);
+  const collect = (tile) => {
+    const { ctx, calls } = recordingCtx();
+    drawDecor(ctx, track, theme, tile);
+    return calls
+      .filter((call) => call[0] === 'ellipse')
+      .map((call) => call.slice(1).map((value) => (
+        typeof value === 'number' ? Math.round(value * 100) / 100 : value
+      )).join(','))
+      .sort();
+  };
+  const left = collect({ x: 0, y: 0, w: 1024, h: 1024 });
+  const right = collect({ x: 1024, y: 0, w: 1024, h: 1024 });
+  const nearSeam = (list) => list.filter((entry) => {
+    const x = Number.parseFloat(entry.split(',')[0]);
+    return x > 880 && x < 1170;
+  });
+  assert.deepEqual(nearSeam(left), nearSeam(right),
+    'decor crossing the tile boundary must paint identically in both tiles');
 });
 
 test('shortcut entry emits the feed line', () => {

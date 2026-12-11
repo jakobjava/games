@@ -37,7 +37,16 @@ Change: `games/racing/**`, tests. Use the props library; do not change it.
    landing squash; karts in the air pass over others).
 4. Run the 041a optimizer on every new track and commit its data; report lap times
    by difficulty.
-5. Report against the "Fun and game feel" checklist.
+5. **Crossings read as 3D**: a bridge is clearly above the ground road: a lighter deck,
+   side walls with railings, a soft drop shadow on the road below, darker supports,
+   and a darker underpass. No hairline seams anywhere (041a left a thin diagonal line
+   near the Magma Canyon crossing).
+6. **Hard bots must be hard**: the 041a optimizer improved hard bots by only 3 to 17
+   percent, from 122 candidates per track. Make the search much stronger (more
+   candidates, a local refinement around the best, and searching drift start and
+   release points per corner), and report how far the result is from a theoretical
+   bound (for example, the lap time at top speed along the shortest line).
+7. Report against the "Fun and game feel" checklist.
 
 ## Checks
 
