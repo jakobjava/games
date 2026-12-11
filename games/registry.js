@@ -2,4 +2,5 @@
 // Entry format: { id: 'golf', load: () => import('./golf/game.js') }
 export const games = [
   { id: 'golf', load: () => import('./golf/game.js') },
+  { id: 'brawl', load: () => import('./brawl/game.js') },
 ];
