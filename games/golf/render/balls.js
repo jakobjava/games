@@ -11,6 +11,12 @@ import { moodExpression } from './effects.js';
 import * as paint from './paint.js';
 
 const AVATAR_SCALE = 0.5;
+// The shared "you" marker is sized for an avatar (ring radius 50 at scale
+// 1); at this scale its ring hugs a ball instead (radius about 28).
+const YOU_MARKER_SCALE = 0.55;
+// The chevron needs a larger scale: the helper's ink outline is a fixed
+// 3 px at any scale, which would swallow the accent fill of a small one.
+const YOU_TOP_SCALE = 0.75;
 // Reused scratch slots for resting avatars, so the frame loop allocates
 // nothing: at most eight players can rest at once.
 const placements = [];
@@ -161,6 +167,42 @@ function drawBall(r, ball, player, color) {
 }
 
 /**
+ * Draw the ground ring of the shared "you" marker around the local
+ * player's ball, scaled down from avatar size to ball size. The marker's
+ * ground point is the ball's bottom edge, like feet under a body.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} ball - The local player's ball from the view.
+ * @param {number} now - The render time in seconds.
+ * @returns {void}
+ */
+function drawYouGround(r, ball, now) {
+  if (!r.youMarker || typeof r.youMarker.ground !== 'function') return;
+  r.youMarker.ground(ball.x, ball.y + BALL_RADIUS, {
+    scale: YOU_MARKER_SCALE,
+    time: now,
+  });
+}
+
+/**
+ * Draw the chevron of the shared "you" marker directly above the local
+ * player's ball. Only used when no avatar stands by the ball (rolling or
+ * capped): a resting ball's avatar carries the accent highlight instead.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} ball - The local player's ball from the view.
+ * @param {number} now - The render time in seconds.
+ * @returns {void}
+ */
+function drawYouTop(r, ball, now) {
+  if (!r.youMarker || typeof r.youMarker.top !== 'function') return;
+  // The ground point sits 20 px below the ball's bottom edge so the larger
+  // chevron still ends just above the ball instead of floating far away.
+  r.youMarker.top(ball.x, ball.y + BALL_RADIUS + 20, {
+    scale: YOU_TOP_SCALE,
+    time: now,
+  });
+}
+
+/**
  * Work out where a resting player's avatar stands.
  * @param {object} slot - The scratch placement to fill.
  * @param {object} ball - The resting ball.
@@ -275,6 +317,21 @@ function drawAvatars(r, ctx, now, count) {
     placements[j + 1] = held;
   }
 
+  // The local player's avatar draws last, so it is never hidden behind a
+  // neighbour's when balls rest close together.
+  const myId = ctx && ctx.myId;
+  let localIndex = -1;
+  for (let index = 0; index < count; index += 1) {
+    if (placements[index].ball && placements[index].ball.id === myId) localIndex = index;
+  }
+  if (localIndex >= 0 && localIndex < count - 1) {
+    const held = placements[localIndex];
+    for (let index = localIndex; index < count - 1; index += 1) {
+      placements[index] = placements[index + 1];
+    }
+    placements[count - 1] = held;
+  }
+
   for (let index = 0; index < count; index += 1) {
     const slot = placements[index];
     const ball = slot.ball;
@@ -293,6 +350,7 @@ function drawAvatars(r, ctx, now, count) {
       expression,
       scale: AVATAR_SCALE,
       time: now,
+      highlight: ctx && ctx.myId === ball.id ? 'accent' : undefined,
     });
   }
 }
@@ -324,10 +382,14 @@ export function drawBalls(r, view, ctx, hole, now) {
     }
   }
 
+  const myId = ctx && ctx.myId;
   for (const ball of balls) {
     if (ball.state === 'sunk') continue;
     const player = playerOf(players, ball.id);
     const color = player ? colorFor(player, mode) : palette.accent;
+    // The local ball carries the "you" ring on the ground under it;
+    // drawn before the ball so the ball sits inside the ring.
+    if (ball.id === myId) drawYouGround(r, ball, now);
     drawBall(r, ball, player, color);
   }
 
@@ -342,4 +404,14 @@ export function drawBalls(r, view, ctx, hole, now) {
     count += 1;
   }
   if (count > 0) drawAvatars(r, ctx, now, count);
+
+  // No avatar stands by a rolling or capped ball, so its chevron goes
+  // directly above the ball, drawn last so nothing covers it. A resting
+  // local ball gets no chevron: its avatar's accent highlight marks it.
+  if (myId) {
+    const myBall = balls.find((ball) => ball.id === myId);
+    if (myBall && myBall.state !== 'sunk' && myBall.state !== 'rest') {
+      drawYouTop(r, myBall, now);
+    }
+  }
 }
