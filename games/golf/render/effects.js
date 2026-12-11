@@ -101,7 +101,7 @@ export function onGolfEvent(r, event, ctx) {
     });
     if (burst) {
       burst(x, y, {
-        count: Math.round(clamp(4 + speed / 180, 4, 10)),
+        count: Math.round(clamp(3 + speed / 220, 3, 7)),
         colors: [palette.accent, palette.text],
         shape: 'spark', speed: [120, 360], size: [4, 8], life: [0.18, 0.42], drag: 3,
       });
@@ -111,7 +111,7 @@ export function onGolfEvent(r, event, ctx) {
     sfx.play('bounce', { pan, pitch: 0.85, volume: clamp(0.5 + speed / 1800, 0.5, 0.95) });
     if (burst) {
       burst(x, y, {
-        count: 9,
+        count: 6,
         colors: [palette.accent, playerDisplayColor(ctx, data.otherId)],
         shape: 'star', speed: [80, 260], size: [5, 9], life: [0.35, 0.6],
         gravity: 320, spin: 9,
@@ -122,7 +122,7 @@ export function onGolfEvent(r, event, ctx) {
     sfx.play('splash', { pan, volume: 1 });
     if (burst) {
       burst(x, y, {
-        count: 16,
+        count: 12,
         colors: [palette.water, tint(palette.water, 0.4), palette.text],
         direction: -Math.PI / 2, spread: 2,
         speed: [120, 340], size: [3, 7], life: [0.4, 0.75], gravity: 900,
@@ -134,7 +134,7 @@ export function onGolfEvent(r, event, ctx) {
     const color = playerDisplayColor(ctx, data.playerId);
     if (burst) {
       burst(x, y, {
-        count: 24, colors: [color, palette.accent, palette.text],
+        count: 18, colors: [color, palette.accent, palette.text],
         shape: 'star', speed: [120, 380], size: [5, 10], life: [0.6, 1.1],
         gravity: 650, spin: 10,
       });
@@ -145,12 +145,12 @@ export function onGolfEvent(r, event, ctx) {
     const color = playerDisplayColor(ctx, data.playerId);
     if (burst) {
       burst(x, y, {
-        count: 30, colors: [color, palette.accent, palette.success, palette.text],
+        count: 24, colors: [color, palette.accent, palette.success, palette.text],
         shape: 'star', speed: [160, 520], size: [5, 11], life: [0.8, 1.4],
         gravity: 700, spin: 14,
       });
       burst(x, y, {
-        count: 18, colors: [color, palette.accent],
+        count: 12, colors: [color, palette.accent],
         shape: 'square', speed: [120, 420], size: [4, 8], life: [0.7, 1.2],
         gravity: 700, spin: 12,
       });

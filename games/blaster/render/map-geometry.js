@@ -1,0 +1,279 @@
+import { outline as addOutline } from '../../../src/gfx3d/outlines.js';
+import { toonMaterial } from '../../../src/gfx3d/toon.js';
+
+const CATEGORIES = ['floor', 'wall', 'platform', 'cover', 'ramp', 'block', 'trim'];
+const OUTLINE_BY_CATEGORY = { floor: 0, wall: 4, platform: 4, cover: 5, ramp: 4, block: 5, trim: 0 };
+
+/**
+ * Create empty merged-geometry accumulator arrays.
+ * @returns {{positions: number[], normals: number[], colors: number[]}} The arrays.
+ */
+function emptyArrays() {
+  return { positions: [], normals: [], colors: [] };
+}
+
+/**
+ * Append a box to merged arrays, tinting top faces lighter and the underside
+ * darker so flat toon meshes keep a readable top-to-side step.
+ * @param {object} arrays - The accumulator arrays.
+ * @param {object} three - The three.js namespace.
+ * @param {object} min - Box minimum corner.
+ * @param {object} max - Box maximum corner.
+ * @returns {void}
+ */
+function appendBox(arrays, three, min, max) {
+  const sizeX = Math.max(0.001, max.x - min.x);
+  const sizeY = Math.max(0.001, max.y - min.y);
+  const sizeZ = Math.max(0.001, max.z - min.z);
+  const source = new three.BoxGeometry(sizeX, sizeY, sizeZ);
+  source.translate((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2);
+  const flat = source.toNonIndexed();
+  source.dispose();
+  const positions = flat.getAttribute('position');
+  const normals = flat.getAttribute('normal');
+  for (let index = 0; index < positions.count; index += 1) {
+    arrays.positions.push(positions.getX(index), positions.getY(index), positions.getZ(index));
+    const nx = normals.getX(index);
+    const ny = normals.getY(index);
+    const nz = normals.getZ(index);
+    arrays.normals.push(nx, ny, nz);
+    let shadeValue = 0.9;
+    if (ny > 0.9) shadeValue = 1.04;
+    else if (ny < -0.9) shadeValue = 0.6;
+    else if (Math.abs(nx) > 0.9) shadeValue = 0.84;
+    else if (Math.abs(nz) > 0.9) shadeValue = 0.95;
+    arrays.colors.push(shadeValue, shadeValue, shadeValue);
+  }
+  flat.dispose();
+}
+
+/**
+ * Append one triangle, flipping its winding when the computed normal does
+ * not agree with the expected outward direction.
+ * @param {object} arrays - The accumulator arrays.
+ * @param {number[]} a - First vertex.
+ * @param {number[]} b - Second vertex.
+ * @param {number[]} c - Third vertex.
+ * @param {number[]} outward - Expected outward direction hint.
+ * @returns {void}
+ */
+function appendTriangle(arrays, a, b, c, outward) {
+  const ux = b[0] - a[0];
+  const uy = b[1] - a[1];
+  const uz = b[2] - a[2];
+  const vx = c[0] - a[0];
+  const vy = c[1] - a[1];
+  const vz = c[2] - a[2];
+  let nx = uy * vz - uz * vy;
+  let ny = uz * vx - ux * vz;
+  let nz = ux * vy - uy * vx;
+  let second = b;
+  let third = c;
+  if (nx * outward[0] + ny * outward[1] + nz * outward[2] < 0) {
+    second = c;
+    third = b;
+    nx = -nx;
+    ny = -ny;
+    nz = -nz;
+  }
+  const length = Math.hypot(nx, ny, nz) || 1;
+  nx /= length;
+  ny /= length;
+  nz /= length;
+  let shadeValue = 0.9;
+  if (ny > 0.55) shadeValue = 1.03;
+  else if (ny < -0.5) shadeValue = 0.62;
+  arrays.positions.push(...a, ...second, ...third);
+  for (let repeat = 0; repeat < 3; repeat += 1) {
+    arrays.normals.push(nx, ny, nz);
+    arrays.colors.push(shadeValue, shadeValue, shadeValue);
+  }
+}
+
+/**
+ * Normalize a ramp uphill direction (string or vector) to a unit vector.
+ * @param {*} ramp - The block ramp field.
+ * @returns {{x: number, z: number}} The uphill direction.
+ */
+function rampDirection(ramp) {
+  if (ramp === 'north') return { x: 0, z: -1 };
+  if (ramp === 'south') return { x: 0, z: 1 };
+  if (ramp === 'east') return { x: 1, z: 0 };
+  if (ramp === 'west') return { x: -1, z: 0 };
+  if (ramp && typeof ramp === 'object') {
+    return { x: Math.sign(ramp.x || 0), z: Math.sign(ramp.z || 0) };
+  }
+  return { x: 1, z: 0 };
+}
+
+/**
+ * Append a ramp wedge (the solid below the slope plane) to merged arrays.
+ * @param {object} arrays - The accumulator arrays.
+ * @param {object} block - The ramp block {min, max, ramp}.
+ * @returns {void}
+ */
+function appendWedge(arrays, block) {
+  const dir = rampDirection(block.ramp);
+  const alongX = dir.x !== 0;
+  const lo = alongX ? block.min.x : block.min.z;
+  const hi = alongX ? block.max.x : block.max.z;
+  const otherMin = alongX ? block.min.z : block.min.x;
+  const otherMax = alongX ? block.max.z : block.max.x;
+  const point = (along, y, other) => (alongX ? [along, y, other] : [other, y, along]);
+  const lowMin = point(lo, block.min.y, otherMin);
+  const lowMax = point(lo, block.min.y, otherMax);
+  const highMinBot = point(hi, block.min.y, otherMin);
+  const highMaxBot = point(hi, block.min.y, otherMax);
+  const highMinTop = point(hi, block.max.y, otherMin);
+  const highMaxTop = point(hi, block.max.y, otherMax);
+  const sideMinHint = alongX ? [0, 0, -1] : [-1, 0, 0];
+  const sideMaxHint = alongX ? [0, 0, 1] : [1, 0, 0];
+  appendTriangle(arrays, lowMin, lowMax, highMaxTop, [-dir.x, 1.2, -dir.z]);
+  appendTriangle(arrays, lowMin, highMaxTop, highMinTop, [-dir.x, 1.2, -dir.z]);
+  appendTriangle(arrays, highMinBot, highMaxBot, highMaxTop, [dir.x, 0, dir.z]);
+  appendTriangle(arrays, highMinBot, highMaxTop, highMinTop, [dir.x, 0, dir.z]);
+  appendTriangle(arrays, lowMin, highMinBot, highMaxBot, [0, -1, 0]);
+  appendTriangle(arrays, lowMin, highMaxBot, lowMax, [0, -1, 0]);
+  appendTriangle(arrays, lowMin, highMinBot, highMinTop, sideMinHint);
+  appendTriangle(arrays, lowMax, highMaxTop, highMaxBot, sideMaxHint);
+}
+
+/**
+ * Build a mesh from merged arrays with a vertex-colored toon material clone
+ * (owned by the map build and disposed with it).
+ * @param {object} three - The three.js namespace.
+ * @param {object} arrays - The accumulator arrays.
+ * @param {string} colorHex - The material color.
+ * @param {number} outlineWidth - Outline rim width, or 0 for none.
+ * @param {Array} disposables - Collects owned geometries and materials.
+ * @returns {?object} The mesh, or null for empty arrays.
+ */
+function mergedMesh(three, arrays, colorHex, outlineWidth, disposables) {
+  if (arrays.positions.length === 0) {
+    return null;
+  }
+  const geometry = new three.BufferGeometry();
+  geometry.setAttribute('position', new three.Float32BufferAttribute(arrays.positions, 3));
+  geometry.setAttribute('normal', new three.Float32BufferAttribute(arrays.normals, 3));
+  geometry.setAttribute('color', new three.Float32BufferAttribute(arrays.colors, 3));
+  disposables.push(geometry);
+  const material = toonMeshMaterialClone(three, colorHex);
+  disposables.push(material);
+  const mesh = new three.Mesh(geometry, material);
+  if (outlineWidth > 0) {
+    // Ink hull around the whole merged silhouette, not every block edge.
+    addOutline(mesh, outlineWidth);
+  }
+  mesh.frustumCulled = false;
+  mesh.raycast = () => undefined;
+  return mesh;
+}
+
+/**
+ * Clone a cached toon material with vertex colors enabled for map meshes.
+ * @param {object} three - Unused namespace kept for symmetry with callers.
+ * @param {string} colorHex - The material color.
+ * @returns {object} The cloned material.
+ */
+function toonMeshMaterialClone(three, colorHex) {
+  void three;
+  const material = toonMaterial(colorHex).clone();
+  material.vertexColors = true;
+  return material;
+}
+
+/**
+ * Decide the visual category of a map block.
+ * @param {object} block - The block definition.
+ * @param {number} index - Block index in the map.
+ * @returns {string} The category key into the theme.
+ */
+function categoryOf(block, index) {
+  if (index === 0) return 'floor';
+  if (block.ramp) return 'ramp';
+  const sizeX = block.max.x - block.min.x;
+  const sizeZ = block.max.z - block.min.z;
+  const height = block.max.y - block.min.y;
+  const thinWall = sizeX <= 1.01 || sizeZ <= 1.01;
+  if (block.min.y === 0 && height >= 4 && thinWall) return 'wall';
+  if (block.min.y > 0.02) return 'block';
+  if (height <= 1.3) return 'cover';
+  return 'platform';
+}
+
+/**
+ * Add side trim bands near the top of a raised block, and a cap on walls.
+ * @param {object} arrays - The trim accumulator arrays.
+ * @param {object} three - The three.js namespace.
+ * @param {object} block - The block definition.
+ * @param {string} category - The block category.
+ * @returns {void}
+ */
+function appendTrim(arrays, three, block, category) {
+  const top = block.max.y;
+  if (category === 'wall') {
+    appendBox(arrays, three,
+      { x: block.min.x - 0.08, y: top, z: block.min.z - 0.08 },
+      { x: block.max.x + 0.08, y: top + 0.16, z: block.max.z + 0.08 });
+    return;
+  }
+  if (category === 'floor' || category === 'ramp') {
+    return;
+  }
+  const bandY = top - 0.32;
+  const bandTop = bandY + 0.18;
+  appendBox(arrays, three,
+    { x: block.min.x - 0.03, y: bandY, z: block.min.z - 0.06 },
+    { x: block.max.x + 0.03, y: bandTop, z: block.min.z + 0.02 });
+  appendBox(arrays, three,
+    { x: block.min.x - 0.03, y: bandY, z: block.max.z - 0.02 },
+    { x: block.max.x + 0.03, y: bandTop, z: block.max.z + 0.06 });
+  appendBox(arrays, three,
+    { x: block.min.x - 0.06, y: bandY, z: block.min.z },
+    { x: block.min.x + 0.02, y: bandTop, z: block.max.z });
+  appendBox(arrays, three,
+    { x: block.max.x - 0.02, y: bandY, z: block.min.z },
+    { x: block.max.x + 0.06, y: bandTop, z: block.max.z });
+}
+
+/**
+ * Build the merged block meshes for a map: one mesh per material category
+ * (floor, walls, platforms, cover, ramps, stacked blocks, trim), each with
+ * an ink hull around its silhouette, plus the painted floor lane markings.
+ * @param {object} three - The three.js namespace.
+ * @param {object} map - The map definition.
+ * @param {object} theme - The map theme colors.
+ * @param {Array} disposables - Collects owned geometries and materials.
+ * @returns {object} The group of block meshes.
+ */
+export function buildMapBlocks(three, map, theme, disposables) {
+  const group = new three.Group();
+  group.name = 'map-blocks';
+  const arraysByCategory = {};
+  for (const category of CATEGORIES) {
+    arraysByCategory[category] = emptyArrays();
+  }
+
+  map.blocks.forEach((block, index) => {
+    const category = categoryOf(block, index);
+    if (block.ramp) {
+      appendWedge(arraysByCategory.ramp, block);
+    } else {
+      appendBox(arraysByCategory[category], three, block.min, block.max);
+    }
+    appendTrim(arraysByCategory.trim, three, block, category);
+  });
+
+  // Painted lane markings on the arena floor.
+  appendBox(arraysByCategory.trim, three, { x: -29, y: 0, z: -0.28 }, { x: 29, y: 0.045, z: 0.28 });
+  appendBox(arraysByCategory.trim, three, { x: -0.28, y: 0, z: -29 }, { x: 0.28, y: 0.045, z: 29 });
+
+  for (const category of CATEGORIES) {
+    const mesh = mergedMesh(three, arraysByCategory[category], theme[category], OUTLINE_BY_CATEGORY[category], disposables);
+    if (mesh) {
+      group.add(mesh);
+    }
+  }
+
+  return group;
+}

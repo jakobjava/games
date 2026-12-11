@@ -6,7 +6,10 @@
 // can show a later moment. `me` (a slot number) treats that participant as
 // the local player for rendering only, so local-only marks such as the
 // shared "you" marker show up. Extra game settings can be passed as
-// `course` and `holes` when the game defines them.
+// `course`, `holes` and `map` when the game defines them. For 3D games the
+// WebGL layer is created like the match scene does, and `camera=first`
+// follows the first bot (or the `me` slot) in first person instead of the
+// default spectator view.
 
 import { botNames } from '../src/bots/names.js';
 import { createLoop } from '../src/engine/loop.js';
@@ -14,6 +17,7 @@ import { createSimulation } from '../src/engine/sim.js';
 import { games } from '../games/registry.js';
 import { createRenderer } from '../src/gfx/renderer.js';
 import { loadFonts } from '../src/gfx/text.js';
+import { create3dLayer, clear2dFor3d } from '../src/scenes/match-3d.js';
 
 const DIFFICULTIES = ['easy', 'normal', 'hard'];
 const STEP_SECONDS = 1 / 60;
@@ -112,20 +116,31 @@ async function main() {
 
   const settings = {};
   if (params.has('course')) settings.course = params.get('course');
+  if (params.has('map')) settings.map = params.get('map');
   if (params.has('holes')) {
     const holes = Number.parseInt(params.get('holes'), 10);
     if (Number.isFinite(holes)) settings.holes = holes;
   }
 
+  const is3d = game.dimension === '3d';
+  const layer3d = is3d ? create3dLayer(canvas) : null;
+  if (layer3d) {
+    renderer.r3d = layer3d.r3d;
+  }
+
   const { players, teams } = buildParticipants(botCount, mode);
   const simulation = createSimulation(game, { players, teams, mode, seed, settings });
+  const cameraMode = params.get('camera');
   // `me` names a slot to treat as the local player for rendering. The
   // participant still plays as a bot; only `myId` changes.
   const meSlot = intParam(params, 'me', -1, -1, botCount - 1);
+  let myId = null;
+  if (meSlot >= 0 && players[meSlot]) myId = players[meSlot].id;
+  else if (cameraMode === 'first' && players.length > 0) myId = players[0].id;
   const renderCtx = {
     time: 0,
     dt: STEP_SECONDS,
-    myId: meSlot >= 0 && players[meSlot] ? players[meSlot].id : null,
+    myId,
     mode,
     players,
     teams,
@@ -138,6 +153,9 @@ async function main() {
     simulation.step({});
   }
   simulation.drainEvents();
+  if (is3d && renderer.r3d && typeof game.setup3d === 'function') {
+    game.setup3d(renderer.r3d, renderCtx);
+  }
 
   const loop = createLoop({
     stepRate: 60,
@@ -153,7 +171,13 @@ async function main() {
       renderCtx.time = simulation.time;
       renderCtx.dt = STEP_SECONDS;
       renderer.begin();
+      if (is3d) {
+        clear2dFor3d(renderer);
+      }
       game.render(renderer, simulation.view(), renderCtx);
+      if (layer3d && layer3d.r3d) {
+        layer3d.r3d.render();
+      }
       renderer.drawEffects();
       renderer.end();
       renderer.update(frameSeconds);

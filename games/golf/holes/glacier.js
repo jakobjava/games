@@ -1,85 +1,96 @@
 // Glacier holes: ice lanes, conveyors and sliding blocks.
+//
+// Same room-and-gate layout as the other courses (see meadow.js): the
+// conveyors run along the only eastward and northward legs, the ice lane
+// is the floor of the only corridor through, and the movers sweep the
+// crossings the ball must time. Difficulty rises: a gentle belt ride,
+// then the uncontrolled ice bend, then both movers.
 
 const rect = (x, y, w, h) => ({ kind: 'rect', x, y, w, h });
+const circle = (x, y, r) => ({ kind: 'circle', x, y, r });
+
+const outline = [
+  { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
+  { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
+];
 
 export const glacierHoles = [
   {
     id: 'glacier-1',
     course: 'glacier',
-    name: 'Ice lane bend',
-    par: 2,
+    name: 'Conveyor crossing',
+    par: 3,
     fairway: 'ice',
     wall: 'stone',
-    tee: { x: 220, y: 850 },
-    cup: { x: 1340, y: 300 },
-    outline: [
-      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
-      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
-    ],
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1670, y: 300 },
+    outline,
     elements: [
-      { type: 'ice', shape: rect(360, 690, 1080, 200) },
-      { type: 'ice', shape: rect(1240, 360, 200, 530) },
-      { type: 'wall', a: { x: 500, y: 690 }, b: { x: 1240, y: 690 } },
-      { type: 'wall', a: { x: 500, y: 890 }, b: { x: 1240, y: 890 } },
-      { type: 'wall', a: { x: 1240, y: 220 }, b: { x: 1240, y: 690 } },
-      { type: 'wall', a: { x: 1440, y: 220 }, b: { x: 1440, y: 890 } },
-      { type: 'bumper', x: 1340, y: 790, r: 34 },
+      // South gate onto the eastward belt (ice under its second half),
+      // riding it to the east gate, then north on the second belt
+      // straight at the cup.
+      { type: 'wall', a: { x: 740, y: 140 }, b: { x: 740, y: 650 } },
+      { type: 'conveyor', shape: rect(740, 720, 740, 220), angle: 0, strength: 500 },
+      { type: 'ice', shape: rect(1020, 650, 420, 360) },
+      { type: 'wall', a: { x: 740, y: 480 }, b: { x: 1480, y: 480 } },
+      { type: 'conveyor', shape: rect(1560, 480, 180, 280), angle: -Math.PI / 2, strength: 500 },
+      // West of the cup: coming in along the top row means going around
+      // this pond.
+      { type: 'water', shape: circle(1450, 285, 72) },
     ],
   },
   {
     id: 'glacier-2',
     course: 'glacier',
-    name: 'Conveyor crossing',
-    par: 2,
+    name: 'Ice lane bend',
+    par: 3,
     fairway: 'ice',
     wall: 'stone',
-    tee: { x: 220, y: 580 },
-    cup: { x: 1650, y: 300 },
-    outline: [
-      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
-      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
-    ],
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1660, y: 300 },
+    outline,
     elements: [
-      { type: 'conveyor', shape: rect(420, 500, 1120, 160), angle: 0, strength: 620 },
-      { type: 'conveyor', shape: rect(1540, 330, 140, 330), angle: -Math.PI / 2, strength: 620 },
-      { type: 'ice', shape: rect(800, 320, 370, 520) },
-      { type: 'water', shape: rect(700, 210, 570, 110) },
-      { type: 'water', shape: rect(700, 840, 570, 110) },
-      { type: 'wall', a: { x: 1540, y: 660 }, b: { x: 1540, y: 1010 } },
-      { type: 'bumper', x: 1430, y: 890, r: 30 },
+      // South gate onto the ice lane, east the whole way to the far wall.
+      { type: 'wall', a: { x: 760, y: 140 }, b: { x: 760, y: 700 } },
+      { type: 'bumper', x: 600, y: 760, r: 28 },
+      { type: 'ice', shape: rect(760, 720, 640, 270) },
+      // North through the top gate toward the cup.
+      { type: 'wall', a: { x: 1400, y: 360 }, b: { x: 1400, y: 1010 } },
+      { type: 'bumper', x: 1080, y: 470, r: 30 },
     ],
   },
   {
     id: 'glacier-3',
     course: 'glacier',
     name: 'Mover slide',
-    par: 2,
+    par: 4,
     fairway: 'ice',
     wall: 'stone',
-    tee: { x: 220, y: 300 },
-    cup: { x: 1720, y: 320 },
-    outline: [
-      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
-      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
-    ],
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1660, y: 830 },
+    outline,
     elements: [
-      { type: 'ice', shape: rect(420, 430, 1160, 300) },
-      { type: 'wall', a: { x: 560, y: 430 }, b: { x: 1450, y: 430 } },
-      { type: 'wall', a: { x: 420, y: 730 }, b: { x: 1580, y: 730 } },
-      { type: 'wall', a: { x: 1580, y: 430 }, b: { x: 1580, y: 730 } },
+      // North gate onto the ice, east through the first mover's sweep.
+      { type: 'wall', a: { x: 700, y: 360 }, b: { x: 700, y: 1010 } },
+      { type: 'bumper', x: 560, y: 300, r: 26 },
+      { type: 'ice', shape: rect(700, 170, 720, 250) },
       {
         type: 'mover',
-        from: { x: 820, y: 430 }, to: { x: 820, y: 730 },
-        period: 2.7, phase: 0, w: 52, h: 150,
+        from: { x: 1150, y: 230 }, to: { x: 1150, y: 480 },
+        period: 4, phase: 0, w: 52, h: 140,
       },
+      // South through the east gate over the ice, timing the second
+      // mover sweeping across the drop toward the cup.
+      { type: 'wall', a: { x: 700, y: 620 }, b: { x: 1420, y: 620 } },
+      { type: 'ice', shape: rect(1420, 620, 430, 170) },
       {
         type: 'mover',
-        from: { x: 1220, y: 730 }, to: { x: 1220, y: 430 },
-        period: 3.1, phase: 0.3, w: 52, h: 150,
+        from: { x: 1500, y: 700 }, to: { x: 1760, y: 700 },
+        period: 3.8, phase: 0.25, w: 150, h: 52,
       },
-      { type: 'bumper', x: 1020, y: 580, r: 30 },
-      { type: 'bumper', x: 1100, y: 185, r: 28 },
-      { type: 'bumper', x: 900, y: 860, r: 30 },
     ],
   },
 ];

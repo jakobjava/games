@@ -1,5 +1,7 @@
 import { clampInt, cloneValue } from './util.js';
 
+export { visibleGames } from '../../games/registry.js';
+
 /**
  * Find a game entry by id.
  * @param {Array<object>} games - Registry entries.

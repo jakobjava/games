@@ -4,6 +4,7 @@ import {
   defaultSettings,
   findGame,
   getActiveTeamCount,
+  visibleGames,
 } from './catalog.js';
 import { normalizeOlympiadFilters, olympiadFilters } from './olympiad-setup.js';
 import { buildParticipants } from './participants.js';
@@ -12,7 +13,7 @@ import { cloneLobby, cloneValue } from './util.js';
 
 const DIFFICULTIES = ['easy', 'normal', 'hard'];
 
-export { findGame, defaultSettings, getActiveTeamCount };
+export { findGame, defaultSettings, getActiveTeamCount, visibleGames };
 export {
   getActiveMode,
   minimumPlayers,
@@ -45,7 +46,7 @@ export {
  * @returns {object} The initial lobby state.
  */
 export function createLobbyState(games = []) {
-  const firstGame = games[0] || null;
+  const firstGame = visibleGames(games)[0] || null;
   const modes = firstGame && Array.isArray(firstGame.modes) ? firstGame.modes : [];
   return {
     view: 'quick',
@@ -319,7 +320,7 @@ export function validateStart(state, humans, games) {
       const neededMode = olympiad.type === 'teams' ? 'teams' : 'ffa';
       for (const gameId of olympiad.pickedGames) {
         const game = findGame(games, gameId);
-        if (!game) return 'One of the picked games is not available yet.';
+        if (!game || game.hidden) return 'One of the picked games is not available yet.';
         if (Array.isArray(game.modes) && !game.modes.includes(neededMode)) {
           return `${game.title} cannot be used in this Olympiad.`;
         }
@@ -329,7 +330,7 @@ export function validateStart(state, humans, games) {
       }
     } else {
       const neededMode = olympiad.type === 'teams' ? 'teams' : 'ffa';
-      const fitsSetup = (games || []).filter((game) => game
+      const fitsSetup = visibleGames(games).filter((game) => game
         && Array.isArray(game.modes) && game.modes.includes(neededMode)
         && (!game.players || (total >= game.players.min && total <= game.players.max)));
       const filters = olympiadFilters(olympiad);

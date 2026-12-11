@@ -6,6 +6,7 @@
 // each round, and always from the seed.
 
 import { createRng } from '../engine/rng.js';
+import { visibleGames } from '../../games/registry.js';
 
 function clonePlain(value) {
   try {
@@ -418,7 +419,7 @@ export function createOlympiad(options = {}) {
  * Catalog games playable now: matching type, fitting the active
  * participant count and the dimension/kind filters, and not yet played
  * in the current cycle (the cycle resets once every eligible game has
- * been played).
+ * been played). Hidden games are never eligible.
  * @param {object} state - The Olympiad state.
  * @param {object[]} catalog - Game metadata ({id, modes, players, showdown, kind, dimension}).
  * @returns {object[]} Eligible catalog entries (copies), in catalog order.
@@ -427,7 +428,7 @@ export function eligibleGames(state, catalog) {
   const neededMode = state?.type === 'teams' ? 'teams' : 'ffa';
   const count = activeParticipants(state).length;
   const filters = filtersOf(state);
-  const eligible = (Array.isArray(catalog) ? catalog : [])
+  const eligible = visibleGames(catalog)
     .filter((entry) => plainObject(entry))
     .filter((entry) => !Array.isArray(entry.modes) || entry.modes.length === 0 || entry.modes.includes(neededMode))
     .filter((entry) => typeof entry.players?.min !== 'number' || count >= entry.players.min)

@@ -14,6 +14,7 @@ Live: https://jakobjava.github.io/games/
 - [docs/style-guide.md](docs/style-guide.md): visuals, UI and tone
 - [docs/olympiad.md](docs/olympiad.md): the Olympiad mode
 - [docs/roadmap.md](docs/roadmap.md): planned work
+- [docs/ideas.md](docs/ideas.md): pool of game ideas
 
 ## Run locally
 

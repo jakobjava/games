@@ -88,7 +88,8 @@ export function updateOlympiad(state, patch = {}) {
  */
 export function addPickedGame(state, games, gameId) {
   const next = cloneLobby(state);
-  if (games && !findGame(games, gameId)) return next;
+  const game = games ? findGame(games, gameId) : null;
+  if (games && (!game || game.hidden)) return next;
   if (typeof gameId !== 'string' || !gameId) return next;
   next.olympiad.pickedGames.push(gameId);
   return next;

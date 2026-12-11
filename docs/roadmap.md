@@ -86,4 +86,4 @@ Ideas pool (ffa / teams):
 | 024 | Lag compensation | the host keeps 1 s of player position history and checks hitscan shots against the shooter's view time; 30 Hz snapshots for games that ask for it |
 | 025+ | Blaster Arena | the FPS: design in `docs/games/blaster.md` |
 
-3D game ideas after that: marble race, kart racing, 3D platformer race, 3D sumo.
+More game ideas (2D and 3D) are collected in `docs/ideas.md`.

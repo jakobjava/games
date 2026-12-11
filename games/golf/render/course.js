@@ -6,7 +6,7 @@
 import { clamp } from '../../../src/engine/math.js';
 import { createRng } from '../../../src/engine/rng.js';
 import { palette, shade, tint, mix } from '../../../src/gfx/palette.js';
-import { pointInShape } from '../geometry.js';
+import { pointInShape, teeDirection } from '../geometry.js';
 import * as paint from './paint.js';
 import { drawBackdrop } from './backdrop.js';
 
@@ -38,7 +38,6 @@ export function themeForHole(hole) {
       sandSpeck: shade(palette.sand, 0.45),
       sandEdge: shade(palette.sand, 0.34),
       iceFill: tint(palette.ice, 0.15),
-      cupRing: shade(palette.sand, 0.16),
     };
   }
   if (course === 'glacier') {
@@ -57,7 +56,6 @@ export function themeForHole(hole) {
       sandSpeck: shade(palette.sand, 0.45),
       sandEdge: shade(palette.sand, 0.34),
       iceFill: tint(palette.ice, 0.32),
-      cupRing: shade(palette.ice, 0.24),
     };
   }
   return {
@@ -75,7 +73,6 @@ export function themeForHole(hole) {
     sandSpeck: shade(palette.sand, 0.28),
     sandEdge: shade(palette.sand, 0.18),
     iceFill: tint(palette.ice, 0.15),
-    cupRing: shade(palette.grass, 0.16),
   };
 }
 
@@ -99,7 +96,7 @@ function speckledShape(ctx, shape, fill, speck, rng, count) {
     const x = rng.range(bounds.minX + 6, bounds.maxX - 6);
     const y = rng.range(bounds.minY + 6, bounds.maxY - 6);
     if (!pointInShape({ x, y }, shape)) continue;
-    paint.ellipse(ctx, x, y, rng.range(3, 7), rng.range(2, 4), speck, 0.55);
+    paint.ellipse(ctx, x, y, rng.range(3, 7), rng.range(2, 4), speck, 0.4);
   }
   ctx.restore();
 }
@@ -121,7 +118,7 @@ function drawFairway(ctx, hole, theme) {
   let band = 0;
   for (let x = 0; x < WIDTH; x += STRIPE_WIDTH, band += 1) {
     ctx.fillStyle = band % 2 === 0 ? theme.fairwayLight : theme.fairwayDark;
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = 0.38;
     ctx.fillRect(x, 0, STRIPE_WIDTH, HEIGHT);
   }
   ctx.globalAlpha = 1;
@@ -151,7 +148,7 @@ function drawZone(ctx, shape, kind, theme, rng) {
     const sandBounds = paint.shapeBounds(shape);
     const sandArea = Math.max(0, sandBounds.maxX - sandBounds.minX)
       * Math.max(0, sandBounds.maxY - sandBounds.minY);
-    speckledShape(ctx, shape, theme.sandFill, theme.sandSpeck, rng, Math.round(clamp(sandArea / 7000, 30, 170)));
+    speckledShape(ctx, shape, theme.sandFill, theme.sandSpeck, rng, Math.round(clamp(sandArea / 9000, 24, 140)));
     paint.strokeShape(ctx, shape, theme.sandEdge, 4, 0.55);
   } else if (kind === 'ice') {
     paint.fillShape(ctx, shape, theme.iceFill);
@@ -225,7 +222,7 @@ function drawMoverTracks(ctx, movers) {
     ctx.moveTo(mover.from.x, mover.from.y);
     ctx.lineTo(mover.to.x, mover.to.y);
     ctx.strokeStyle = palette.ink;
-    ctx.globalAlpha = 0.22;
+    ctx.globalAlpha = 0.18;
     ctx.lineWidth = 7;
     ctx.lineCap = 'round';
     ctx.stroke();
@@ -269,37 +266,45 @@ function drawWalls(ctx, segments, theme) {
 }
 
 /**
- * Draw the tee mat the balls start on.
+ * Draw the tee mat the balls start on: a long pill along the tee row,
+ * sized for the full eight-ball spread, with a mark at every tee slot.
  * @param {object} ctx - The 2D context to draw with.
  * @param {object} hole - The hole definition.
  * @returns {void}
  */
 function drawTee(ctx, hole) {
   const { x, y } = hole.tee;
-  paint.ellipse(ctx, x + 5, y + 10, 58, 40, palette.ink, 0.22);
-  paint.roundRect(ctx, x - 58, y - 44, 116, 88, 14, palette.surface2, palette.ink, 4);
+  const dir = teeDirection(hole);
   ctx.save();
-  paint.roundRectPath(ctx, x - 46, y - 33, 92, 66, 10);
+  ctx.translate(x, y);
+  ctx.rotate(Math.atan2(dir.y, dir.x));
+  paint.ellipse(ctx, 5, 10, 392, 58, palette.ink, 0.22);
+  paint.roundRect(ctx, -380, -52, 760, 104, 52, palette.surface2, palette.ink, 4);
+  paint.roundRectPath(ctx, -368, -40, 736, 80, 40);
   ctx.strokeStyle = palette.text;
   ctx.globalAlpha = 0.3;
   ctx.lineWidth = 3;
   ctx.stroke();
+  ctx.globalAlpha = 1;
+  for (let index = 0; index < 8; index += 1) {
+    paint.circle(ctx, (index - 3.5) * 96, 0, 4, palette.ink, null, 0, 0.35);
+  }
+  paint.circle(ctx, 0, 0, 7, palette.accent, palette.ink, 3);
   ctx.restore();
-  paint.circle(ctx, x, y, 7, palette.accent, palette.ink, 3);
 }
 
 /**
- * Draw the dark cup hole on its worn ring (the flag follows every frame).
+ * Draw the cup with a clear pale rim so the opening reads from every
+ * side (the flag follows every frame).
  * @param {object} ctx - The 2D context to draw with.
  * @param {object} hole - The hole definition.
- * @param {object} theme - The course theme.
  * @returns {void}
  */
-function drawCupBase(ctx, hole, theme) {
+function drawCupBase(ctx, hole) {
   const { x, y } = hole.cup;
-  paint.ellipse(ctx, x + 4, y + 7, 24, 15, palette.ink, 0.3);
-  paint.circle(ctx, x, y, 27, theme.cupRing, null, 0, 0.9);
-  paint.circle(ctx, x, y, 18, palette.void, palette.ink, 4);
+  paint.ellipse(ctx, x + 4, y + 7, 30, 18, palette.ink, 0.3);
+  paint.circle(ctx, x, y, 28, palette.text, palette.ink, 4);
+  paint.circle(ctx, x, y, 19, palette.void, palette.ink, 3);
   ctx.save();
   ctx.beginPath();
   ctx.arc(x, y, 12.5, Math.PI * 0.25, Math.PI * 0.85);
@@ -343,7 +348,7 @@ export function paintCourse(ctx, hole, prep) {
   drawMoverTracks(ctx, prep.movers);
   drawWalls(ctx, prep.segments, theme);
   drawTee(ctx, hole);
-  drawCupBase(ctx, hole, theme);
+  drawCupBase(ctx, hole);
 }
 
 /**

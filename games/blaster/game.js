@@ -11,7 +11,9 @@ import {
 import { buildResults } from './results.js';
 import { getMapWorld, mapById, pickMap } from './maps/index.js';
 import { botInput } from './bot.js';
-import { renderBlaster, onBlasterEvent, disposeBlaster3d } from './render.js';
+import {
+  renderBlaster, onBlasterEvent, setupBlaster3d, disposeBlaster3d,
+} from './render/index.js';
 
 const SETTINGS = [
   {
@@ -301,7 +303,7 @@ export default {
   },
 
   /**
-   * Draw the placeholder 3D scene and HUD.
+   * Draw the 3D arena, avatars and viewmodel, then the 2D HUD on top.
    * @param {object} r - The renderer drawing kit (with an optional r3d).
    * @param {object} view - The interpolated snapshot.
    * @param {object} ctx - The render context.
@@ -312,7 +314,8 @@ export default {
   },
 
   /**
-   * Placeholder event reactions (full effects arrive with the 3D art).
+   * React to shot, hit, knockout and pickup events with tracers, bursts,
+   * sounds and HUD feedback.
    * @param {object} r - The renderer drawing kit.
    * @param {object} event - The event with type and data.
    * @param {object} ctx - The render context.
@@ -323,8 +326,18 @@ export default {
   },
 
   /**
-   * Clean up placeholder meshes when the framework tears the 3D scene down.
+   * Build the 3D scene shell once per match.
    * @param {object} r3d - The 3D renderer kit.
+   * @param {object} ctx - The render context.
+   * @returns {void}
+   */
+  setup3d(r3d, ctx) {
+    setupBlaster3d(r3d, ctx);
+  },
+
+  /**
+   * Clean up the 3D scene when the framework tears it down.
+   * @param {object} [r3d] - The 3D renderer kit.
    * @returns {void}
    */
   dispose3d(r3d) {

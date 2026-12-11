@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import game from '../games/golf/game.js';
 import { holes, getHole } from '../games/golf/holes/index.js';
-import { stepBall, surfaceAt } from '../games/golf/physics.js';
-import { pointInPolygon } from '../src/engine/collide.js';
+import { collideBalls, stepBall, surfaceAt } from '../games/golf/physics.js';
+import { prepareHole, teePositions } from '../games/golf/geometry.js';
+import { closestPointOnSegment, pointInPolygon } from '../src/engine/collide.js';
 import { createSimulation } from '../src/engine/sim.js';
 
 const HUMAN = { id: 'p1', name: 'Human', slot: 0, team: null, isBot: false, difficulty: null };
@@ -36,7 +37,7 @@ function flatHole(elements = []) {
 function makeBall(overrides = {}) {
   return {
     id: 'p1', x: 200, y: 300, vx: 0, vy: 0,
-    sunk: false, splashed: false, teleCooldown: 0, cupInside: false,
+    sunk: false, splashed: false, ghost: false, teleCooldown: 0, cupInside: false,
     ...overrides,
   };
 }
@@ -97,15 +98,15 @@ test('a straight shot rolls and stops', () => {
 
 test('a fast ball cannot tunnel through a wall', () => {
   const hole = getHole('meadow-1');
-  const ball = makeBall({ x: 900, y: 580, vx: 1400, vy: 0 });
+  const ball = makeBall({ x: 700, y: 400, vx: 1400, vy: 0 });
   let maxX = -Infinity;
   for (let tick = 0; tick < 300; tick += 1) {
     stepBall(ball, hole, tick / 60, 1 / 60);
     maxX = Math.max(maxX, ball.x);
     if (Math.hypot(ball.vx, ball.vy) < 6) break;
   }
-  // The wall sits at x=980 and the ball radius is 12.
-  assert.ok(maxX <= 969, `ball crossed the wall line, max x was ${maxX}`);
+  // The wall sits at x=900 and the ball radius is 12.
+  assert.ok(maxX <= 889, `ball crossed the wall line, max x was ${maxX}`);
 });
 
 test('a slow ball sinks and a fast ball lips out', () => {
@@ -127,35 +128,95 @@ test('a slow ball sinks and a fast ball lips out', () => {
   assert.ok(fast.x < 580, `a lipped-out ball should bounce away, x was ${fast.x}`);
 });
 
+test('a slow ball sinks from all four directions', () => {
+  const hole = { ...flatHole(), cup: { x: 900, y: 500 } };
+  const approaches = [
+    [740, 500, 430, 0],
+    [1060, 500, -430, 0],
+    [900, 340, 0, 430],
+    [900, 660, 0, -430],
+  ];
+  for (const [x, y, vx, vy] of approaches) {
+    const ball = makeBall({ x, y, vx, vy });
+    runBall(ball, hole);
+    assert.equal(ball.sunk, true, `ball knocked in from ${x},${y} should sink`);
+  }
+});
+
+test('a slow ball already over the cup drops in', () => {
+  const hole = { ...flatHole(), cup: { x: 900, y: 500 } };
+  const ball = makeBall({ x: 905, y: 500, vx: 100, vy: 0, cupInside: true });
+  runBall(ball, hole);
+  assert.equal(ball.sunk, true, 'a slow ball inside the cup should sink');
+});
+
+test('ghost balls let other balls pass through until solid balls bump', () => {
+  const solid = makeBall({ id: 'p1', x: 100, y: 100, vx: 200, vy: 0 });
+  const ghost = makeBall({ id: 'p2', x: 115, y: 100, vx: 0, vy: 0, ghost: true });
+  const events = [];
+  collideBalls([solid, ghost], events);
+  assert.equal(events.length, 0, 'a ghost ball must not bump');
+  assert.equal(solid.vx, 200);
+  assert.equal(ghost.vx, 0);
+  assert.equal(solid.x, 100);
+  assert.equal(ghost.x, 115);
+
+  ghost.ghost = false;
+  collideBalls([solid, ghost], events);
+  assert.ok(events.some((event) => event.type === 'bump'), 'solid balls should bump');
+  assert.ok(ghost.vx > 0, 'the knocked ball should be kicked away');
+});
+
+test('balls start as ghosts on the tee and turn solid after their first shot', () => {
+  const players = Array.from({ length: 8 }, (_, index) => ({
+    id: `p${index + 1}`, name: `Player ${index + 1}`, slot: index,
+    team: null, isBot: false, difficulty: null,
+  }));
+  const sim = createSimulation(game, {
+    players, mode: 'ffa', seed: 7, settings: { course: 'meadow', holes: 3 },
+  });
+  assert.ok(sim.state.balls.every((ball) => ball.ghost === true), 'every tee ball is a ghost');
+  assert.ok(sim.view().balls.every((ball) => ball.ghost === true), 'the view carries the ghost flag');
+
+  // p1 stands at the top of the tee row, (240, 239); shoot east.
+  shoot(sim, { x: 40, y: 239 });
+  const first = sim.state.balls[0];
+  assert.equal(first.strokes, 1);
+  assert.equal(first.ghost, false, 'a shot ball becomes solid');
+  assert.ok(sim.state.balls.slice(1).every((ball) => ball.ghost === true),
+    'the others are still waiting ghosts');
+});
+
 test('water sends the ball back to the shot start with a penalty stroke', () => {
   const sim = makeSim('desert');
   const state = sim.state;
   state.holeId = 'desert-2';
   const ball = state.balls[0];
   Object.assign(ball, {
-    x: 700, y: 610, vx: 0, vy: 0, strokes: 0,
-    sunk: false, capped: false, aiming: false,
-    lastX: 700, lastY: 610, sunkAt: null, teleCooldown: 0, cupInside: false,
+    x: 800, y: 235, vx: 0, vy: 0, strokes: 0,
+    sunk: false, capped: false, ghost: false, aiming: false,
+    lastX: 800, lastY: 235, sunkAt: null, teleCooldown: 0, cupInside: false,
   });
   state.holeTime = 0;
   state.timeLeft = 60;
   state.phase = 'play';
 
-  shoot(sim, { x: 500, y: 610 });
+  shoot(sim, { x: 600, y: 235 });
   for (let tick = 0; tick < 300; tick += 1) {
-    if (ball.strokes >= 2 && ball.x === 700 && ball.y === 610) break;
+    if (ball.strokes >= 2 && ball.x === 800 && ball.y === 235) break;
     sim.step({});
   }
   assert.equal(ball.strokes, 2, 'one shot plus one penalty stroke');
-  assert.equal(ball.x, 700);
-  assert.equal(ball.y, 610);
+  assert.equal(ball.x, 800);
+  assert.equal(ball.y, 235);
   assert.equal(ball.vx, 0);
   assert.equal(ball.sunk, false);
 });
 
 test('a teleporter exits at the paired portal with the exit heading', () => {
   const hole = getHole('desert-3');
-  const ball = makeBall({ x: 220, y: 760, vx: 620, vy: 0 });
+  const portal = hole.elements.find((element) => element.type === 'teleporter');
+  const ball = makeBall({ x: portal.a.x - 320, y: portal.a.y, vx: 620, vy: 0 });
   const events = [];
   let teleported = false;
   for (let tick = 0; tick < 600; tick += 1) {
@@ -167,7 +228,7 @@ test('a teleporter exits at the paired portal with the exit heading', () => {
     if (ball.sunk || ball.splashed) break;
   }
   assert.equal(teleported, true, 'the ball should enter the teleporter');
-  const exit = hole.elements.find((element) => element.type === 'teleporter').b;
+  const exit = portal.b;
   assert.ok(Math.hypot(ball.x - exit.x, ball.y - exit.y) < 60, 'ball should leave near portal b');
   const angle = Math.atan2(ball.vy, ball.vx);
   assert.ok(Math.abs(angle - exit.angle) < 0.01, `exit heading was ${angle}`);
@@ -199,21 +260,37 @@ test('the eighth stroke without sinking scores the cap', () => {
 });
 
 test('every hole has its tee and cup inside the outline and out of hazards', () => {
-  const offsets = [
-    [0, 0], [-38, 0], [38, 0], [0, -38],
-    [0, 38], [-38, -38], [38, -38], [-38, 38],
-  ];
   for (const hole of holes) {
     assert.equal(hole.outline[0].y >= 120, true, `${hole.id} leaves room for the HUD`);
     for (const point of [hole.tee, hole.cup]) {
       assert.equal(pointInPolygon(point, hole.outline), true, `${hole.id} point inside outline`);
       assert.equal(surfaceAt(hole, point).water, false, `${hole.id} point not in water`);
     }
-    for (const [offsetX, offsetY] of offsets) {
-      const point = { x: hole.tee.x + offsetX, y: hole.tee.y + offsetY };
-      assert.equal(pointInPolygon(point, hole.outline), true, `${hole.id} tee spread inside`);
-      assert.equal(surfaceAt(hole, point).water, false, `${hole.id} tee spread not in water`);
+
+    // The eight-ball tee row: centred on the tee, at least 96 px between
+    // neighbours (three ball diameters of clear gap), inside the outline
+    // and out of the water.
+    const positions = teePositions(hole, 8);
+    assert.deepEqual(positions[0] && teePositions(hole, 1)[0], hole.tee,
+      `${hole.id} a lone ball starts on the tee mark`);
+    for (let index = 0; index < positions.length; index += 1) {
+      const point = positions[index];
+      assert.equal(pointInPolygon(point, hole.outline), true, `${hole.id} tee row inside`);
+      assert.equal(surfaceAt(hole, point).water, false, `${hole.id} tee row not in water`);
+      for (let other = index + 1; other < positions.length; other += 1) {
+        const apart = Math.hypot(point.x - positions[other].x, point.y - positions[other].y);
+        assert.ok(apart >= 96, `${hole.id} tee balls ${index} and ${other} only ${apart}px apart`);
+      }
     }
+
+    // The cup stands clear of every wall, so it can be approached (and
+    // sunk) from any side.
+    for (const segment of prepareHole(hole).segments) {
+      const closest = closestPointOnSegment(hole.cup, segment.a, segment.b);
+      const apart = Math.hypot(hole.cup.x - closest.x, hole.cup.y - closest.y);
+      assert.ok(apart >= 100, `${hole.id} cup only ${apart}px from a wall`);
+    }
+
     // The HUD band above the outline stays empty.
     for (const point of hole.outline) {
       assert.ok(point.y >= 110, `${hole.id} outline point y=${point.y} is in the HUD band`);
