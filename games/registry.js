@@ -227,6 +227,24 @@ export const games = [
     settings: [],
     load: () => import('./tower/game.js'),
   },
+  {
+    id: 'fuse',
+    title: 'Hot Fuse',
+    tagline: 'Pass the bomb before the fuse runs out.',
+    modes: [
+      'ffa'
+    ],
+    players: {
+      min: 2,
+      max: 8
+    },
+    roundSeconds: 120,
+    kind: 'simple',
+    dimension: '2d',
+    settings: [],
+    hidden: true,
+    load: () => import('./fuse/game.js'),
+  },
 ];
 
 /**
