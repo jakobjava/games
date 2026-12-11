@@ -22,6 +22,7 @@ export default {
     { input: 'secondary', label: 'Cancel' },
   ],
   showdown: false,
+  ownTimer: true,
   onLeave: 'remove',
   entities: ['balls'],
   settings: [

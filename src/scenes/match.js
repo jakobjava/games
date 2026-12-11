@@ -10,48 +10,17 @@ import {
   drawIntro, drawCountdown, drawResults, countdownStep, COUNTDOWN_SECONDS,
 } from '../match/cards.js';
 import { createMatchMenu } from './match-menu.js';
+import {
+  copyParticipants, copyTeams, playSound, renderContext, resultSound,
+} from './match-helpers.js';
+import { sfx } from '../audio/sfx.js';
 
 const INTRO_SECONDS = 5;
 const RESULTS_SECONDS = 6;
+// Length of each numbered countdown step, matching cards.js.
+const COUNTDOWN_STEP_SECONDS = 1;
 
 let activeSession = null;
-
-/**
- * Copy participants and teams so the simulation cannot mutate caller data.
- * @param {Array<object>} participants - The participant list.
- * @returns {Array<object>} The copied participants.
- */
-function copyParticipants(participants) {
-  return (participants || []).map((player) => ({ ...player }));
-}
-
-/**
- * Copy teams, including their member lists.
- * @param {Array<object>} teams - The team list.
- * @returns {Array<object>} The copied teams.
- */
-function copyTeams(teams) {
-  return (teams || []).map((team) => ({
-    ...team,
-    members: Array.isArray(team.members) ? team.members.slice() : team.members,
-  }));
-}
-
-/**
- * Build the render context handed to a game's render and onEvent.
- * @param {object} session - The match session.
- * @returns {object} The render context.
- */
-function renderContext(session) {
-  return {
-    time: session.simulation.time,
-    dt: session.lastFrameSeconds,
-    myId: session.myId,
-    mode: session.mode,
-    players: session.participants,
-    teams: session.teams,
-  };
-}
 
 /**
  * Move the session into the countdown phase.
@@ -64,6 +33,9 @@ function startCountdown(session) {
   }
   session.phase = 'countdown';
   session.phaseTime = 0;
+  // The opening tick covers the "3"; advancePhase plays the rest.
+  session.countdownSoundsPlayed = 1;
+  playSound(session, 'tick');
 }
 
 /**
@@ -159,6 +131,17 @@ function advancePhase(session, dt) {
   session.elapsed += dt;
   session.phaseTime += dt;
 
+  if (session.phase === 'countdown') {
+    // One tick per number crossed, then go when the Go step starts.
+    const due = session.phaseTime >= COUNTDOWN_STEP_SECONDS * 3
+      ? 3
+      : Math.floor(session.phaseTime / COUNTDOWN_STEP_SECONDS);
+    while (session.countdownSoundsPlayed < due) {
+      session.countdownSoundsPlayed += 1;
+      playSound(session, session.countdownSoundsPlayed >= 3 ? 'go' : 'tick');
+    }
+  }
+
   if (session.phase === 'intro' && session.phaseTime >= INTRO_SECONDS) {
     startCountdown(session);
   } else if (session.phase === 'countdown' && session.phaseTime >= COUNTDOWN_SECONDS) {
@@ -172,7 +155,7 @@ export default {
   /**
    * Start a match: intro card, countdown, play with bots, then results.
    * @param {object} params - Game, mode, participants, teams, seed, settings,
-   *   myId and onDone for the round (plus optional skipIntro for testing).
+   *   myId and onDone for the round (plus optional skipIntro and sfx for testing).
    * @param {{canvas: HTMLCanvasElement, ui: HTMLElement, goto: Function}} app - The app context.
    * @returns {void}
    */
@@ -212,6 +195,16 @@ export default {
       seed: params.seed,
       settings: params.settings || {},
     });
+    const localPlayer = participants.find((player) => player.id === myId);
+    const isParticipant = Boolean(localPlayer && !localPlayer.isBot);
+    // Seed the render input from the first read so frames before the first
+    // tick already hand the game a current input (aim in world coordinates,
+    // via the camera mapping in createInput above).
+    let currentInput = null;
+    if (isParticipant && input && typeof input.read === 'function') {
+      currentInput = rawToTickInput(input.read(), null).input;
+    }
+    const sounds = params.sfx && typeof params.sfx.play === 'function' ? params.sfx : sfx;
 
     const session = {
       game,
@@ -224,6 +217,9 @@ export default {
       renderer,
       input,
       simulation,
+      sfx: sounds,
+      isParticipant,
+      currentInput,
       hud: createHud(),
       loop: null,
       offMenu: null,
@@ -233,6 +229,8 @@ export default {
       elapsed: 0,
       lastFrameSeconds: 0,
       lastPresses: null,
+      countdownSoundsPlayed: 0,
+      resultsSoundPlayed: false,
       resultsData: null,
       done: false,
       destroyed: false,
@@ -321,6 +319,7 @@ export default {
             teams,
             mode,
             myId,
+            ownTimer: Boolean(game && game.ownTimer),
             showScoreboard: Boolean(input.scoreboard),
           });
         }
@@ -334,6 +333,7 @@ export default {
         // are never lost, even while intro and countdown run.
         const converted = rawToTickInput(input.read(), session.lastPresses);
         session.lastPresses = converted.presses;
+        session.currentInput = session.isParticipant ? converted.input : null;
         if (session.destroyed || session.phase !== 'play') {
           return;
         }
@@ -359,6 +359,13 @@ export default {
           session.resultsData = simulation.results();
           session.phase = 'results';
           session.phaseTime = 0;
+          if (!session.resultsSoundPlayed) {
+            session.resultsSoundPlayed = true;
+            const sound = resultSound(session, session.resultsData);
+            if (sound) {
+              playSound(session, sound);
+            }
+          }
         }
       },
       render: renderFrame,

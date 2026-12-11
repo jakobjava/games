@@ -9,6 +9,7 @@ import {
   getActiveTeamCount,
   movePickedGame,
   removePickedGame,
+  restoreLobbyState,
   setBotDifficulty,
   setBotFillTo,
   setQuickGame,
@@ -49,21 +50,45 @@ function lobbyChanged(first, second) {
   return JSON.stringify(first) !== JSON.stringify(second);
 }
 
+/**
+ * Clear the game canvas so a previous match frame does not show through
+ * behind the lobby panels.
+ * @param {HTMLCanvasElement} canvas - The app canvas, if any.
+ * @returns {void}
+ */
+function clearCanvas(canvas) {
+  if (!canvas || typeof canvas.getContext !== 'function') {
+    return;
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return;
+  }
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width || 0, canvas.height || 0);
+  ctx.restore();
+}
+
 export default {
   /**
    * Show the lobby for a room or for solo play.
-   * @param {object} params - Room, solo flag, player name and code.
+   * @param {object} params - Room, solo flag, player name, code and, for
+   *   solo play, an optional saved lobby setup to restore.
    * @param {{canvas: HTMLElement, ui: HTMLElement, goto: Function}} app - The app context.
    * @returns {void}
    */
   enter(params, app) {
     for (const cleanup of cleanups) cleanup();
     cleanups = [];
+    clearCanvas(app && app.canvas);
     const room = params.room || null;
     const solo = !room;
     const myId = room ? room.myId : SOLO_PLAYER_ID;
     const shared = room ? room.sharedState('app') : null;
-    let lobby = createLobbyState(games);
+    // Solo restores the setup saved before the match; rooms keep using
+    // shared state below, which stays authoritative while a match runs.
+    let lobby = solo ? restoreLobbyState(params.lobby, games) : createLobbyState(games);
     let notice = '';
     let isHost = solo ? true : room.isHost;
 

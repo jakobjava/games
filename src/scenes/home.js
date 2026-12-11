@@ -61,6 +61,26 @@ function makeRoomCode() {
  * @param {string} placeholder - The placeholder text.
  * @returns {{label: HTMLElement, input: HTMLInputElement}} The label and input.
  */
+/**
+ * Clear the game canvas so a previous match frame does not show through
+ * behind the home panel.
+ * @param {HTMLCanvasElement} canvas - The app canvas, if any.
+ * @returns {void}
+ */
+function clearCanvas(canvas) {
+  if (!canvas || typeof canvas.getContext !== 'function') {
+    return;
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return;
+  }
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width || 0, canvas.height || 0);
+  ctx.restore();
+}
+
 function labelledInput(id, labelText, placeholder) {
   const label = document.createElement('label');
   label.className = 'field-label';
@@ -83,6 +103,7 @@ export default {
    * @returns {void}
    */
   enter(params, app) {
+    clearCanvas(app && app.canvas);
     const storedName = readStoredName();
     if (window.location.hash === '#solo') {
       app.goto('lobby', {

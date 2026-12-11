@@ -68,6 +68,61 @@ export function createLobbyState(games = []) {
 }
 
 /**
+ * Restore a saved lobby setup over the defaults, so a partial or outdated
+ * saved state cannot break the lobby. Used after a solo match, where there
+ * is no shared state to read the setup back from.
+ * @param {*} saved - The saved lobby state, if any.
+ * @param {Array<object>} [games=[]] - Registry entries for the defaults.
+ * @returns {object} A complete lobby state.
+ */
+export function restoreLobbyState(saved, games = []) {
+  const fresh = createLobbyState(games);
+  if (!saved || typeof saved !== 'object') {
+    return fresh;
+  }
+  const restored = { ...fresh };
+  if (saved.view === 'quick' || saved.view === 'olympiad') {
+    restored.view = saved.view;
+  }
+  const savedQuick = saved.quick && typeof saved.quick === 'object' ? saved.quick : null;
+  const savedGame = savedQuick ? findGame(games, savedQuick.gameId) : null;
+  if (savedGame) {
+    const modes = Array.isArray(savedGame.modes) ? savedGame.modes : [];
+    const savedSettings = savedQuick.settings && typeof savedQuick.settings === 'object'
+      ? savedQuick.settings
+      : {};
+    restored.quick = {
+      gameId: savedGame.id,
+      mode: modes.includes(savedQuick.mode)
+        ? savedQuick.mode
+        : (modes.includes('ffa') ? 'ffa' : 'teams'),
+      teamCount: clampTeamCount(savedGame, savedQuick.teamCount),
+      settings: { ...defaultSettings(savedGame), ...savedSettings },
+    };
+  }
+  if (saved.olympiad && typeof saved.olympiad === 'object') {
+    restored.olympiad = {
+      ...fresh.olympiad,
+      ...saved.olympiad,
+      pickedGames: Array.isArray(saved.olympiad.pickedGames)
+        ? saved.olympiad.pickedGames.slice()
+        : fresh.olympiad.pickedGames,
+    };
+  }
+  if (saved.bots && typeof saved.bots === 'object') {
+    restored.bots = { ...fresh.bots, ...saved.bots };
+  }
+  if (saved.assignments && typeof saved.assignments === 'object'
+    && !Array.isArray(saved.assignments)) {
+    restored.assignments = cloneValue(saved.assignments);
+  }
+  if (saved.ready && typeof saved.ready === 'object' && !Array.isArray(saved.ready)) {
+    restored.ready = cloneValue(saved.ready);
+  }
+  return restored;
+}
+
+/**
  * Check a change request from a non-host (or the host acting for themselves).
  * @param {object} state - The lobby state.
  * @param {object} request - The requested change.

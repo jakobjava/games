@@ -20,6 +20,7 @@ export const games = [
       max: 4
     },
     roundSeconds: 150,
+    ownTimer: true,
     settings: [
       {
         key: 'course',
@@ -83,6 +84,7 @@ export const games = [
       max: 4
     },
     roundSeconds: 90,
+    ownTimer: true,
     settings: [],
     load: () => import('./brawl/game.js'),
   },

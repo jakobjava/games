@@ -136,9 +136,14 @@ function drawScoreboard(r, view, players, mode, myId) {
  * Create the in-match HUD state: the event feed lines plus drawing of the
  * timer, feed and Tab scoreboard. Feed lines age with update(dt) and fade
  * out over their last second.
+ * @param {object} [options={}] - Optional ownTimer flag or game metadata
+ *   with ownTimer set (games that draw their own timer).
  * @returns {{push: Function, addFeed: Function, update: Function, draw: Function, clear: Function}} The HUD.
  */
-export function createHud() {
+export function createHud(options = {}) {
+  const hudOptions = options && typeof options === 'object' ? options : {};
+  const defaultOwnTimer = hudOptions.ownTimer === true
+    || Boolean(hudOptions.game && hudOptions.game.ownTimer === true);
   const lines = [];
 
   /**
@@ -180,7 +185,8 @@ export function createHud() {
    * opts.showScoreboard is set, the Tab scoreboard.
    * @param {object} r - The renderer drawing kit.
    * @param {object} view - The snapshot with timeLeft and scores.
-   * @param {object} [opts] - Players or participants, mode, myId and showScoreboard.
+   * @param {object} [opts] - Players or participants, mode, myId,
+   *   showScoreboard and ownTimer (or game metadata with ownTimer set).
    * @returns {void}
    */
   function draw(r, view, opts = {}) {
@@ -190,8 +196,11 @@ export function createHud() {
     const players = opts.players || opts.participants || (opts.ctx && opts.ctx.players) || [];
     const mode = opts.mode || 'ffa';
     const myId = opts.myId ?? (opts.ctx && opts.ctx.myId) ?? null;
+    const ownTimer = defaultOwnTimer || opts.ownTimer === true
+      || Boolean(opts.game && opts.game.ownTimer === true)
+      || Boolean(opts.ctx && opts.ctx.ownTimer === true);
 
-    if (view && typeof view.timeLeft === 'number' && Number.isFinite(view.timeLeft)) {
+    if (!ownTimer && view && typeof view.timeLeft === 'number' && Number.isFinite(view.timeLeft)) {
       r.text(formatTimeLeft(view.timeLeft), r.width / 2, 26, {
         font: 'display',
         size: 56,
