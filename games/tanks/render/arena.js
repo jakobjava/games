@@ -10,6 +10,20 @@ import {
   MAZE_HEIGHT, MAZE_WIDTH, wallsFromCode,
 } from '../maze.js';
 
+/**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: 1920, h: 1080 };
+}
+
 const FLOOR_A = palette.surface;
 const FLOOR_B = shade(palette.surface, 0.05);
 const PANEL_FILL = shade(palette.surface, 0.3);
@@ -78,7 +92,12 @@ export function drawArena(r, view) {
   if (!r || !r.shape) {
     return;
   }
-  // The floor panel fills exactly the space between the HUD bands.
+  // The night backdrop covers the whole view; the floor panel stays
+  // centred in the safe area between the HUD bands.
+  const rect = visibleRect(r);
+  r.shape.rect(rect.x, rect.y, rect.w, rect.h, {
+    fill: palette.night, outline: null, width: 0,
+  });
   const panelPad = 18;
   r.shape.roundRect(
     ARENA_X - panelPad,

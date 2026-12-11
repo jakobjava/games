@@ -34,12 +34,14 @@ function sineNoise(time, phaseA, phaseB, frequencyA, frequencyB) {
 
 /**
  * Create a fixed/follow camera with trauma-based screen shake. The camera
- * shows a 1920x1080 view and never shows outside its bounds when the bounds
- * are at least as large as the view. In fixed mode the view is centred on
- * the bounds; in follow mode it eases toward the followed point.
+ * shows a 1920x1080 view by default (setViewSize extends it for wider or
+ * taller windows) and never shows outside its bounds when the bounds are
+ * at least as large as the view. In fixed mode the view is centred on the
+ * bounds; in follow mode it eases toward the followed point.
  * @param {object} [opts] - Seed for the shake noise phases (default 2).
- * @returns {object} The camera: shake, setMode, follow, setBounds, update,
- *   apply, toWorld, reset and read-only state (x, y, trauma, ...).
+ * @returns {object} The camera: shake, setMode, follow, setBounds,
+ *   setViewSize, update, apply, toWorld, reset and read-only state
+ *   (x, y, trauma, ...).
  */
 export function createCamera(opts = {}) {
   const rng = createRng(opts.seed ?? 2);
@@ -51,6 +53,11 @@ export function createCamera(opts = {}) {
   let mode = 'fixed';
   let boundsWidth = VIEW_WIDTH;
   let boundsHeight = VIEW_HEIGHT;
+  // The visible view size in logical units. The logical centre stays the
+  // safe-area centre (VIEW_WIDTH / VIEW_HEIGHT stay the screen centre);
+  // a larger view just shows more world around it.
+  let viewWidth = VIEW_WIDTH;
+  let viewHeight = VIEW_HEIGHT;
   let centreX = VIEW_WIDTH / 2;
   let centreY = VIEW_HEIGHT / 2;
   let targetX = centreX;
@@ -67,13 +74,13 @@ export function createCamera(opts = {}) {
    * @returns {void}
    */
   function clampCentre() {
-    if (boundsWidth >= VIEW_WIDTH) {
-      centreX = clamp(centreX, VIEW_WIDTH / 2, boundsWidth - VIEW_WIDTH / 2);
+    if (boundsWidth >= viewWidth) {
+      centreX = clamp(centreX, viewWidth / 2, boundsWidth - viewWidth / 2);
     } else {
       centreX = boundsWidth / 2;
     }
-    if (boundsHeight >= VIEW_HEIGHT) {
-      centreY = clamp(centreY, VIEW_HEIGHT / 2, boundsHeight - VIEW_HEIGHT / 2);
+    if (boundsHeight >= viewHeight) {
+      centreY = clamp(centreY, viewHeight / 2, boundsHeight - viewHeight / 2);
     } else {
       centreY = boundsHeight / 2;
     }
@@ -156,6 +163,24 @@ export function createCamera(opts = {}) {
   }
 
   /**
+   * Set the visible view size in logical units (the renderer's `r.view`
+   * size). Wider or taller windows show more of the world around the
+   * followed point, and bounds clamping uses the new size.
+   * @param {number} width - The visible width.
+   * @param {number} height - The visible height.
+   * @returns {void}
+   */
+  function setViewSize(width, height) {
+    if (typeof width === 'number' && Number.isFinite(width) && width > 0) {
+      viewWidth = width;
+    }
+    if (typeof height === 'number' && Number.isFinite(height) && height > 0) {
+      viewHeight = height;
+    }
+    clampCentre();
+  }
+
+  /**
    * Advance trauma decay, follow smoothing and the shake noise by dt.
    * @param {number} dt - The elapsed time in seconds.
    * @returns {void}
@@ -189,8 +214,9 @@ export function createCamera(opts = {}) {
   }
 
   /**
-   * Convert a screen (logical 1920x1080) point to world coordinates. This is
-   * the exact inverse of the transform applied by apply.
+   * Convert a screen (logical) point to world coordinates. Logical points
+   * may fall outside the 1920x1080 safe area on wider or taller windows.
+   * This is the exact inverse of the transform applied by apply.
    * @param {number} x - The screen x.
    * @param {number} y - The screen y.
    * @returns {{x: number, y: number}} The world point.
@@ -227,6 +253,7 @@ export function createCamera(opts = {}) {
     setMode,
     follow,
     setBounds,
+    setViewSize,
     update,
     apply,
     toWorld,
@@ -238,10 +265,16 @@ export function createCamera(opts = {}) {
       return trauma;
     },
     get x() {
-      return centreX - VIEW_WIDTH / 2;
+      return centreX - viewWidth / 2;
     },
     get y() {
-      return centreY - VIEW_HEIGHT / 2;
+      return centreY - viewHeight / 2;
+    },
+    get viewWidth() {
+      return viewWidth;
+    },
+    get viewHeight() {
+      return viewHeight;
     },
     get centreX() {
       return centreX;

@@ -14,6 +14,20 @@ const WIDTH = 1920;
 const HEIGHT = 1080;
 
 /**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: WIDTH, h: HEIGHT };
+}
+
+/**
  * Trace a rounded rectangle path on the raw context.
  * @param {object} ctx - The canvas context.
  * @param {number} x - The left x.
@@ -159,7 +173,8 @@ function decorFor(layoutIndex) {
  */
 function drawFloor(r, decor) {
   const ctx = r.ctx;
-  r.shape.rect(0, 0, WIDTH, HEIGHT, { fill: palette.night, outline: null, width: 0 });
+  const rect = visibleRect(r);
+  r.shape.rect(rect.x, rect.y, rect.w, rect.h, { fill: palette.night, outline: null, width: 0 });
 
   ctx.save();
   ctx.fillStyle = alpha(palette.text, 0.3);

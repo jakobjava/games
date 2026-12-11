@@ -13,6 +13,20 @@ const ROW_HEIGHT = 36;
 const TIMER_HEIGHT = 64;
 
 /**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: 1920, h: 1080 };
+}
+
+/**
  * Measure text with the renderer's text helper, tolerating fakes.
  * @param {object} r - The renderer drawing kit.
  * @param {string} text - The text to measure.
@@ -59,6 +73,9 @@ function formatTime(seconds) {
  * @returns {void}
  */
 function drawStandings(r, rows, ctx) {
+  const rect = visibleRect(r);
+  const panelX = rect.x + PANEL_X;
+  const panelY = rect.y + PANEL_Y;
   const pad = PANEL_PADDING;
   let width = 248;
   for (const row of rows) {
@@ -69,28 +86,28 @@ function drawStandings(r, rows, ctx) {
   width = Math.min(width, 420);
   const height = pad * 2 + rows.length * ROW_HEIGHT;
 
-  r.shape.roundRect(PANEL_X, PANEL_Y, width, height, 16, {
+  r.shape.roundRect(panelX, panelY, width, height, 16, {
     fill: alpha(palette.surface, 0.92), outline: null, width: 0,
   });
 
   rows.forEach((row, index) => {
-    const centerY = PANEL_Y + pad + index * ROW_HEIGHT + ROW_HEIGHT / 2;
+    const centerY = panelY + pad + index * ROW_HEIGHT + ROW_HEIGHT / 2;
     const rowAlpha = row.out ? 0.45 : 1;
     const slot = typeof row.info.slot === 'number' ? row.info.slot : 0;
     const symbol = SLOT_SYMBOLS[slot] || 'circle';
 
     r.ctx.save();
     r.ctx.globalAlpha = rowAlpha;
-    drawSymbol(r.ctx, symbol, PANEL_X + pad + 12, centerY, 18, colorFor(row.info, ctx.mode));
+    drawSymbol(r.ctx, symbol, panelX + pad + 12, centerY, 18, colorFor(row.info, ctx.mode));
     r.ctx.restore();
 
-    const nameX = PANEL_X + pad + 24 + 12;
+    const nameX = panelX + pad + 24 + 12;
     r.text(row.name, nameX, centerY, {
       size: 24, weight: 700, align: 'left', baseline: 'middle',
       color: row.out ? palette.textMuted : (row.isMe ? palette.accent : palette.text),
       alpha: rowAlpha,
     });
-    r.text(row.damageText, PANEL_X + width - pad, centerY, {
+    r.text(row.damageText, panelX + width - pad, centerY, {
       size: 24, weight: 700, align: 'right', baseline: 'middle',
       color: row.out ? palette.textMuted : (row.damage > 100 ? palette.danger : palette.textMuted),
       alpha: rowAlpha,
@@ -109,14 +126,16 @@ function drawTimer(r, timeLeft, time) {
   const left = typeof timeLeft === 'number' && Number.isFinite(timeLeft) ? Math.max(0, timeLeft) : 0;
   const label = formatTime(left);
   const labelWidth = measureText(r, label, { size: 40, weight: 700, font: 'display' });
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
   const width = labelWidth + 56;
-  const x = 960 - width / 2;
-  const y = 22;
+  const x = centreX - width / 2;
+  const y = rect.y + 22;
 
   r.shape.roundRect(x, y, width, TIMER_HEIGHT, 16, {
     fill: alpha(palette.surface, 0.92), outline: null, width: 0,
   });
-  r.text(label, 960, y + TIMER_HEIGHT / 2, {
+  r.text(label, centreX, y + TIMER_HEIGHT / 2, {
     size: 40, weight: 700, font: 'display', align: 'center', baseline: 'middle',
     color: left <= 10 ? palette.danger : palette.text,
   });
@@ -127,10 +146,10 @@ function drawTimer(r, timeLeft, time) {
     const noticeWidth = measureText(r, notice, { size: 24, weight: 800 });
     const noticeW = noticeWidth + 40;
     const pulse = 0.9 + 0.1 * Math.sin(time * 2);
-    r.shape.roundRect(960 - noticeW / 2, y + TIMER_HEIGHT + 10, noticeW, 42, 16, {
+    r.shape.roundRect(centreX - noticeW / 2, y + TIMER_HEIGHT + 10, noticeW, 42, 16, {
       fill: palette.danger, outline: null, width: 0, alpha: pulse,
     });
-    r.text(notice, 960, y + TIMER_HEIGHT + 10 + 21, {
+    r.text(notice, centreX, y + TIMER_HEIGHT + 10 + 21, {
       size: 24, weight: 800, align: 'center', baseline: 'middle', color: palette.ink, alpha: pulse,
     });
   }

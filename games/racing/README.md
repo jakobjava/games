@@ -30,9 +30,12 @@ seconds, then are ranked by how far they got around the track.
 
 ## Tracks
 
-Built from closed centerline splines with a width per point, each about
-4 to 6 screens large. The road edge is followed by a runoff strip inside
-the walls.
+Built from closed centerline splines with a width per point. The road
+edge is followed by a runoff strip inside the walls. The three
+warm-up tracks are about 8 to 9k px long; the three newer tracks are
+about 1.5 to 2 times longer and add crossovers (bridges and a flyover
+drawn as layered roads), chicanes, hairpins, S-bends and risky
+shortcuts.
 
 - Meadow Loop: grass runoff, a warm-up oval with a tight hairpin and
   boost pads on the straights. Shortcut cuts the hairpin on dirt.
@@ -41,6 +44,16 @@ the walls.
   S-bend dip.
 - Ice Rink: a stadium loop where the road itself is ice. Grip is low
   everywhere, so corners slide wide. Snow runoff and a snow shortcut.
+- Magma Canyon: a figure-eight in a lava canyon. The loops cross on a
+  stone bridge, with a chicane on the east side, a hairpin in the west
+  loop and a narrow sand shortcut across that hairpin.
+- City Night GP: a street-circuit figure-eight under lights. Tight
+  street corners, two chicanes, a flyover where the avenues cross, a
+  jump ramp on the east avenue and an alley shortcut across the
+  north-west corner.
+- Frozen Summit: a long ice loop with a hairpin in the east, S-bends
+  on the middle and west legs, a raised crest with a jump on the
+  bottom straight, and a snow shortcut across the hairpin.
 
 ## Controls
 
@@ -58,19 +71,45 @@ Olympiad bonus is +3 per fastest-lap record lap, capped at 20 (see Rules).
 
 ## Bots
 
-Bots follow a precomputed racing line (the centerline leaning into the
-inside of corners) with a lookahead target. They brake for hairpins by
-their corner speed, drift in corners whose bend is large enough and
-release the drift after a difficulty-based time, and hard bots take the
-shortcut. Difficulty sets top speed use, line accuracy (lateral noise),
-corner speed, drift angle and duration, and reaction delay. Stuck bots
-reverse out of walls.
+Bots follow a precomputed racing line per track (`bot-line.js`): the
+offset into each corner is derived from the corner curvature and the
+road width, saturated at the inside edge, spread wide on entry and
+exit by smoothing, then refined once against the line's own curvature.
+A speed profile per difficulty adds braking before corners (backward
+pass from each corner speed) and acceleration out of them, so bots
+brake late but in time. Drifts are planned per corner: the bot times
+the corner from its length and profile speed and picks the boost
+level (1, 2 or 3) that fits, starts at the corner entry and holds the
+drift with pursuit steering (countersteering as the slide develops)
+until the planned release. Bots aim for boost pads near the line,
+overtake a slower kart ahead on the side with room (biased to the
+inside of the next bend), take shortcuts whose estimated time actually
+beats the main road, and recover after bumps and wall hits by slowing
+for the line and rejoining it; stuck bots reverse out of walls.
+Difficulty sets top speed use, corner speed scale, braking, line
+wander, reaction delay and drift ambition.
 
-| Difficulty | Reaction | Top speed use | Line noise | Drift |
+| Difficulty | Reaction | Top speed use | Line wander | Drift |
 |---|---|---|---|---|
-| easy | 0.45 s | 88% | +/-70 px | Late, short drifts in big bends only |
-| normal | 0.27 s | 95% | +/-34 px | Medium bends, medium boost |
-| hard | 0.15 s | 100% | +/-14 px | Early, long drifts for the big boost, takes shortcuts |
+| easy | 0.43 s | 90% | +/-64 px | Level 1 only, late and often skipped, no shortcuts |
+| normal | 0.23 s | 94% | +/-38 px | Up to level 2, good shortcuts only |
+| hard | 0.12 s | 100% | +/-13 px | Up to level 3, timed per corner, takes shortcuts |
+
+Solo best laps (2-lap bench, seed 7) against the scripted perfect line
+(hard settings with zero wander and minimal delay):
+
+| Track | Easy | Normal | Hard | Perfect |
+|---|---|---|---|---|
+| Meadow Loop | 13.62 s | 12.52 s | 11.08 s | 11.08 s |
+| Dune Run | 18.90 s | 15.65 s | 14.10 s | 14.00 s |
+| Ice Rink | 18.78 s | 15.83 s | 13.90 s | 14.28 s |
+| Magma Canyon | 26.38 s | 23.35 s | 21.13 s | 21.37 s |
+| City Night GP | 26.80 s | 23.70 s | 22.57 s | 22.45 s |
+| Frozen Summit | 30.40 s | 24.83 s | 22.68 s | 22.82 s |
+
+Hard is within about 1% of the perfect line on every track (seed
+variance occasionally puts it ahead), normal is roughly 6 to 13%
+slower, and easy is 23 to 35% slower, so easy stays beatable.
 
 ## Implementation notes
 
@@ -81,13 +120,21 @@ reverse out of walls.
   nearest-point and distance-along helpers.
 - `track-query.js`: surfaces, walls (with shortcut corridors),
   checkpoint gates and spawn points over the built track.
-- `tracks/`: the three track definitions and the id lookup. Checkpoint
+- `tracks/`: the six track definitions and the id lookup. Checkpoint
   gates are placed outside shortcut spans so shortcut takers cross them.
+  Definitions may declare `elevated` sections (bridge, flyover and
+  crest fractions) that the renderer draws as layered road; the
+  simulation ignores them.
 - `rules.js`: setup, the tick (physics, wall and kart collisions, pads,
   jumps, gates, laps, the 20 s rule) and the compact view.
 - `results.js`: final ranking, team scores, bonus and highlights.
-- `bot.js`: racing-line following, corner braking, drift timing,
-  shortcut use and stuck recovery.
+- `bot.js`: racing-line following with the speed profile, per-corner
+  drift planning, pad aim, overtaking, shortcut use and bump/stuck
+  recovery.
+- `bot-line.js`: the optimized racing line, pad and shortcut plans,
+  cached per track outside the state.
+- `bot-plan.js`: per-difficulty speed profiles and next-corner
+  detection for drift planning.
 - `render.js`: placeholder drawing (track ribbon, karts, follow camera,
   position and lap HUD, boost meter, minimap) until the full look lands.
 - The view carries `trackId`, laps, time left, live positions in

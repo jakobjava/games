@@ -139,7 +139,6 @@ export const games = [
         ]
       }
     ],
-    hidden: true,
     load: () => import('./blaster/game.js'),
     thumb: () => import('./blaster/thumb.js'),
   },
@@ -184,6 +183,18 @@ export const games = [
           {
             value: 'ice-rink',
             label: 'Ice Rink'
+          },
+          {
+            value: 'magma-canyon',
+            label: 'Magma Canyon'
+          },
+          {
+            value: 'city-night',
+            label: 'City Night GP'
+          },
+          {
+            value: 'frozen-summit',
+            label: 'Frozen Summit'
           }
         ]
       },

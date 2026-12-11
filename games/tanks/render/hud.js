@@ -16,6 +16,20 @@ const PANEL_PAD = 12;
 const ROW_HEIGHT = 26;
 
 /**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: 1920, h: 1080 };
+}
+
+/**
  * Measure text with the renderer's text helper, tolerating fakes.
  * @param {object} r - The renderer drawing kit.
  * @param {string} text - The text to measure.
@@ -111,6 +125,9 @@ function scoreRows(view, ctx) {
  * @returns {void}
  */
 function drawScorePanel(r, view, ctx) {
+  const rect = visibleRect(r);
+  const panelX = rect.x + PANEL_X;
+  const panelY = rect.y + PANEL_Y;
   const rows = scoreRows(view, ctx);
   if (rows.length === 0) {
     return;
@@ -125,27 +142,27 @@ function drawScorePanel(r, view, ctx) {
   const width = PANEL_PAD * 2 + columns * columnWidth + (columns - 1) * columnGap;
   const height = PANEL_PAD * 2 + headerHeight + rowsPerColumn * ROW_HEIGHT;
 
-  r.shape.roundRect(PANEL_X, PANEL_Y, width, height, 16, {
+  r.shape.roundRect(panelX, panelY, width, height, 16, {
     fill: alpha(palette.surface, 0.92), outline: null, width: 0,
   });
-  r.text(header, PANEL_X + PANEL_PAD, PANEL_Y + PANEL_PAD + 4, {
+  r.text(header, panelX + PANEL_PAD, panelY + PANEL_PAD + 4, {
     size: 20, weight: 800, align: 'left', baseline: 'top',
     color: palette.textMuted,
   });
 
   if (columns > 1) {
-    const dividerX = PANEL_X + PANEL_PAD + columnWidth + columnGap / 2;
+    const dividerX = panelX + PANEL_PAD + columnWidth + columnGap / 2;
     r.shape.line([
-      { x: dividerX, y: PANEL_Y + PANEL_PAD + headerHeight - 4 },
-      { x: dividerX, y: PANEL_Y + height - PANEL_PAD + 4 },
+      { x: dividerX, y: panelY + PANEL_PAD + headerHeight - 4 },
+      { x: dividerX, y: panelY + height - PANEL_PAD + 4 },
     ], { outline: alpha(palette.text, 0.18), width: 2 });
   }
 
   rows.forEach((row, index) => {
     const column = Math.floor(index / rowsPerColumn);
     const rowInColumn = index % rowsPerColumn;
-    const rowX = PANEL_X + PANEL_PAD + column * (columnWidth + columnGap);
-    const centerY = PANEL_Y + PANEL_PAD + headerHeight + rowInColumn * ROW_HEIGHT + ROW_HEIGHT / 2;
+    const rowX = panelX + PANEL_PAD + column * (columnWidth + columnGap);
+    const centerY = panelY + PANEL_PAD + headerHeight + rowInColumn * ROW_HEIGHT + ROW_HEIGHT / 2;
     const rowAlpha = row.out ? 0.5 : 1;
 
     r.ctx.save();
@@ -188,19 +205,21 @@ function drawRoundPill(r, view) {
     : `First to 3 · ${formatTime(timeLeft)}`;
   const mainWidth = measureText(r, main, { size: 38, weight: 700, font: 'display' });
   const subWidth = measureText(r, sub, { size: 22, weight: 700 });
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
   const width = Math.max(mainWidth, subWidth) + 56;
   const height = 78;
-  const x = 960 - width / 2;
-  const y = 16;
+  const x = centreX - width / 2;
+  const y = rect.y + 16;
 
   r.shape.roundRect(x, y, width, height, 16, {
     fill: alpha(palette.surface, 0.92), outline: null, width: 0,
   });
-  r.text(main, 960, y + 30, {
+  r.text(main, centreX, y + 30, {
     size: 38, weight: 700, font: 'display', align: 'center', baseline: 'middle',
     color: palette.text,
   });
-  r.text(sub, 960, y + 60, {
+  r.text(sub, centreX, y + 60, {
     size: 22, weight: 700, align: 'center', baseline: 'middle',
     color: !between && timeLeft <= 10 ? palette.danger : palette.textMuted,
   });
@@ -224,10 +243,12 @@ function drawLocalStatus(r, view, ctx) {
   }
   const info = (ctx.players || []).find((player) => player.id === ctx.myId);
   const color = info ? colorFor(info, ctx.mode) : palette.accent;
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
   const width = 430;
   const height = 52;
-  const x = 960 - width / 2;
-  const y = 1080 - height - 12;
+  const x = centreX - width / 2;
+  const y = rect.y + rect.h - height - 12;
 
   r.shape.roundRect(x, y, width, height, 16, {
     fill: alpha(palette.surface, 0.92), outline: null, width: 0,
@@ -239,7 +260,7 @@ function drawLocalStatus(r, view, ctx) {
   });
 
   if (mine.out) {
-    r.text('Knocked out', 960, centerY, {
+    r.text('Knocked out', centreX, centerY, {
       size: 24, weight: 800, align: 'center', baseline: 'middle',
       color: palette.danger,
     });
@@ -312,6 +333,9 @@ function winnerLine(view, ctx) {
  * @returns {void}
  */
 export function drawAnnouncements(r, view, ctx) {
+  const rect = visibleRect(r);
+  const centreX = rect.x + rect.w / 2;
+  const centreY = rect.y + rect.h / 2;
   const time = ctx && typeof ctx.time === 'number' ? ctx.time : 0;
   if (view && view.phase === 'between') {
     const timeLeft = typeof view.timeLeft === 'number' ? view.timeLeft : BETWEEN_SECONDS;
@@ -328,16 +352,16 @@ export function drawAnnouncements(r, view, ctx) {
     const lineWidth = measureText(r, line, { size: 28, weight: 700 });
     const width = Math.max(headingWidth, lineWidth) + 72;
     const height = 128;
-    const x = 960 - width / 2;
-    const y = 452;
+    const x = centreX - width / 2;
+    const y = centreY - 88;
     r.shape.roundRect(x, y, width, height, 16, {
       fill: alpha(palette.surface, 0.9 * bannerAlpha), outline: null, width: 0,
     });
-    r.text(heading, 960, y + 42, {
+    r.text(heading, centreX, y + 42, {
       size: 44, weight: 700, font: 'display', align: 'center', baseline: 'middle',
       color: palette.text, alpha: bannerAlpha,
     });
-    r.text(line, 960, y + 86, {
+    r.text(line, centreX, y + 86, {
       size: 28, weight: 700, align: 'center', baseline: 'middle',
       color: palette.accent, alpha: bannerAlpha,
     });
@@ -349,7 +373,7 @@ export function drawAnnouncements(r, view, ctx) {
     return;
   }
   const fade = clamp((0.9 - announcement.age) / 0.35, 0, 1);
-  r.text(`Round ${announcement.round}`, 960, 330, {
+  r.text(`Round ${announcement.round}`, centreX, centreY - 210, {
     size: 56, weight: 700, font: 'display', align: 'center', baseline: 'middle',
     color: palette.text,
     outline: { color: palette.ink, width: 7 },

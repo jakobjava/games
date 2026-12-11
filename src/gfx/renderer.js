@@ -18,6 +18,9 @@ const LOGICAL_HEIGHT = 1080;
 
 /**
  * Create a renderer that maps the 1920x1080 logical canvas onto a canvas element.
+ * The canvas fills its window: the safe area is scaled to fit and centred,
+ * and `r.view` is the visible logical rectangle, which extends past the
+ * safe area on wider or taller windows.
  * @param {HTMLCanvasElement} canvas - The canvas to draw on.
  * @returns {object} The renderer object.
  */
@@ -31,6 +34,9 @@ export function createRenderer(canvas) {
   let logicalScale = 1;
   let logicalOffsetX = 0;
   let logicalOffsetY = 0;
+  // The visible logical rectangle: the 1920x1080 safe area scaled to fit
+  // and centred, extended past its edges on wider or taller windows.
+  const viewRect = { x: 0, y: 0, w: LOGICAL_WIDTH, h: LOGICAL_HEIGHT };
 
   /**
    * Size the canvas backing store to the canvas CSS size times the pixel ratio.
@@ -57,6 +63,27 @@ export function createRenderer(canvas) {
     if (canvas.height !== targetHeight) {
       canvas.height = targetHeight;
     }
+    updateViewRect();
+  }
+
+  /**
+   * Recompute the logical transform and the visible logical rectangle
+   * from the backing store size. The safe area is scaled to fit
+   * (contain) and centred, so nothing drawn inside it is ever cut off
+   * and the view extends past it on wider or taller windows.
+   * @returns {void}
+   */
+  function updateViewRect() {
+    logicalScale = Math.min(canvas.width / LOGICAL_WIDTH, canvas.height / LOGICAL_HEIGHT);
+    if (!(logicalScale > 0)) {
+      logicalScale = 1;
+    }
+    logicalOffsetX = (canvas.width - LOGICAL_WIDTH * logicalScale) / 2;
+    logicalOffsetY = (canvas.height - LOGICAL_HEIGHT * logicalScale) / 2;
+    viewRect.x = -logicalOffsetX / logicalScale;
+    viewRect.y = -logicalOffsetY / logicalScale;
+    viewRect.w = canvas.width / logicalScale;
+    viewRect.h = canvas.height / logicalScale;
   }
 
   /**
@@ -156,15 +183,13 @@ export function createRenderer(canvas) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = palette.void;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    logicalScale = Math.min(canvas.width / LOGICAL_WIDTH, canvas.height / LOGICAL_HEIGHT);
-    logicalOffsetX = (canvas.width - LOGICAL_WIDTH * logicalScale) / 2;
-    logicalOffsetY = (canvas.height - LOGICAL_HEIGHT * logicalScale) / 2;
+    updateViewRect();
     ctx.setTransform(logicalScale, 0, 0, logicalScale, logicalOffsetX, logicalOffsetY);
-    ctx.beginPath();
-    ctx.rect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-    ctx.clip();
     ctx.fillStyle = palette.night;
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.fillRect(viewRect.x, viewRect.y, viewRect.w, viewRect.h);
+    if (typeof camera.setViewSize === 'function') {
+      camera.setViewSize(viewRect.w, viewRect.h);
+    }
     camera.apply(ctx);
   }
 
@@ -178,8 +203,10 @@ export function createRenderer(canvas) {
 
   /**
    * Run a callback in screen space: the logical transform from begin, without
-   * the camera transform. The camera transform is restored afterwards.
-   * @param {Function} fn - The callback to run.
+   * the camera transform. The camera transform is restored afterwards. The
+   * callback receives the visible logical rectangle (`r.view`) so HUD code
+   * can anchor to the edges of the actual window.
+   * @param {Function} fn - The callback to run, called with the view rectangle.
    * @returns {void}
    */
   function screenSpace(fn) {
@@ -189,7 +216,7 @@ export function createRenderer(canvas) {
     ctx.save();
     ctx.setTransform(logicalScale, 0, 0, logicalScale, logicalOffsetX, logicalOffsetY);
     try {
-      fn();
+      fn(viewRect);
     } finally {
       ctx.restore();
     }
@@ -254,6 +281,7 @@ export function createRenderer(canvas) {
     ctx,
     width: LOGICAL_WIDTH,
     height: LOGICAL_HEIGHT,
+    view: viewRect,
     palette,
     shade,
     tint,
