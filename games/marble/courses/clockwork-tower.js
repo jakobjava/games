@@ -72,7 +72,7 @@ export function buildClockworkTower() {
   b.shortcutBegin({ side: -1, offset: 3.1, up: 1.1, width: 2 });
   b.flat(34, { width: 9, token: 'stone' });
   b.shortcutEnd();
-  b.prop('conveyor', { ds: -17, w: 28, d: 8, speed: 2.8, angleOffset: Math.PI / 2 });
+  b.prop('conveyor', { ds: -17, w: 8, d: 10, speed: 2.6, angleOffset: Math.PI / 2 });
   b.flat(8, { width: 9, token: 'stone' });
   b.checkpoint();
 

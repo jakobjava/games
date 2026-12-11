@@ -44,7 +44,7 @@ export function buildSkyRails() {
   // Section 3: hairpin 2 (right), traverse: sidewind conveyor descent.
   b.seg(22, { curve: -2.62, dy: -5, width: 8, bank: -0.18, token: 'ice' });
   b.ramp(30, -7, { width: 7.5, token: 'stone' });
-  b.prop('conveyor', { ds: -15, w: 26, d: 7, speed: 3.4, angleOffset: Math.PI / 2 });
+  b.prop('conveyor', { ds: -15, w: 7, d: 10, speed: 3.0, angleOffset: Math.PI / 2 });
   b.flat(10, { width: 8, token: 'ice' });
   b.checkpoint();
 

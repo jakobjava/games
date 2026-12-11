@@ -12,6 +12,7 @@ import { querySupport, nearestTrackPoint, profileHeight } from '../games/marble/
 import { platformSupport, moverCenterAt } from '../games/marble/elements.js';
 import { respawnPoint } from '../games/marble/race.js';
 import { createChaseState, chasePose, screenFadeFactor } from '../games/marble/render/camera.js';
+import { computeDecorSpots, distToSegment } from '../games/marble/render/decor.js';
 
 const DT = 1 / 60;
 
@@ -749,6 +750,26 @@ test('a marble between camera and local marble fades, even below the sight line'
   assert.equal(screenFadeFactor(local, { x: 0.9, y: 0.5 }, 3, 8), 1);
   // Behind or level with the local marble: no fade.
   assert.equal(screenFadeFactor(local, { x: 0, y: 0.5 }, 8.5, 8), 1);
+});
+
+test('scenery keeps out of the chase camera corridor on every course', () => {
+  for (const course of COURSES) {
+    const spots = computeDecorSpots(course);
+    assert.ok(spots.length >= 15, `${course.id} scenery spots ${spots.length}`);
+    // Sample the chase camera along the whole course (behind the marble,
+    // raised) and assert no scenery piece intersects the camera-to-marble
+    // segment on any leg, including folded switchback legs.
+    for (let i = 0; i < course.samples.length; i += 3) {
+      const s = course.samples[i];
+      const subject = { x: s.x, y: s.y + RADIUS + 0.5, z: s.z };
+      const cam = { x: s.x - s.hx * 9, y: subject.y + 4, z: s.z - s.hz * 9 };
+      for (const spot of spots) {
+        const d = distToSegment(cam, subject, spot);
+        assert.ok(d > spot.radius,
+          `${course.id} ${spot.kind} at sample ${i} blocks camera: ${d.toFixed(1)} <= ${spot.radius}`);
+      }
+    }
+  }
 });
 
 test('hard bots finish every course and no bot gets stuck anywhere', () => {

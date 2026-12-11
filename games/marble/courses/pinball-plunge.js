@@ -56,7 +56,7 @@ export function buildPinballPlunge() {
   // Section 4: hairpin 3 (left), traverse: conveyor lane, hop, ice drop.
   b.seg(22, { curve: 2.62, dy: -5, width: 9.5, bank: 0.2, token: 'sand' });
   b.flat(26, { width: 9.5, token: 'sand' });
-  b.prop('conveyor', { ds: -13, w: 22, d: 8, speed: 2.4, angleOffset: -Math.PI / 2 });
+  b.prop('conveyor', { ds: -13, w: 8, d: 10, speed: 2.2, angleOffset: -Math.PI / 2 });
   b.gap(3.4, { dy: -2 });
   b.ramp(20, -8, { width: 9.5, token: 'ice' });
   b.prop('ice', { ds: -10, w: 14, d: 8, grip: 0.35 });

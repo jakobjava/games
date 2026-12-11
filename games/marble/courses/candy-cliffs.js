@@ -68,7 +68,7 @@ export function buildCandyCliffs() {
   // Section 6: hairpin 3 (left), traverse 4: sidewind conveyor, ferry.
   b.seg(22, { curve: 2.62, dy: -5, width: 9, bank: 0.2, token: 'sand' });
   b.flat(30, { width: 9.5, token: 'grass' });
-  b.prop('conveyor', { ds: -15, w: 26, d: 8.5, speed: 2.6, angleOffset: Math.PI / 2 });
+  b.prop('conveyor', { ds: -15, w: 9, d: 10, speed: 2.4, angleOffset: Math.PI / 2 });
   b.gap(9, { dy: 0 });
   b.movingBlock({ ds: -9, w: 6, d: 5, h: 0.9, period: 6.5, toDs: 9 });
   b.flat(12, { width: 9.5, token: 'sand' });

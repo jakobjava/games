@@ -200,7 +200,6 @@ function updateScene(view, ctx, dt) {
   ensureCourse(view.course || 'candy-cliffs');
   syncMarbles(ctx);
   const simTime = typeof view.time === 'number' ? view.time : rig.time;
-  if (rig.courseRecord) rig.courseRecord.update(simTime, view.props, dt);
   rig.effects.update(dt);
 
   const marbles = view.marbles || [];
@@ -211,6 +210,12 @@ function updateScene(view, ctx, dt) {
 
   const fadeFocus = local || ranked[0] || null;
   const fadeFocusPos = fadeFocus ? subjectPosition(fadeFocus, rig.courseData) : null;
+  if (rig.courseRecord) {
+    rig.courseRecord.update(simTime, view.props, dt, {
+      camPos: { x: cameraPos.x, y: cameraPos.y, z: cameraPos.z },
+      localPos: fadeFocusPos,
+    });
+  }
   for (const entry of marbles) {
     const record = rig.marbles.get(entry.id);
     if (!record) continue;

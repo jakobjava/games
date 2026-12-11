@@ -6,7 +6,7 @@ import { createProps3d } from '../../../src/gfx3d/props/index.js';
 import { applyPropsView, propsView } from '../../../src/props/index.js';
 import { profileHeight } from '../track.js';
 import { seesawAngleAt } from '../elements.js';
-import { addSkyDecor } from './decor.js';
+import { addSkyDecor, distToSegment } from './decor.js';
 
 // Course meshes from the ribbon samples: one textured ribbon per track
 // (shortcut beams included) with coloured edge trim and a skirt, support
@@ -396,6 +396,7 @@ export function buildCourse(three, course) {
   }
 
   const decor = addSkyDecor(three, course, { group, track, unitBox, cylinder, sphere });
+  const scenery = decor.scenery || [];
   const clouds = decor.clouds;
   const pennants = decor.pennants;
   const flagHolders = decor.flagHolders;
@@ -407,7 +408,7 @@ export function buildCourse(three, course) {
    * @param {number} [dt] - Frame time in seconds.
    * @returns {void}
    */
-  function update(time, propsRows, dt) {
+  function update(time, propsRows, dt, viewInfo) {
     let live = course.propsTemplate;
     if (propsRows) live = applyPropsView(propsFull, propsRows);
     propsKit.update(live, time, dt || 1 / 60);
@@ -422,6 +423,21 @@ export function buildCourse(three, course) {
     }
     for (const cloud of clouds) {
       cloud.group.position.x = cloud.baseX + Math.sin(time * 0.07 + cloud.phase) * 3;
+    }
+    // Fade any scenery that still crosses the camera-to-marble line, so
+    // nothing decorative ever blocks the view of the local marble.
+    if (viewInfo && viewInfo.camPos && viewInfo.localPos) {
+      for (const item of scenery) {
+        const centre = item.group.position;
+        const dist = distToSegment(viewInfo.camPos, viewInfo.localPos, centre);
+        const inner = item.radius * 0.85;
+        const outer = item.radius * 1.9 + 2;
+        let frac = Math.max(0, Math.min(1, (dist - inner) / Math.max(0.1, outer - inner)));
+        frac = frac * frac * (3 - 2 * frac);
+        const opacity = 0.12 + 0.88 * frac;
+        item.group.visible = opacity > 0.05;
+        for (const material of item.materials) material.opacity = opacity;
+      }
     }
     for (const pennant of pennants) {
       pennant.mesh.rotation.x = Math.sin(time * 2.2 + pennant.phase) * 0.22;
