@@ -105,6 +105,16 @@ and zero movement.
 }
 ```
 
+## Space per player
+
+Arenas grow with the number of participants, so 2 players never feel lost and 8 never
+feel cramped. A game picks its arena size (or layout variant) in `setup` from the
+participant count: roughly constant area per player, with a sensible minimum for 2
+players. Fixed-camera games zoom the camera to fit the arena (the safe area still
+shows everything; avatars and text never shrink below readable sizes: when an arena
+would get too large to fit, the game uses a follow camera or a larger layout with a
+minimap instead of shrinking players). Bots, props and spawns scale with it.
+
 ## Local judgment (rhythm games)
 
 Timing games where a few milliseconds matter cannot be judged by the host, because
