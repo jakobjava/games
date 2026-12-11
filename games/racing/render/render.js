@@ -7,11 +7,12 @@ import { drawSkids, resetKartMemory, updateSkids } from './skids.js';
 import { drawHud, resetHudMemory } from './hud.js';
 import { drawMinimap } from './minimap.js';
 import {
-  advanceEffectClock, clearBanner, noteLocalKart, noteLocalProgress, resetSoundMemory,
+  advanceEffectClock, clearBanner, noteLocalKart, noteLocalProgress, noteViewRect,
+  resetSoundMemory,
 } from './effects.js';
 import { drawTrackTiles } from './track-cache.js';
 import { cameraViewRect, getTrackExtras, themeForTrack } from './track.js';
-import { drawTrackDynamics } from './pads.js';
+import { drawItemBoxes, drawOilsAndShells, drawTrackDynamics } from './pads.js';
 import { drawElevated } from './track-paint.js';
 import { drawRaceProps, trackPropsForView } from './props-draw.js';
 import { updateEngineHum } from './engine-sound.js';
@@ -64,6 +65,7 @@ export function renderRace(r, view, ctx) {
   }
 
   const viewRect = cameraViewRect(r, track, 280);
+  noteViewRect(viewRect);
   // Tiles cover only the track bounds; paint the theme ground over the
   // whole visible world first so a wider or taller window (which shows
   // past the bounds at the edges) still looks like the scene.
@@ -81,6 +83,8 @@ export function renderRace(r, view, ctx) {
   const raceProps = trackPropsForView(track, view.props);
   drawRaceProps(r, raceProps, viewRect, now, 0, false);
   drawTrackDynamics(r, extras, viewRect, now, 0);
+  drawItemBoxes(r, track, view, viewRect, now, 0);
+  drawOilsAndShells(r, view, viewRect, now);
   updateSkids(view, now);
   drawSkids(r, now, 0);
   drawKarts(r, view, ctx, now, 0);
@@ -91,6 +95,7 @@ export function renderRace(r, view, ctx) {
   drawRaceProps(r, raceProps, viewRect, now, 1, false);
   drawSkids(r, now, 1);
   drawTrackDynamics(r, extras, viewRect, now, 1);
+  drawItemBoxes(r, track, view, viewRect, now, 1);
   drawKarts(r, view, ctx, now, 1);
   drawRaceProps(r, raceProps, viewRect, now, 1, true);
   drawUnderBridgeSilhouette(r, view, ctx, extras, now);

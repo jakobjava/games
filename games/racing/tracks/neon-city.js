@@ -34,6 +34,7 @@ export const neonCityTrack = {
       "span": 1150
     }
   ],
+  "itemBoxes": [0.1, 0.32, 0.55, 0.78],
   "points": [
     {
       "x": 4404,
@@ -196,6 +197,7 @@ export const neonCityTrack = {
   "shortcuts": [
     {
       "id": "alley-cut",
+      "boostGate": true,
       "w": 70,
       "runoff": 40,
       "surface": "dirt",
