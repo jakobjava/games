@@ -16,6 +16,8 @@ import { gateIsPassable } from '../src/props/index.js';
 import { createRng } from '../src/engine/rng.js';
 import { palette } from '../src/gfx/palette.js';
 import { handleBlasterEvent } from '../games/blaster/render/events.js';
+import { drawBlasterFinale } from '../games/blaster/render/finale.js';
+import { createHudState } from '../games/blaster/render/hud.js';
 import { processGameEvents } from '../src/scenes/match-helpers.js';
 
 const DT = 1 / 60;
@@ -720,6 +722,136 @@ test('a moving platform carries a standing player', () => {
   assert.ok(player.grounded, 'still standing on the ferry');
   assert.ok(Math.abs(player.pos.x - startX) > 3, `carried to x=${player.pos.x}`);
   assert.ok(Math.abs(player.pos.y - (ferry.y + ferry.h)) < 0.2);
+});
+
+test('reaching the score limit starts a finale with a kill cam, then the reveal', () => {
+  const sim = makeSim();
+  const shooter = place(sim, 0, { x: 0, y: 0, z: -10 });
+  const victim = place(sim, 1, { x: 0, y: 0, z: -20 });
+  settle(sim);
+  victim.hp = 12;
+  const eye = { x: shooter.pos.x, y: shooter.pos.y + 1.55, z: shooter.pos.z };
+  const look = lookAt(eye, { x: 0, y: 0.9, z: -20 });
+  runTicks(sim, 1, () => ({
+    p1: makeInput({ primary: true, look }),
+    p2: makeInput({}),
+  }));
+  assert.equal(victim.alive, false);
+  assert.equal(shooter.kos, 1);
+  shooter.kos = sim.state.scoreLimit;
+  runTicks(sim, 1, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.ok(sim.state.finale, 'finale started');
+  assert.equal(sim.state.finale.phase, 'killcam');
+  assert.equal(sim.state.finale.variant, 'knockout');
+  assert.equal(sim.state.finale.ko.victimId, 'p2');
+  assert.equal(sim.state.finale.ko.attackerId, 'p1');
+  assert.equal(sim.isOver(), false);
+  assert.equal(sim.view().finale.phase, 'killcam');
+
+  // Inputs are ignored during the finale: no walking, no shooting,
+  // and the dead stay dead instead of respawning.
+  const beforeX = shooter.pos.x;
+  const beforeZ = shooter.pos.z;
+  runTicks(sim, 200, () => ({
+    p1: makeInput({ move: { x: 0, y: -1 }, primary: true, look: { yaw: 3, pitch: 0 } }),
+    p2: makeInput({}),
+  }));
+  assert.ok(Math.hypot(shooter.pos.x - beforeX, shooter.pos.z - beforeZ) < 0.01);
+  assert.equal(victim.alive, false);
+  assert.equal(sim.view().finale.phase, 'reveal');
+  assert.deepEqual(sim.view().finale.ranking, [['p1'], ['p2']]);
+  assert.equal(sim.isOver(), false);
+
+  runTicks(sim, 60 * 6, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.equal(sim.isOver(), true);
+  assert.deepEqual(sim.results().ranking[0], ['p1']);
+});
+
+test('time up starts the finale with the Time banner variant', () => {
+  const sim = makeSim();
+  sim.state.timeLimit = 0.5;
+  runTicks(sim, 40, () => ({
+    p1: makeInput({}),
+    p2: makeInput({}),
+  }));
+  assert.ok(sim.state.finale, 'finale started');
+  assert.equal(sim.state.finale.phase, 'killcam');
+  assert.equal(sim.state.finale.variant, 'time');
+  assert.equal(sim.view().finale.variant, 'time');
+  assert.equal(sim.isOver(), false);
+});
+
+test('the finale overlay draws the banner, caption and winner reveal', () => {
+  const texts = [];
+  const fakeCtx = {
+    save() {},
+    restore() {},
+    translate() {},
+    scale() {},
+    rotate() {},
+    fillRect() {},
+  };
+  const r = {
+    width: 1920,
+    height: 1080,
+    view: { x: 0, y: 0, w: 1920, h: 1080 },
+    palette,
+    shape: {
+      roundRect() {},
+      circle() {},
+      line() {},
+      rect() {},
+      polygon() {},
+    },
+    text(str) {
+      texts.push(String(str));
+    },
+    avatar() {},
+    shadow() {},
+    ctx: fakeCtx,
+  };
+  r.text.measure = (str) => String(str).length * 30;
+  const ctx = {
+    myId: 'p1',
+    mode: 'ffa',
+    teams: [],
+    players: [
+      { id: 'p1', name: 'Maya', slot: 0, team: null },
+      { id: 'p2', name: 'Leo', slot: 1, team: null },
+    ],
+  };
+  const hud = createHudState();
+  const base = {
+    scores: { p1: 7, p2: 3 },
+    finale: {
+      phase: 'killcam',
+      t: 0.5,
+      start: 100,
+      variant: 'knockout',
+      ko: {
+        victim: 'p2', attacker: 'p1', weapon: 'zapper', head: false, x: 0, y: 0, z: -20,
+      },
+      ranking: null,
+      teamRanking: null,
+    },
+  };
+  drawBlasterFinale(r, base, ctx, hud);
+  assert.ok(texts.includes('Knockout!'), 'banner shown');
+  assert.ok(texts.some((text) => text.includes('Maya popped Leo')), 'kill caption shown');
+  const reveal = {
+    ...base,
+    finale: { ...base.finale, phase: 'reveal', t: 3.2, ranking: [['p1'], ['p2']] },
+  };
+  drawBlasterFinale(r, reveal, ctx, hud);
+  assert.ok(texts.includes('Maya'), 'winner name shown');
+  assert.ok(texts.includes('Winner'), 'winner banner shown');
+  assert.ok(texts.includes('7'), 'winner count-up shown');
 });
 
 test('the dead pick a loadout with A/D and it locks in on respawn', () => {

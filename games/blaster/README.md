@@ -34,6 +34,13 @@ Be the first to reach the knockout target:
 - In teams there is no friendly damage; shots pass teammates by.
 - Ranking is by knockouts, ties broken by fewer deaths. Teams rank by team
   knockouts, then fewer team deaths.
+- Ending: the round never just stops. At the score limit or time up the
+  game plays its own finale (7 seconds, inputs ignored): a "Knockout!"
+  or "Time!" banner over a slowed kill cam replaying the last knockout
+  (from the shooter's view when that is you, otherwise from behind the
+  shooter), while the world settles; then the scoreboard reveals from
+  last place to first with knockout count-ups, and the winner (or
+  winning team) takes the spotlight with confetti.
 - Olympiad bonus is +2 per knockout, capped at 20.
 
 ## Movement
@@ -205,7 +212,8 @@ health rings, and wall signs. Players stay saturated and readable on top.
   recovery, barrel shooting, overcharge contests and firing.
 - `render/`: the 3D arena (merged patterned blocks, library props,
   decals, avatars, viewmodel and effects, with prop-event effects in
-  `prop-events.js`) plus the HUD.
+  `prop-events.js` and the finale overlay/camera in `finale.js` using
+  the shared kit in `src/gfx/finale.js`) plus the HUD.
 - The view is flat numeric player fields (positions to 2 decimals, angles
   to 3 decimals) so snapshot interpolation works per field; sparse fields
   (reload, charge, recoil, loadout while dead, overcharge) only appear

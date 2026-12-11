@@ -45,6 +45,12 @@ export function botInput(state, playerId, ctx) {
   if (!me) {
     return { move: { x: 0, y: 0 } };
   }
+  if (state.finale) {
+    return {
+      move: { x: 0, y: 0 },
+      look: { yaw: me.yaw || 0, pitch: me.pitch || 0 },
+    };
+  }
   const info = (ctx.players || []).find((player) => player.id === playerId);
   const difficulty = info && info.difficulty ? info.difficulty : 'normal';
   const settings = settingsFor(difficulty);

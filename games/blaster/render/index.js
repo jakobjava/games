@@ -14,6 +14,8 @@ import { createHudState, drawHud } from './hud.js';
 import { drawRespawn } from './respawn.js';
 import { handleBlasterEvent, colorOfPlayer, playFootstepAt } from './events.js';
 import { disposeBlasterGeometries } from './blaster.js';
+import { drawBlasterFinale, placeFinaleCamera } from './finale.js';
+import { finaleExpression } from '../../../src/gfx/finale.js';
 
 
 let rig = null;
@@ -62,6 +64,7 @@ function createRig(r3d) {
     world: null,
     avatars: new Map(),
     propById: new Map(),
+    killcamKey: null,
     placedPads: [],
     placedPadData: null,
     lastPlayers: new Map(),
@@ -287,6 +290,26 @@ function updateScene(view, ctx, r, dt) {
   const meInfo = ctx.myId ? infos[ctx.myId] : null;
   const me = ctx.myId ? players.find((player) => player.id === ctx.myId) || null : null;
 
+  // Finale reactions: places from the frozen ranking while revealing.
+  const fin = view.finale || null;
+  const placeById = new Map();
+  if (fin && fin.phase === 'reveal') {
+    const groups = (ctx.mode === 'teams' && fin.teamRanking && fin.teamRanking.length > 0
+      ? fin.teamRanking
+      : (fin.ranking || []));
+    let place = 1;
+    for (const group of groups) {
+      const ids = Array.isArray(group) ? group : [group];
+      let memberIds = ids;
+      if (ctx.mode === 'teams') {
+        const team = (ctx.teams || []).find((entry) => String(entry.id) === String(ids[0]));
+        if (team) memberIds = team.members || ids;
+      }
+      for (const id of memberIds) placeById.set(String(id), place);
+      place += ids.length;
+    }
+  }
+
   for (const entry of players) {
     // Footsteps for nearby enemies: accumulate ground distance travelled
     // since the last pose and patter every stride or so (distance, pan and
@@ -324,14 +347,22 @@ function updateScene(view, ctx, r, dt) {
       time: rig.time,
       dt,
       mode: ctx.mode || 'ffa',
-      isLocal: entry.id === ctx.myId,
+      // During the reveal the camera orbits in third person, so the
+      // local player is drawn like everyone else (with their reaction).
+      isLocal: entry.id === ctx.myId && !(fin && fin.phase === 'reveal'),
       isTeammate,
+      expression: placeById.has(String(entry.id))
+        ? finaleExpression(placeById.get(String(entry.id)))
+        : undefined,
     }, groundY);
   }
 
   const camera = rig.camera;
   let wantedFov = 55;
-  if (me && me.alive) {
+  const finaleCam = placeFinaleCamera(rig, view, ctx, players, r) !== null;
+  if (finaleCam) {
+    // Camera already placed by the finale branch above.
+  } else if (me && me.alive) {
     wantedFov = me.zoom ? 35 : 70;
     const eyeHeight = (me.crouch ? CROUCH_HEIGHT : PLAYER_HEIGHT) - 0.25;
     let offsetX = 0;
@@ -374,7 +405,7 @@ function updateScene(view, ctx, r, dt) {
   rig.shake *= Math.exp(-dt * 6);
 
   const localColor = colorOfPlayer(ctx, ctx.myId, r);
-  rig.viewmodel.update(me && me.alive ? me : null, dt, localColor);
+  rig.viewmodel.update(!finaleCam && me && me.alive ? me : null, dt, localColor);
   if (me && me.alive && rig.viewmodel.getMuzzleWorld(rig.muzzleVector)) {
     rig.hasMuzzle = true;
   }
@@ -394,20 +425,26 @@ export function renderBlaster(r, view, ctx) {
     return;
   }
   const dt = clamp(typeof ctx.dt === 'number' && ctx.dt > 0 ? ctx.dt : 1 / 60, 0, 0.05);
+  const fin = view.finale || null;
+  // The kill cam replays in slow motion: avatar and effect clocks run
+  // at a fraction of real time while it plays.
+  const timeScale = fin && fin.phase === 'killcam' ? 0.35 : 1;
   let me = null;
   if (r.r3d) {
     if (!rig || rig.scene !== r.r3d.scene) {
       setupBlaster3d(r.r3d, ctx);
     }
-    rig.time += dt;
-    me = updateScene(view, ctx, r, dt);
+    rig.time += dt * timeScale;
+    me = updateScene(view, ctx, r, dt * timeScale);
   } else {
     me = ctx.myId
       ? (view.players || []).find((player) => player.id === ctx.myId) || null
       : null;
   }
 
-  if (me && !me.alive) {
+  if (fin && fin.phase !== 'done') {
+    drawBlasterFinale(r, view, ctx, hudState);
+  } else if (me && !me.alive) {
     drawRespawn(r, me, colorOfPlayer(ctx, ctx.myId, r), hudState.eliminated);
   } else {
     drawHud(r, view, ctx, hudState, dt);

@@ -135,6 +135,10 @@ export const games = [
           {
             value: 'frost-yard',
             label: 'Frost Yard'
+          },
+          {
+            value: 'pocket-yard',
+            label: 'Pocket Yard (2-4 players)'
           }
         ]
       }
