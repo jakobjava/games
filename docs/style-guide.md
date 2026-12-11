@@ -3,6 +3,22 @@
 Colorful, playful, funny and consistent. Every game should look like it comes from
 the same studio. Consistency beats cleverness: when unsure, reuse what exists.
 
+## Readability first
+
+Games must be easy to read at a glance, even in 8-player chaos. Everything on screen
+has to earn its place.
+
+- Show only what helps a player decide what to do. Leave out the rest, or show it
+  only when it matters (for example health bars only when damaged).
+- No name tags in fast action games. Players are told apart by color and symbol;
+  names appear in the HUD lists, the feed and the results.
+- **Your own character is always easy to find**: every game marks the local player
+  with the same "you" marker (an `accent` ring on the ground under the avatar plus a
+  small `accent` chevron above it), drawn by the shared `r.youMarker(x, y, opts)`.
+- Effects are short and small. They never cover players or the goal for long.
+- Important shapes (goals, openings, hazards) must read clearly from their outline
+  and color alone.
+
 ## Look: bold cartoon
 
 - Bright, saturated colors on darker, calmer backgrounds, so the action pops.
