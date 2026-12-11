@@ -334,6 +334,54 @@ export const games = [
     hidden: true,
     load: () => import('./marble/game.js'),
   },
+  {
+    id: 'football',
+    title: 'Bean Football',
+    tagline: 'Dribble, pass and bend shots into the corner.',
+    modes: [
+      'teams'
+    ],
+    players: {
+      min: 4,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 2
+    },
+    roundSeconds: 180,
+    kind: 'skill',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [
+      {
+        key: 'pitch',
+        label: 'Pitch',
+        default: 'random',
+        options: [
+          {
+            value: 'random',
+            label: 'Random'
+          },
+          {
+            value: 'classic',
+            label: 'Classic'
+          },
+          {
+            value: 'bumper',
+            label: 'Bumper Park'
+          },
+          {
+            value: 'ice',
+            label: 'Ice Rink'
+          }
+        ]
+      }
+    ],
+    load: () => import('./football/game.js'),
+    thumb: () => import('./football/thumb.js'),
+    hidden: true,
+  },
 ];
 
 /**
