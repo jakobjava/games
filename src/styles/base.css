@@ -217,11 +217,13 @@ body {
 .lobby-wrap {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   width: 100%;
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
   box-sizing: border-box;
-  padding: 20px 24px;
+  padding: 14px 20px 12px;
   background-image: radial-gradient(circle, var(--surface2) 2px, transparent 2.8px);
   background-size: 36px 36px;
 }
@@ -285,10 +287,14 @@ body {
 
 .lobby-columns {
   display: grid;
-  grid-template-columns: 300px 1fr;
+  grid-template-columns: 300px minmax(0, 1fr);
   gap: 14px;
   flex: 1;
   min-height: 0;
+}
+
+.lobby-columns > * {
+  min-width: 0;
 }
 
 .lobby-panel {
@@ -298,6 +304,45 @@ body {
   min-height: 0;
   box-sizing: border-box;
   padding: 18px;
+  scrollbar-gutter: stable;
+}
+
+/* The setup panel never scrolls as a whole: its game list (and, for
+   long Olympiad settings, the settings block) scroll inside their own
+   regions, and the footer below the columns always stays on screen. */
+.setup-panel {
+  overflow: hidden;
+}
+
+.lobby-panel,
+.game-list,
+.picked-list,
+.setup-settings {
+  scrollbar-width: auto;
+  scrollbar-color: var(--surface2) var(--surface);
+}
+
+.lobby-panel::-webkit-scrollbar,
+.game-list::-webkit-scrollbar,
+.picked-list::-webkit-scrollbar,
+.setup-settings::-webkit-scrollbar {
+  width: 12px;
+}
+
+.lobby-panel::-webkit-scrollbar-thumb,
+.game-list::-webkit-scrollbar-thumb,
+.picked-list::-webkit-scrollbar-thumb,
+.setup-settings::-webkit-scrollbar-thumb {
+  background: var(--surface2);
+  border-radius: 6px;
+  border: 2px solid var(--surface);
+}
+
+.lobby-panel::-webkit-scrollbar-track,
+.game-list::-webkit-scrollbar-track,
+.picked-list::-webkit-scrollbar-track,
+.setup-settings::-webkit-scrollbar-track {
+  background: var(--surface);
 }
 
 .panel-title {
@@ -436,18 +481,19 @@ button.team-badge:hover {
 }
 
 .setup-tabs {
-  margin-bottom: 16px;
+  flex: none;
+  margin-bottom: 10px;
 }
 
 .segmented {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .segmented-btn {
   font-size: 13px;
-  padding: 7px 14px;
+  padding: 6px 12px;
 }
 
 .segmented-btn-selected {
@@ -460,17 +506,143 @@ button.team-badge:hover {
   font-size: 13px;
   font-weight: 800;
   color: var(--text-muted);
-  margin: 16px 0 7px;
+  margin: 0;
 }
 
-.setup-label:first-of-type {
-  margin-top: 0;
+/* One settings row: the label sits beside its segmented control, so a
+   row costs one line instead of two and several rows fit side by side
+   in the settings grid below the game list. */
+.setup-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.setup-row .setup-label {
+  flex: 0 0 132px;
+}
+
+.setup-row .segmented {
+  min-width: 0;
 }
 
 .setup-hint {
   font-size: 13px;
   color: var(--text-muted);
   margin: 8px 0 0;
+}
+
+/* Settings below (or, for long Olympiad lists, instead of) the game
+   list. The block never pushes the footer away: if it grows too tall
+   it scrolls inside itself. */
+.setup-settings {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 8px 18px;
+  align-items: start;
+  align-content: start;
+  max-height: 46%;
+  overflow-y: auto;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 2px solid var(--surface2);
+  box-sizing: border-box;
+}
+
+.setup-settings .setup-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+/* Olympiad without a pick list: the settings take the flexible space
+   and scroll inside the panel when there are many of them. */
+.setup-settings-scroll {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+/* The only region that scrolls in quick play (and for adding games to
+   an Olympiad). A fade at the bottom edge hints at more cards below
+   the fold; it appears only while content is actually cut off. */
+.game-list-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.game-list-label {
+  flex: none;
+  margin-bottom: 6px;
+}
+
+.game-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+  box-sizing: border-box;
+  scrollbar-gutter: stable;
+}
+
+.game-list-wrap.has-more-below::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 16px;
+  bottom: 0;
+  height: 30px;
+  background: linear-gradient(to bottom, transparent, var(--surface));
+  pointer-events: none;
+}
+
+.picked-wrap {
+  flex: none;
+  margin-top: 10px;
+}
+
+/* Olympiad pick setup: the settings and the picked list sit side by
+   side above the add-a-game list, instead of stacking and pushing
+   the cards down. On short windows they stack again (see below). */
+.olympiad-top {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  margin-top: 10px;
+}
+
+.olympiad-top .setup-settings {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+  max-height: none;
+  overflow: visible;
+}
+
+.olympiad-top .picked-wrap {
+  margin-top: 0;
+  min-width: 0;
+}
+
+.picked-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 7px;
+}
+
+.picked-head .setup-label {
+  flex: 1;
 }
 
 .game-section {
@@ -486,9 +658,9 @@ button.team-badge:hover {
   align-items: center;
   gap: 10px;
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
-  margin: 14px 0 10px;
+  margin: 10px 0 7px;
 }
 
 .game-section-title::before {
@@ -511,11 +683,12 @@ button.team-badge:hover {
 
 .game-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
   gap: 12px;
 }
 
 .game-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -551,10 +724,17 @@ button.team-badge:hover {
   cursor: default;
 }
 
+.game-card-picked-badge {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 1;
+}
+
 .game-thumb {
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 16 / 8;
   border-radius: 10px;
   overflow: hidden;
   background: var(--surface2);
@@ -620,41 +800,69 @@ button.team-badge:hover {
 
 .picked-list {
   list-style: none;
-  margin: 0 0 10px;
+  margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   gap: 6px;
+  max-height: 118px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .picked-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   background: var(--surface2);
   border-radius: 10px;
-  padding: 7px 12px;
-  font-size: 14px;
+  padding: 6px 10px;
+  font-size: 13px;
   font-weight: 700;
+  min-width: 0;
 }
 
 .picked-name {
   flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .picked-btn {
   font-size: 12px;
   padding: 4px 10px;
+  flex: none;
+}
+
+/* The footer bar below the two panels: ready state and any reason the
+   game cannot start on the left, Start pinned to the bottom right. It
+   is a flex item of the lobby wrap, outside both scrolling panels. */
+.lobby-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 54px;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  background: var(--surface);
+  border-radius: 16px;
+}
+
+.lobby-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 
 .start-area {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  margin-top: auto;
-  padding-top: 16px;
-  border-top: 2px solid var(--surface2);
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  flex: none;
 }
 
 .start-btn {
@@ -692,7 +900,7 @@ button.team-badge:hover {
   }
 
   .lobby-columns {
-    grid-template-columns: 272px 1fr;
+    grid-template-columns: 272px minmax(0, 1fr);
     gap: 10px;
   }
 
@@ -719,29 +927,60 @@ button.team-badge:hover {
     margin-bottom: 10px;
   }
 
+  .segmented {
+    gap: 4px;
+  }
+
   .segmented-btn {
     font-size: 12px;
-    padding: 5px 12px;
+    padding: 4px 10px;
+  }
+
+  .olympiad-top {
+    gap: 14px;
   }
 
   .setup-label {
     font-size: 12px;
-    margin: 10px 0 5px;
+  }
+
+  .setup-row .setup-label {
+    flex-basis: 110px;
+  }
+
+  .setup-settings {
+    gap: 6px 14px;
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+
+  .player-controls {
+    padding-left: 50px;
   }
 
   .game-section-title {
-    font-size: 17px;
-    margin: 10px 0 7px;
+    font-size: 16px;
+    margin: 8px 0 6px;
   }
 
   .game-grid {
-    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 9px;
+  }
+
+  .game-thumb {
+    height: 52px;
+    aspect-ratio: auto;
   }
 
   .game-card {
-    padding: 8px;
-    gap: 4px;
+    padding: 7px;
+    gap: 3px;
+  }
+
+  .game-card-picked-badge {
+    top: 10px;
+    right: 10px;
   }
 
   .game-card-title {
@@ -750,6 +989,21 @@ button.team-badge:hover {
 
   .game-card-tagline {
     font-size: 12px;
+    -webkit-line-clamp: 1;
+  }
+
+  .picked-list {
+    max-height: 118px;
+  }
+
+  .picked-item {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+
+  .lobby-footer {
+    min-height: 48px;
+    padding: 8px 12px;
   }
 
   .game-card-meta {
@@ -765,5 +1019,166 @@ button.team-badge:hover {
   .start-btn {
     font-size: 19px;
     padding: 10px 40px;
+  }
+}
+
+/* Very short windows (1280x650 to 1366x660) shrink the cards again:
+   the thumbnail becomes a short banner and the tagline drops out,
+   while thumbnail, title and chips stay readable. More cards then
+   fit per row, so every game stays visible without scrolling. */
+@media (max-height: 700px) {
+  .lobby-wrap {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .lobby-title {
+    font-size: 22px;
+  }
+
+  .room-code {
+    font-size: 18px;
+  }
+
+  .lobby-columns {
+    grid-template-columns: 250px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .lobby-panel {
+    padding: 12px;
+  }
+
+  .panel-title {
+    font-size: 17px;
+    margin-bottom: 8px;
+  }
+
+  .player-row {
+    padding: 5px 7px;
+    margin-bottom: 5px;
+    gap: 8px;
+  }
+
+  .player-avatar {
+    width: 36px;
+    height: 36px;
+  }
+
+  .player-controls {
+    padding-left: 44px;
+  }
+
+  .swatch {
+    width: 16px;
+    height: 16px;
+  }
+
+  .setup-tabs {
+    margin-bottom: 6px;
+  }
+
+  .segmented-btn {
+    padding: 4px 10px;
+  }
+
+  .setup-label {
+    font-size: 11px;
+  }
+
+  .setup-row {
+    gap: 7px;
+  }
+
+  .setup-row .setup-label {
+    flex-basis: 92px;
+  }
+
+  .setup-settings {
+    gap: 5px 12px;
+    margin-top: 7px;
+    padding-top: 7px;
+  }
+
+  /* Too short for side-by-side: stack the Olympiad settings over the
+     pick list again, with the settings scrolling inside their block. */
+  .olympiad-top {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    margin-top: 7px;
+  }
+
+  .olympiad-top .setup-settings {
+    max-height: 190px;
+    overflow-y: auto;
+  }
+
+  .game-section-title {
+    font-size: 16px;
+    margin: 7px 0 5px;
+  }
+
+  .game-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px;
+  }
+
+  .game-card {
+    padding: 7px;
+    gap: 3px;
+    border-width: 2px;
+  }
+
+  .game-thumb {
+    height: 40px;
+    aspect-ratio: auto;
+  }
+
+  .game-card-title {
+    font-size: 15px;
+  }
+
+  .game-card-tagline {
+    display: none;
+  }
+
+  .game-card-meta {
+    padding-top: 3px;
+    font-size: 10px;
+    gap: 3px;
+  }
+
+  .badge {
+    font-size: 9px;
+    padding: 1px 6px;
+  }
+
+  .picked-list {
+    max-height: 96px;
+  }
+
+  .picked-head {
+    margin-bottom: 4px;
+  }
+
+  .picked-wrap .setup-hint {
+    margin-top: 4px;
+  }
+
+  .lobby-footer {
+    min-height: 44px;
+    padding: 7px 10px;
+  }
+
+  .start-btn {
+    font-size: 18px;
+    padding: 8px 34px;
+  }
+
+  .ready-btn {
+    font-size: 11px;
+    padding: 4px 10px;
   }
 }

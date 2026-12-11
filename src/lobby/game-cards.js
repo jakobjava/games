@@ -51,7 +51,11 @@ export function buildGameCard(game, options = {}) {
     meta.appendChild(element('span', 'badge badge-dev', 'Dev'));
   }
   if (options.pickedCount > 0) {
-    meta.appendChild(element('span', 'badge badge-accent', `Picked ${options.pickedCount}`));
+    // Overlaid on the thumbnail corner, so picked cards keep the same
+    // height as unpicked ones and the grid never grows when picking.
+    card.appendChild(element(
+      'span', 'badge badge-accent game-card-picked-badge', `Picked ${options.pickedCount}`,
+    ));
   }
   card.appendChild(meta);
   return card;

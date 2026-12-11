@@ -63,8 +63,10 @@ export function segmented(options, current, onSelect, disabled) {
  * @returns {void}
  */
 export function setupRow(parent, text, control) {
-  parent.appendChild(element('span', 'setup-label', text));
-  parent.appendChild(control);
+  const row = element('div', 'setup-row');
+  row.appendChild(element('span', 'setup-label', text));
+  row.appendChild(control);
+  parent.appendChild(row);
 }
 
 /**
