@@ -31,7 +31,7 @@ export function buildCandyCliffs() {
   b.ramp(16, -5, { width: 10, token: 'sand' });
   b.seg(26, { curve: -0.55, dy: -5, width: 10, bank: -0.12, token: 'grass' });
   b.flat(22, { width: 10, token: 'sand' });
-  b.prop('boost', { ds: -11, w: 18, d: 6, accel: 20, maxSpeed: 15 });
+  b.prop('boost', { ds: -11, w: 18, d: 6, accel: 32, maxSpeed: 24 });
   b.checkpoint();
 
   // Section 3: half-pipe, then the seesaw bridge.
@@ -45,7 +45,7 @@ export function buildCandyCliffs() {
 
   // Section 4: hairpin 1 (left, banked), traverse 2 back across the hill:
   // a hop, a downhill disc, a rest at the far side.
-  b.seg(24, { curve: 2.62, dy: -5, width: 9.5, bank: 0.2, token: 'sand' });
+  b.seg(32, { curve: 2.62, dy: -5, width: 9.5, bank: 0.2, token: 'sand' });
   b.flat(12, { width: 9.5, token: 'grass' });
   b.gap(3.4, { dy: -1.5 });
   b.ramp(22, -6, { width: 9.5, token: 'sand' });
@@ -55,7 +55,7 @@ export function buildCandyCliffs() {
 
   // Section 5: hairpin 2 (right), traverse 3: spinner lane or the beam
   // shortcut split, then the icy drop.
-  b.seg(24, { curve: -2.62, dy: -5, width: 9, bank: -0.2, token: 'grass' });
+  b.seg(32, { curve: -2.62, dy: -5, width: 9, bank: -0.2, token: 'grass' });
   b.shortcutBegin({ side: 1, offset: 3.2, up: 1.0, width: 2.2 });
   b.flat(26, { width: 9.5, token: 'sand' });
   b.shortcutEnd();
@@ -63,10 +63,10 @@ export function buildCandyCliffs() {
   b.ramp(18, -6, { width: 9.5, token: 'ice' });
   b.prop('ice', { ds: -9, w: 12, d: 8, grip: 0.4 });
   b.checkpoint();
-  b.beam(10, { width: 2.2, token: 'wood' });
+  b.flat(12, { width: 9.5, token: 'sand' });
 
   // Section 6: hairpin 3 (left), traverse 4: sidewind conveyor, ferry.
-  b.seg(22, { curve: 2.62, dy: -5, width: 9, bank: 0.2, token: 'sand' });
+  b.seg(30, { curve: 2.62, dy: -5, width: 9, bank: 0.2, token: 'sand' });
   b.flat(30, { width: 9.5, token: 'grass' });
   b.prop('conveyor', { ds: -15, w: 9, d: 10, speed: 2.4, angleOffset: Math.PI / 2 });
   b.gap(9, { dy: 0 });
@@ -75,12 +75,12 @@ export function buildCandyCliffs() {
   b.checkpoint();
 
   // Section 7 (hardest): tight hairpin 4, jump-pad leap, boost, spiral.
-  b.seg(20, { curve: -2.62, dy: -5, width: 7.5, bank: -0.22, token: 'grass' });
+  b.seg(28, { curve: -2.62, dy: -5, width: 7.5, bank: -0.22, token: 'grass' });
   b.flat(8, { width: 9, token: 'sand' });
   b.prop('jumpPad', { ds: -1.6, w: 3.2, d: 3.2, power: 8, vy: 10.5 });
   b.gap(5.5, { dy: -4 });
   b.flat(14, { width: 9.5, token: 'grass' });
-  b.prop('boost', { ds: -7, w: 12, d: 6, accel: 20, maxSpeed: 15 });
+  b.prop('boost', { ds: -7, w: 12, d: 6, accel: 32, maxSpeed: 24 });
   b.seg(44, { curve: 4.4, dy: -13, width: 7.5, bank: 0.15, token: 'sand' });
   b.finishHere();
   b.flat(18, { width: 9, token: 'grass' });

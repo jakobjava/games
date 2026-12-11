@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createSimulation } from '../src/engine/sim.js';
 import { createClientSync } from '../src/net/sync.js';
 import { interpolateViews } from '../src/net/interp.js';
-import { round1, round2 } from '../src/engine/math.js';
+import { round1, round2, wrapAngle } from '../src/engine/math.js';
+import * as THREE from '../assets/vendor/three/three.module.js';
 import marble from '../games/marble/game.js';
 import { COURSES, courseById } from '../games/marble/courses/index.js';
 import { createBuilder, finalizeCourse } from '../games/marble/courses/build.js';
@@ -12,6 +13,9 @@ import { querySupport, nearestTrackPoint, profileHeight } from '../games/marble/
 import { platformSupport, moverCenterAt } from '../games/marble/elements.js';
 import { respawnPoint } from '../games/marble/race.js';
 import { createChaseState, chasePose, screenFadeFactor } from '../games/marble/render/camera.js';
+import { ribbonGeometry } from '../games/marble/render/course.js';
+import { toonMaterial } from '../src/gfx3d/toon.js';
+import { outline } from '../src/gfx3d/outlines.js';
 import { computeDecorSpots, distToSegment } from '../games/marble/render/decor.js';
 
 const DT = 1 / 60;
@@ -217,7 +221,20 @@ test('four downhill courses mix curves, gaps, props, platforms and shortcuts', (
     assert.ok(course.seesaws.length >= 1, `${course.id} seesaws`);
     assert.ok(course.altTracks.length >= 1, `${course.id} shortcuts`);
     assert.ok(course.samples.some((s) => (s.sideRise || 0) > 0.8), `${course.id} halfpipe/funnel`);
-    assert.ok(course.samples.some((s) => s.halfW < 1.4), `${course.id} beam`);
+    // Most of the main line is a guarded channel with raised sides, so it
+    // holds the marble at speed; narrow beams exist only as shortcuts.
+    const channelSamples = course.samples.filter((s) => (s.sideRise || 0) >= 1.0 && s.guard);
+    assert.ok(channelSamples.length / course.samples.length >= 0.75,
+      `${course.id} channel coverage ${channelSamples.length}/${course.samples.length}`);
+    assert.ok(course.samples.every((s) => s.halfW >= 2.2), `${course.id} no mandatory beam on main line`);
+    assert.ok(course.altTracks.some((alt) => alt.samples.some((s) => s.halfW < 1.4)),
+      `${course.id} shortcut beam`);
+    // Gap landings are wide guarded channel mouths, not beams.
+    for (const gap of course.gaps) {
+      const landing = course.samples[gap.endIndex];
+      assert.ok(landing.guard && (landing.sideRise || 0) >= 1.2,
+        `${course.id} gap landing at ${gap.endIndex} is a channel`);
+    }
     const types = new Set(course.propsTemplate.map((prop) => prop.type));
     for (const type of ['spinner', 'bumper', 'boost', 'jumpPad', 'conveyor', 'ice', 'movingBlock']) {
       assert.ok(types.has(type), `${course.id} missing prop ${type}`);
@@ -303,12 +320,13 @@ function rollSynthetic(course, sampleIndex, input, ticks, vel = { x: 0, y: 0, z:
   return marble;
 }
 
-test('gravity drives downhill speed and the roll force alone stays slow on flat', () => {
+test('gravity drives downhill speed and a held roll reaches real speed on flat', () => {
   const flat = syntheticCourse((b) => { b.flat(90, { width: 11 }); });
   const startFlat = flat.samples[Math.floor(flat.samples.length / 2)];
-  const rolled = rollSynthetic(flat, startFlat.mainIndex, makeInput({ move: { x: 0, y: -1 } }), 240);
+  const rolled = rollSynthetic(flat, startFlat.mainIndex, makeInput({ move: { x: 0, y: -1 } }), 360);
   const flatSpeed = Math.hypot(rolled.vel.x, rolled.vel.z);
-  assert.ok(flatSpeed > 4 && flatSpeed < 8.5, `flat terminal speed ${flatSpeed}`);
+  // Arcade push with low rolling drag: about 20 m/s (72 km/h) on flat.
+  assert.ok(flatSpeed > 11 && flatSpeed < 24, `flat terminal speed ${flatSpeed}`);
 
   // Same held push on a 20% downhill: gravity adds a lot of speed.
   const downhill = syntheticCourse((b) => { b.flat(15, { width: 11 }); b.ramp(70, -14, { width: 11 }); });
@@ -783,19 +801,31 @@ test('hard bots finish every course and no bot gets stuck anywhere', () => {
       });
       let guard = 0;
       let bestProgress = 0;
+      let maxSpeed = 0;
+      const speeds = [];
       while (!sim.isOver() && guard < 60 * 150) {
         sim.step({});
         sim.drainEvents();
         guard += 1;
-        bestProgress = Math.max(bestProgress, sim.state.players[0].progress);
+        const current = sim.state.players[0];
+        bestProgress = Math.max(bestProgress, current.progress);
+        const spd = Math.hypot(current.vel.x, current.vel.y, current.vel.z);
+        maxSpeed = Math.max(maxSpeed, spd);
+        if (!current.finished && !(current.respawnTimer > 0)) speeds.push(spd);
       }
       const player = sim.state.players[0];
       assert.ok(bestProgress > course.finishProgress * 0.9,
         `${course.id} ${difficulty} reached ${bestProgress}/${course.finishProgress} (stuck?)`);
       if (difficulty === 'hard') {
         assert.equal(player.finished, true, `${course.id} hard finished`);
-        assert.ok(player.finishTime < 100, `${course.id} hard time ${player.finishTime}`);
-        assert.ok(player.falls <= 4, `${course.id} hard falls ${player.falls}`);
+        assert.ok(player.finishTime < 75, `${course.id} hard time ${player.finishTime}`);
+        // Careful/fast play keeps you in the channel: falls are rare, not
+        // a normal cost of a run (measured requirement: under one a course).
+        assert.ok(player.falls < 1, `${course.id} hard falls ${player.falls}`);
+        assert.ok(maxSpeed >= 19, `${course.id} hard top speed ${maxSpeed} m/s`);
+        speeds.sort((a, b) => a - b);
+        const p90 = speeds[Math.floor(speeds.length * 0.9)] || 0;
+        assert.ok(p90 >= 16.7, `${course.id} hard p90 speed ${p90} m/s (60 km/h)`);
       }
       if (difficulty === 'easy' && (course.id === 'candy-cliffs' || course.id === 'sky-rails')) {
         assert.equal(player.finished, true, `${course.id} easy finished`);
@@ -804,6 +834,140 @@ test('hard bots finish every course and no bot gets stuck anywhere', () => {
   }
 });
 
+
+test('a careful scripted driver (normal bot pace) falls less than once per course', () => {
+  for (const course of COURSES) {
+    const sim = createSimulation(marble, {
+      players: [{
+        id: 'p1', name: 'Careful', slot: 0, team: null, isBot: true, difficulty: 'normal',
+      }],
+      teams: [], mode: 'ffa', seed: 11, settings: { course: course.id },
+    });
+    let guard = 0;
+    while (!sim.isOver() && guard < 60 * 150) {
+      sim.step({});
+      sim.drainEvents();
+      guard += 1;
+    }
+    const player = sim.state.players[0];
+    assert.equal(player.finished, true, `${course.id} careful finished`);
+    assert.ok(player.falls < 1, `${course.id} careful falls ${player.falls}`);
+  }
+});
+
+test('the camera faces down the course at the start and after respawn, stale mouse yaw aside', () => {
+  const sim = makeSim(2, { course: 'candy-cliffs' });
+  const course = courseById('candy-cliffs');
+  const player = sim.state.players[0];
+  placeOnSample(sim, 1, 3, { lateral: 4 });
+  // A stale absolute mouse yaw (left over from the lobby or a previous
+  // game) held constant: the marble must keep its course heading, while a
+  // real mouse movement (a change in yaw) still turns it from there.
+  const staleYaw = 2.6;
+  runTicks(sim, 120, () => ({
+    p1: makeInput({ move: { x: 0, y: -1 }, look: { yaw: staleYaw, pitch: 0 } }),
+    p2: makeInput({}),
+  }));
+  assert.ok(Math.abs(wrapAngle(player.yaw - course.samples[0].yaw)) < 0.05,
+    `start yaw stays on course, got ${player.yaw}`);
+  assert.ok(player.pos.z < course.samples[0].z - 1, 'rolled down the course (-Z at the start)');
+  assert.ok(player.progress > 2, `made progress ${player.progress}`);
+
+  // Snap pose from the course heading: camera behind the marble, looking
+  // down the course — even if the subject yaw handed to the camera were
+  // the stale angle.
+  const snapState = createChaseState();
+  const pose = chasePose(snapState, {
+    x: player.pos.x, y: player.pos.y, z: player.pos.z,
+    vx: player.vel.x, vz: player.vel.z, yaw: staleYaw,
+  }, DT, true, false, course.samples[player.mainIndex].yaw);
+  assert.ok(Math.abs(wrapAngle(pose.yaw - course.samples[player.mainIndex].yaw)) < 0.05,
+    `snap yaw on course, got ${pose.yaw}`);
+
+  // Mouse movement after the anchor turns from the course heading.
+  runTicks(sim, 20, () => ({
+    p1: makeInput({ move: { x: 0, y: -1 }, look: { yaw: staleYaw + 0.3, pitch: 0 } }),
+    p2: makeInput({}),
+  }));
+  assert.ok(Math.abs(wrapAngle(player.yaw - 0.3)) < 0.1, `mouse delta turned marble to ${player.yaw}`);
+
+  // Respawn at checkpoint 1 (course has turned by then): the stale yaw must
+  // not swing the marble — or the camera — across the track.
+  const cp1 = course.checkpoints[1];
+  const cpSample = course.samples[cp1.index];
+  placeOnSample(sim, 0, cp1.index);
+  player.checkpoint = 1;
+  player.pos = { x: cp1.x, y: cp1.y - 9, z: cp1.z - 2 };
+  player.vel = { x: 0, y: 0, z: 0 };
+  player.grounded = false;
+  runTicks(sim, 1, () => ({ p1: makeInput({}), p2: makeInput({}) }));
+  assert.equal(player.falls, 1);
+  runTicks(sim, 90, () => ({
+    p1: makeInput({ move: { x: 0, y: -1 }, look: { yaw: 2.6, pitch: 0 } }),
+    p2: makeInput({}),
+  }));
+  assert.equal(player.respawnTimer, 0);
+  assert.ok(Math.abs(wrapAngle(player.yaw - cpSample.yaw)) < 0.05,
+    `respawn yaw on course (${cpSample.yaw}), got ${player.yaw}`);
+});
+
+test('course ribbons are closed solids: material on every group, no holes, ink outline', () => {
+  for (const course of COURSES) {
+    const tracks = [course.samples, ...(course.altTracks || []).map((alt) => alt.samples)];
+    for (const samples of tracks) {
+      const geometry = ribbonGeometry(THREE, samples, course.theme.trim);
+      assert.ok(geometry, `${course.id} ribbon built`);
+      const index = geometry.getIndex().array;
+      assert.ok(index.length > 0, `${course.id} ribbon has faces`);
+      // Watertight and consistently wound: every undirected edge is shared
+      // by exactly two triangles, traversed in opposite directions. Any
+      // missing underside, wall or end cap would leave an edge at 1.
+      const edges = new Map();
+      const directed = new Map();
+      for (let t = 0; t < index.length; t += 3) {
+        const tri = [index[t], index[t + 1], index[t + 2]];
+        assert.ok(tri[0] !== tri[1] && tri[1] !== tri[2] && tri[0] !== tri[2],
+          `${course.id} no degenerate triangles`);
+        for (let e = 0; e < 3; e += 1) {
+          const p = tri[e];
+          const q = tri[(e + 1) % 3];
+          const key = p < q ? `${p}_${q}` : `${q}_${p}`;
+          edges.set(key, (edges.get(key) || 0) + 1);
+          const dkey = `${p}_${q}`;
+          directed.set(dkey, (directed.get(dkey) || 0) + 1);
+        }
+      }
+      for (const [key, count] of edges) {
+        assert.equal(count, 2, `${course.id} edge ${key} shared by ${count} triangles (hole)`);
+      }
+      for (const [key, count] of directed) {
+        const [p, q] = key.split('_');
+        assert.equal(count, 1, `${course.id} directed edge ${key} wound ${count} times`);
+        assert.equal(directed.get(`${q}_${p}`), 1, `${course.id} edge ${key} must pair both ways`);
+      }
+      // Mesh level: a material covers every geometry group, and the ink
+      // outline hull (as built in render/course.js) is attached.
+      const mesh = new THREE.Mesh(geometry, toonMaterial('text').clone());
+      outline(mesh, 3);
+      assert.ok(mesh.children.some((child) => child.name.endsWith('-outline')),
+        `${course.id} ribbon has an ink outline`);
+      mesh.traverse((obj) => {
+        if (!obj.isMesh) return;
+        assert.ok(obj.geometry, `${course.id} mesh has geometry`);
+        const materials = obj.material;
+        assert.ok(materials, `${course.id} mesh has a material`);
+        const groups = obj.geometry.groups || [];
+        if (groups.length > 0) {
+          const list = Array.isArray(materials) ? materials : [materials];
+          for (const group of groups) {
+            assert.ok(list[group.materialIndex || 0],
+              `${course.id} group ${group.materialIndex || 0} has a material`);
+          }
+        }
+      });
+    }
+  }
+});
 
 test('the finale settles with frozen results, then ends after six seconds', () => {
   const sim = makeSim(2, { course: 'candy-cliffs' });

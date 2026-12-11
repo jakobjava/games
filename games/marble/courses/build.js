@@ -21,6 +21,28 @@ function smoother(x) {
 }
 
 /**
+ * Trapezoidal turn profile: heading turns at a near-constant rate through
+ * the middle of a segment, with smootherstep ramps at both ends. Compared
+ * with a plain smootherstep (peak turn rate 1.875x the mean), the peak
+ * curvature is about 1.33x, so hairpins flow at speed instead of spiking.
+ * @param {number} x - Input fraction 0..1.
+ * @returns {number} Turn progress 0..1 (zero slope at both ends).
+ */
+function turnFrac(x) {
+  const f = clamp(x, 0, 1);
+  const ramp = 0.25;
+  const rate = 1 / (1 - ramp);
+  // Integral of smootherstep from 0 to u.
+  const smootherInt = (u) => {
+    const t = clamp(u, 0, 1);
+    return t * t * t * t * (t * (t - 3) + 2.5);
+  };
+  if (f < ramp) return rate * ramp * smootherInt(f / ramp);
+  if (f > 1 - ramp) return 1 - rate * ramp * smootherInt((1 - f) / ramp);
+  return rate * ramp * 0.5 + rate * (f - ramp);
+}
+
+/**
  * Forward and right vectors for a heading yaw (0 = -Z, positive turns left).
  * @param {number} yaw - Heading yaw.
  * @returns {{hx: number, hz: number, rx: number, rz: number}} Unit vectors.
@@ -134,20 +156,30 @@ export function createBuilder(id, name, opts = {}) {
     const startGrade = builder.grade;
     const targetGrade = len > 0 ? (opts.dy || 0) / len : 0;
     const startParams = { ...builder.params };
+    const targetHalfW = opts.width !== undefined ? opts.width / 2 : startParams.halfW;
+    // Most of the course is a rounded channel: a U profile with raised,
+    // guarded sides, so the marble rides up the walls in curves and stays
+    // on the track at speed. Narrow beams keep a nearly flat, unguarded
+    // profile (they are the risky shortcuts, never the main line).
+    const isChannel = targetHalfW >= 2.2;
+    const channelRise = clamp(targetHalfW * 0.42, 1.3, 2.3);
     const targetParams = {
-      halfW: opts.width !== undefined ? opts.width / 2 : startParams.halfW,
+      halfW: targetHalfW,
       bank: opts.bank !== undefined ? opts.bank : 0,
       sideRise: opts.sideRise !== undefined ? opts.sideRise
-        : (opts.profile ? (opts.profile === 'funnel' ? 2.3 : 1.5) : 0),
-      profilePow: opts.profile === 'funnel' ? 1.7 : (opts.profile === 'halfpipe' ? 2.2 : 2),
-      guard: opts.guard !== undefined ? Boolean(opts.guard) : false,
+        : (opts.profile === 'funnel' ? 2.6
+          : opts.profile === 'halfpipe' ? 2.0
+          : (isChannel ? channelRise : 0.35)),
+      profilePow: opts.profile === 'funnel' ? 1.7
+        : (opts.profile === 'halfpipe' || isChannel ? 2.4 : 2),
+      guard: opts.guard !== undefined ? Boolean(opts.guard) : isChannel,
       token: opts.token !== undefined ? opts.token : startParams.token,
     };
     const curve = opts.curve || 0;
     for (let i = 1; i <= steps; i += 1) {
       const fMid = (i - 0.5) / steps;
       const fEnd = i / steps;
-      const yawMid = startYaw + curve * smoother(fMid);
+      const yawMid = startYaw + curve * turnFrac(fMid);
       const gradeBlend = smoother(Math.min(1, (fMid * len) / 6));
       const grade = startGrade + (targetGrade - startGrade) * gradeBlend;
       const fx = -Math.sin(yawMid);
@@ -156,7 +188,7 @@ export function createBuilder(id, name, opts = {}) {
       builder.z += fz * stepLen;
       builder.y += grade * stepLen;
       builder.s += stepLen;
-      builder.yaw = startYaw + curve * smoother(fEnd);
+      builder.yaw = startYaw + curve * turnFrac(fEnd);
       const blend = smoother(Math.min(1, (fEnd * len) / 6));
       const params = {
         halfW: startParams.halfW + (targetParams.halfW - startParams.halfW) * blend,
@@ -236,9 +268,13 @@ export function createBuilder(id, name, opts = {}) {
       trackId: 0, startIndex, endIndex: record.endIndex, len, drop: -(opts.dy || 0),
     };
     builder.gaps.push(gapRecord);
-    // The landing sample itself carries surface again.
+    // The landing sample itself carries surface again, as a wide guarded
+    // channel mouth: jumps land in a big forgiving trough, never on a beam.
     const landing = builder.samples[builder.samples.length - 1];
     landing.noSurf = false;
+    landing.sideRise = Math.max(landing.sideRise || 0, 1.6);
+    landing.profilePow = Math.max(landing.profilePow || 2, 2.4);
+    landing.guard = true;
     return gapRecord;
   };
 

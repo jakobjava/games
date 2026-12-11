@@ -213,6 +213,9 @@ export function botInput(state, playerId, ctx) {
   const dt = ctx.dt || 1 / 60;
 
   if (typeof memory.yaw !== 'number') memory.yaw = me.yaw || 0;
+  // After a spawn/respawn the marble re-anchors to the course heading:
+  // adopt that yaw so mouse-delta turning tracks the bot's own heading.
+  if (me.lookAnchorPending) memory.yaw = me.yaw || 0;
   if (me.finished || (me.respawnTimer || 0) > 0) {
     return { move: { x: 0, y: 0 }, look: { yaw: memory.yaw, pitch: 0 } };
   }
@@ -306,15 +309,15 @@ export function botInput(state, playerId, ctx) {
     // Platform sections are taken gently.
     const feats = featureProgs(course);
     for (const info of feats.discs) {
-      if (Math.abs(info.prog - me.progress) < 7) desiredSpeed = Math.min(desiredSpeed, 6.5);
+      if (Math.abs(info.prog - me.progress) < 7) desiredSpeed = Math.min(desiredSpeed, 8);
     }
     for (const info of feats.seesaws) {
-      if (Math.abs(info.prog - me.progress) < 7) desiredSpeed = Math.min(desiredSpeed, 6);
+      if (Math.abs(info.prog - me.progress) < 7) desiredSpeed = Math.min(desiredSpeed, 7.5);
     }
     // Enough speed to clear the next gap when close to its edge.
     for (const gap of course.gaps) {
       if (me.progress < gap.s0 && gap.s0 - me.progress < 14) {
-        desiredSpeed = Math.max(desiredSpeed, Math.min(11, 6 + gap.len));
+        desiredSpeed = Math.max(desiredSpeed, Math.min(16, 7 + gap.len * 1.5));
       }
     }
 

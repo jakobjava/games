@@ -8,16 +8,16 @@ import { groundVectors } from './movement.js';
 
 export const SETTINGS = {
   easy: {
-    thinkTicks: 36, speed: 7, riskSpeed: 4.2, lookahead: 6, lineError: 1.4,
-    turnRate: 2.4, gain: 0.24, latAccel: 4.2, dashChance: 0, shortcut: false,
+    thinkTicks: 36, speed: 11, riskSpeed: 6, lookahead: 8, lineError: 1.4,
+    turnRate: 2.6, gain: 0.26, latAccel: 7, dashChance: 0, shortcut: false,
   },
   normal: {
-    thinkTicks: 18, speed: 10, riskSpeed: 5.2, lookahead: 9, lineError: 0.7,
-    turnRate: 4, gain: 0.3, latAccel: 6, dashChance: 0.35, shortcut: false,
+    thinkTicks: 18, speed: 16, riskSpeed: 8.5, lookahead: 12, lineError: 0.7,
+    turnRate: 4.2, gain: 0.32, latAccel: 11, dashChance: 0.35, shortcut: false,
   },
   hard: {
-    thinkTicks: 9, speed: 12.5, riskSpeed: 6.5, lookahead: 12, lineError: 0.22,
-    turnRate: 6.5, gain: 0.38, latAccel: 7.5, dashChance: 0.8, shortcut: true,
+    thinkTicks: 9, speed: 21, riskSpeed: 11, lookahead: 16, lineError: 0.22,
+    turnRate: 6.5, gain: 0.4, latAccel: 15, dashChance: 0.8, shortcut: true,
   },
 };
 

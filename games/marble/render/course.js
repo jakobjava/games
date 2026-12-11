@@ -1,5 +1,6 @@
 import { palette, shade, tint } from '../../../src/gfx/palette.js';
 import { toonMesh } from '../../../src/gfx3d/helpers.js';
+import { outline } from '../../../src/gfx3d/outlines.js';
 import { toonMaterial, toThreeColor } from '../../../src/gfx3d/toon.js';
 import { makeCanvas } from '../../../src/gfx3d/avatar3dFace.js';
 import { createProps3d } from '../../../src/gfx3d/props/index.js';
@@ -7,6 +8,9 @@ import { applyPropsView, propsView } from '../../../src/props/index.js';
 import { profileHeight } from '../track.js';
 import { seesawAngleAt } from '../elements.js';
 import { addSkyDecor, distToSegment } from './decor.js';
+import { ribbonGeometry } from './ribbon.js';
+
+export { ribbonGeometry };
 
 // Course meshes from the ribbon samples: one textured ribbon per track
 // (shortcut beams included) with coloured edge trim and a skirt, support
@@ -163,57 +167,6 @@ function patternTextureFor(three, pattern) {
 }
 
 /**
- * Ribbon geometry for one track: cross-section points from skirt bottom,
- * across the profile, to the other skirt bottom, with vertex colours for
- * surface token, edge trim and skirt.
- * @param {object} three - The three.js namespace.
- * @param {Array<object>} samples - Track samples.
- * @param {string} trimToken - Edge trim palette token.
- * @returns {?object} The BufferGeometry, or null for a short track.
- */
-function ribbonGeometry(three, samples, trimToken) {
-  if (!samples || samples.length < 2) return null;
-  const across = [-1.18, -1, -0.72, -0.4, -0.14, 0.14, 0.4, 0.72, 1, 1.18];
-  const positions = [];
-  const colors = [];
-  const uvs = [];
-  const indices = [];
-  const trimColor = toThreeColor(trimToken);
-  samples.forEach((sample, sampleIndex) => {
-    const band = Math.floor((sample.s || 0) / 3) % 2 === 0 ? 1 : 0.9;
-    const tokenHex = palette[sample.token] || palette.stone;
-    const surfaceColor = toThreeColor(shade(tokenHex, 1 - band));
-    const skirtColor = toThreeColor(shade(tokenHex, 0.42));
-    for (const t of across) {
-      const u = t * sample.halfW;
-      const isSkirt = Math.abs(t) > 1.05;
-      const edgeY = profileHeight(sample, Math.sign(t) * sample.halfW);
-      const y = sample.y + profileHeight(sample, u) - (isSkirt ? 1.7 - Math.abs(edgeY) * 0 : 0);
-      positions.push(sample.x + sample.rx * u, isSkirt ? sample.y + edgeY - 1.7 : y, sample.z + sample.rz * u);
-      const c = isSkirt ? skirtColor
-        : (Math.abs(u) > sample.halfW - 0.35 ? trimColor : surfaceColor);
-      colors.push(c.r, c.g, c.b);
-      uvs.push(u / 3, (sample.s || 0) / 3);
-    }
-    if (sampleIndex === 0) return;
-    const prev = samples[sampleIndex - 1];
-    if (prev.noSurf || sample.noSurf) return;
-    const row0 = (sampleIndex - 1) * across.length;
-    const row1 = sampleIndex * across.length;
-    for (let k = 0; k < across.length - 1; k += 1) {
-      indices.push(row0 + k, row1 + k, row0 + k + 1, row0 + k + 1, row1 + k, row1 + k + 1);
-    }
-  });
-  const geometry = new three.BufferGeometry();
-  geometry.setAttribute('position', new three.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new three.Float32BufferAttribute(colors, 3));
-  geometry.setAttribute('uv', new three.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-/**
  * Build all meshes for one course.
  * @param {object} three - The three.js namespace.
  * @param {object} course - The course definition.
@@ -232,7 +185,9 @@ export function buildCourse(three, course) {
   const ribbonMaterial = toonMaterial('text').clone();
   ribbonMaterial.map = patternTextureFor(three, course.theme.pattern);
   ribbonMaterial.vertexColors = true;
-  ribbonMaterial.side = three.DoubleSide;
+  // The ribbon is a closed solid with outward winding, so front faces are
+  // enough from every angle (no see-through undersides or gap lips).
+  ribbonMaterial.side = three.FrontSide;
   ribbonMaterial.needsUpdate = true;
   ownMaterials.push(ribbonMaterial);
 
@@ -243,6 +198,7 @@ export function buildCourse(three, course) {
     track(geometry);
     const mesh = new three.Mesh(geometry, ribbonMaterial);
     mesh.name = 'course-ribbon';
+    outline(mesh, 3);
     group.add(mesh);
   }
 
@@ -327,6 +283,15 @@ export function buildCourse(three, course) {
   const propsFull = propsView(course.propsTemplate, { full: true });
   const propsKit = createProps3d(course.propsTemplate);
   group.add(propsKit.object);
+  // Prop decals (boost chevrons, belt tops) are single-sided planes in the
+  // shared kit; from below or behind they would vanish. The course renders
+  // the kit only here, so widen those owned decal materials to DoubleSide.
+  propsKit.object.traverse((obj) => {
+    if (obj.isMesh && obj.material && obj.material.userData
+      && obj.material.userData.propOwned && obj.material.isMeshBasicMaterial) {
+      obj.material.side = three.DoubleSide;
+    }
+  });
 
   // Rotating discs: turning heads with rim teeth and marker balls.
   const discs = [];

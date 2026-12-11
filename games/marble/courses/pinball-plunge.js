@@ -27,7 +27,7 @@ export function buildPinballPlunge() {
 
   // Section 1: boost start, plunge into the first bumper field.
   b.flat(14, { width: 10, token: 'water' });
-  b.prop('boost', { ds: -6, w: 12, d: 6, accel: 20, maxSpeed: 14 });
+  b.prop('boost', { ds: -6, w: 12, d: 6, accel: 32, maxSpeed: 23 });
   b.ramp(16, -7, { width: 10, token: 'sand' });
   b.flat(20, { width: 10, token: 'water' });
   bumper(b, -15, 2.6);
@@ -36,7 +36,7 @@ export function buildPinballPlunge() {
   b.checkpoint();
 
   // Section 2: hairpin 1 (left), traverse: flipper spinners, hop.
-  b.seg(22, { curve: 2.62, dy: -5, width: 9.5, bank: 0.2, token: 'sand' });
+  b.seg(30, { curve: 2.62, dy: -5, width: 9.5, bank: 0.2, token: 'sand' });
   b.flat(14, { width: 10, token: 'water' });
   b.flat(22, { width: 10, token: 'sand' });
   b.prop('spinner', { ds: -15, w: 6.8, h: 0.5, speed: 1.4, phase: 0.2 });
@@ -46,7 +46,7 @@ export function buildPinballPlunge() {
   b.checkpoint();
 
   // Section 3: hairpin 2 (right), traverse: disc bowl into a funnel dip.
-  b.seg(22, { curve: -2.62, dy: -5, width: 9.5, bank: -0.2, token: 'water' });
+  b.seg(30, { curve: -2.62, dy: -5, width: 9.5, bank: -0.2, token: 'water' });
   b.ramp(16, -5, { width: 10, token: 'sand' });
   b.flat(14, { width: 10, token: 'water' });
   b.disc({ ds: -7, r: 3.8, omega: 1.3, topOffset: 0.06 });
@@ -54,7 +54,7 @@ export function buildPinballPlunge() {
   b.checkpoint();
 
   // Section 4: hairpin 3 (left), traverse: conveyor lane, hop, ice drop.
-  b.seg(22, { curve: 2.62, dy: -5, width: 9.5, bank: 0.2, token: 'sand' });
+  b.seg(30, { curve: 2.62, dy: -5, width: 9.5, bank: 0.2, token: 'sand' });
   b.flat(26, { width: 9.5, token: 'sand' });
   b.prop('conveyor', { ds: -13, w: 8, d: 10, speed: 2.2, angleOffset: -Math.PI / 2 });
   b.gap(3.4, { dy: -2 });
@@ -63,7 +63,7 @@ export function buildPinballPlunge() {
   b.checkpoint();
 
   // Section 5: hairpin 4 (right), split traverse: beam over the bumpers.
-  b.seg(22, { curve: -2.62, dy: -5, width: 9.5, bank: -0.2, token: 'water' });
+  b.seg(30, { curve: -2.62, dy: -5, width: 9.5, bank: -0.2, token: 'water' });
   b.shortcutBegin({ side: -1, offset: 3.0, up: 0.9, width: 2.6 });
   b.flat(32, { width: 10, token: 'water' });
   b.shortcutEnd();
@@ -75,7 +75,7 @@ export function buildPinballPlunge() {
   b.checkpoint();
 
   // Section 6: hairpin 5 (left), traverse: ferry, seesaw bridge.
-  b.seg(22, { curve: 2.62, dy: -5, width: 9.5, bank: 0.2, token: 'sand' });
+  b.seg(30, { curve: 2.62, dy: -5, width: 9.5, bank: 0.2, token: 'sand' });
   b.flat(10, { width: 9.5, token: 'water' });
   b.gap(8, { dy: -1.5 });
   b.movingBlock({ ds: -8, w: 5.5, d: 5, h: 0.9, period: 5.2, toDs: 8, phase: 0.6 });
@@ -85,8 +85,8 @@ export function buildPinballPlunge() {
   b.flat(6, { width: 9.5, token: 'sand' });
   b.checkpoint();
 
-  // Section 7 (hardest): beam, jump-pad leap, spiral curve into funnel.
-  b.beam(10, { width: 2.2, token: 'wood' });
+  // Section 7 (hardest): jump-pad leap, spiral curve into funnel.
+  b.flat(12, { width: 10, token: 'wood' });
   b.flat(10, { width: 10, token: 'water' });
   b.prop('jumpPad', { ds: -1.6, w: 3.2, d: 3.2, power: 9, vy: 11.5 });
   b.gap(5, { dy: -3.5 });

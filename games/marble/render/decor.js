@@ -187,7 +187,10 @@ export function addSkyDecor(three, course, shared) {
     const flagTokens = ['danger', 'accent', 'success', 'water', 'text'];
     for (let index = 0; index < 9; index += 1) {
       const pennant = toonMesh(pennantGeo, flagTokens[index % flagTokens.length], { outline: false });
-      pennant.material = toonMaterial(flagTokens[index % flagTokens.length]);
+      // Flat shape geometry is single-sided: clone the (shared, cached)
+      // material and show both faces so pennants never vanish from behind.
+      pennant.material = toonMaterial(flagTokens[index % flagTokens.length]).clone();
+      pennant.material.side = three.DoubleSide;
       const frac = index / 8 - 0.5;
       pennant.position.set(
         course.finish.x + frac * 7.6,
