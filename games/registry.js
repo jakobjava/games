@@ -359,7 +359,6 @@ export const games = [
       }
     ],
     thumb: () => import('./marble/thumb.js'),
-    hidden: true,
     load: () => import('./marble/game.js'),
   },
   {
