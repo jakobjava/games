@@ -4,6 +4,8 @@
 // lane-local metres, no view) can be placed on screen.
 
 import { clamp } from '../../../src/engine/math.js';
+import { countUpValue } from '../../../src/gfx/finale.js';
+import { finaleSchedule, measurePosition } from '../finale-timeline.js';
 import { objectByCode, objectTopOffset } from '../objects.js';
 
 export const WIDTH = 1920;
@@ -61,18 +63,68 @@ export function parseLaneObjects(packed) {
   return objects;
 }
 
+let cachedScheduleCount = -1;
+let cachedSchedule = null;
+
+/**
+ * The cached reveal schedule for a lane count.
+ * @param {number} count - How many lanes are measured.
+ * @returns {object} The schedule.
+ */
+function scheduleFor(count) {
+  if (cachedScheduleCount !== count) {
+    cachedScheduleCount = count;
+    cachedSchedule = finaleSchedule(count);
+  }
+  return cachedSchedule;
+}
+
+/**
+ * Where a lane's measuring tape has got to, when it is running.
+ * @param {object} lane - The view lane.
+ * @param {object} view - The interpolated snapshot.
+ * @returns {?object} Position, local seconds, tape length and measured height.
+ */
+export function measureTapeFor(lane, view) {
+  if (!lane || !view || view.phase !== 'reveal' || !Array.isArray(view.measure)) return null;
+  const position = measurePosition(view.measure, lane.id);
+  if (position < 0) return null;
+  const schedule = scheduleFor(view.measure.length);
+  const local = (view.revealElapsed || 0) - schedule.laneStarts[position];
+  if (local < 0) return null;
+  const final = Math.max(0, lane.fm ?? lane.h ?? 0);
+  return {
+    position,
+    local,
+    tapeSeconds: schedule.tapeSeconds,
+    height: countUpValue(0, final, local, schedule.tapeSeconds),
+    final,
+    done: local >= schedule.tapeSeconds,
+  };
+}
+
 /**
  * The scroll target (metres hidden below the viewport) for a lane: zero
  * while the tower top and crane fit, then just enough that the highest
  * point sits about 82% of the way up the visible world. The crane (and
  * the top of whatever it holds) anchors the view, so the lane follows
- * the crane rather than only the resting tower.
+ * the crane rather than only the resting tower. During the reveal the
+ * tape anchors its lane instead, with the tape head held mid-lane.
  * @param {object} lane - The view lane.
  * @param {number} scale - Pixels per metre.
+ * @param {object} view - The interpolated snapshot.
  * @returns {number} The target scroll in metres.
  */
-function scrollTargetFor(lane, scale) {
+function scrollTargetFor(lane, scale, view) {
   const visible = (GROUND_Y - RAIL_Y - 34) / scale;
+  const tape = measureTapeFor(lane, view);
+  if (tape && !tape.done) {
+    return Math.max(0, tape.height - visible * 0.62);
+  }
+  if (view && (view.phase === 'reveal' || view.phase === 'finished')) {
+    const final = Math.max(0, lane.fm ?? lane.h ?? 0);
+    return final > visible * 0.82 ? final - visible * 0.82 : 0;
+  }
   let topNeeded = Math.max(0, lane.top || 0, lane.h || 0, lane.cy || 0);
   if (lane.held) {
     const def = objectByCode(lane.held.charAt(0));
@@ -102,7 +154,8 @@ export function laneGeometry(view, ctx, lane, index) {
   if (now < lastRenderTime - 0.001) scrollById.clear();
   lastRenderTime = now;
 
-  const target = scrollTargetFor(lane, scale);
+  const tape = measureTapeFor(lane, view);
+  const target = scrollTargetFor(lane, scale, view);
   let scroll = scrollById.get(lane.id);
   if (scroll === undefined) {
     scroll = target;
@@ -111,10 +164,14 @@ export function laneGeometry(view, ctx, lane, index) {
     const dt = clamp(rawDt > 0 ? rawDt : 1 / 60, 0.001, 0.05);
     // Ease toward the target, faster up than down and never faster
     // than the speed caps, so a toppling tower or a bouncing object
-    // cannot jerk the lane view around.
+    // cannot jerk the lane view around. A running tape is the one
+    // case that outruns the usual caps: the lane camera follows it.
     const rising = target > scroll;
-    const rate = rising ? SCROLL_RISE_RATE : SCROLL_DESCEND_RATE;
-    const maxStep = (rising ? SCROLL_RISE_SPEED : SCROLL_DESCEND_SPEED) * dt;
+    const followingTape = Boolean(tape && !tape.done);
+    const rate = followingTape ? 16 : rising ? SCROLL_RISE_RATE : SCROLL_DESCEND_RATE;
+    const upSpeed = followingTape ? 45 : SCROLL_RISE_SPEED;
+    const downSpeed = followingTape ? 45 : SCROLL_DESCEND_SPEED;
+    const maxStep = (rising ? upSpeed : downSpeed) * dt;
     const step = clamp((target - scroll) * (1 - Math.exp(-dt * rate)), -maxStep, maxStep);
     scroll += step;
     if (Math.abs(target - scroll) < 0.02) scroll = target;

@@ -237,10 +237,30 @@ export const games = [
       min: 2,
       max: 4
     },
-    roundSeconds: 90,
+    roundSeconds: 60,
     kind: 'simple',
     dimension: '2d',
-    settings: [],
+    settings: [
+      {
+        key: 'roundLength',
+        label: 'Round length',
+        default: 60,
+        options: [
+          {
+            value: 45,
+            label: '45 seconds'
+          },
+          {
+            value: 60,
+            label: '60 seconds'
+          },
+          {
+            value: 90,
+            label: '90 seconds'
+          }
+        ]
+      }
+    ],
     load: () => import('./tower/game.js'),
     thumb: () => import('./tower/thumb.js'),
   },

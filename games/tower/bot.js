@@ -39,7 +39,6 @@ const DIFFICULTIES = {
     useAcceleration: false,
   },
   hard: {
-    stopAfterSeconds: 84,
     noise: 0.08,
     delayMin: 0.03,
     delayMax: 0.08,
@@ -236,7 +235,6 @@ export function botTurn(state, playerId, ctx) {
   if (state.phase !== 'build' || !lane.heldType) return {};
   const player = (ctx.players || []).find((entry) => entry.id === playerId);
   const settings = DIFFICULTIES[player && player.difficulty] || DIFFICULTIES.normal;
-  if (settings.stopAfterSeconds && ctx.time > settings.stopAfterSeconds) return {};
   if (memory.planKey !== `${lane.nextIndex}:${lane.heldType}`) {
     makePlan(memory, lane, settings, ctx.rng, tick);
   }

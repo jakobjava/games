@@ -13,7 +13,9 @@ import { objectById, objectTopOffset } from './objects.js';
 export const PLATFORM_HALF = 4;
 export const PLATFORM_TOP = 0;
 export const KILL_Y = -4;
-export const GRAVITY_Y = -10;
+// Brisk cartoon gravity: a crate dropped 5 m lands in about 0.75 s
+// instead of the old floaty 0.95 s, so drops feel immediate.
+export const GRAVITY_Y = -18;
 export const REST_LINEAR_SPEED = 0.18;
 export const REST_ANGULAR_SPEED = 0.25;
 export const CRANE_AMPLITUDE = 3.1;
@@ -23,15 +25,22 @@ export const CRANE_AMPLITUDE = 3.1;
 export const CRANE_RISE_SPEED = 10;
 export const CRANE_DESCEND_SPEED = 0.55;
 
-// Swing frequency in cycles per second: about 1.6 times the original
-// pace at the start (0.208 vs 0.13) and at the end of the round
-// (0.432 vs 0.27), still rising slowly throughout.
-const CRANE_BASE_FREQUENCY = 0.208;
-const CRANE_FINAL_FREQUENCY = 0.432;
-const CRANE_RAMP_PER_SECOND = (CRANE_FINAL_FREQUENCY - CRANE_BASE_FREQUENCY) / 90;
+// Swing frequency in cycles per second. It eases up over the round
+// (0.20 to 0.30) and then speeds up again through the last 15 seconds
+// (0.30 to 0.48) for a tense finish, whatever round length was picked.
+const CRANE_BASE_FREQUENCY = 0.2;
+const CRANE_LATE_FREQUENCY = 0.3;
+const CRANE_FINAL_FREQUENCY = 0.48;
+const CRANE_RUSH_SECONDS = 15;
 const SUB_STEPS = 2;
 const VELOCITY_ITERATIONS = 10;
 const POSITION_ITERATIONS = 4;
+// A body calmer than this for this many ticks is put to sleep, so a
+// settled stack stops jittering instead of wobbling forever. Planck
+// wakes it again the moment something new lands on it.
+const CALM_LINEAR_SPEED = 0.12;
+const CALM_ANGULAR_SPEED = 0.2;
+const CALM_TICKS = 20;
 
 const worldsByPhysicsId = new Map();
 
@@ -46,25 +55,60 @@ function round4(value) {
 }
 
 /**
- * The crane's horizontal position at a moment in the round.
+ * The crane swing frequency at a moment in the round.
+ * @param {number} time - Seconds since play started.
+ * @param {number} [buildSeconds=60] - Round length in seconds.
+ * @returns {number} The frequency in cycles per second.
+ */
+export function craneFrequencyAt(time, buildSeconds = 60) {
+  const t = Math.max(0, Number.isFinite(time) ? time : 0);
+  const build = Number.isFinite(buildSeconds) && buildSeconds > 0 ? buildSeconds : 60;
+  const rushStart = Math.max(1, build - CRANE_RUSH_SECONDS);
+  if (t <= rushStart) {
+    const progress = Math.min(1, t / rushStart);
+    return CRANE_BASE_FREQUENCY
+      + (CRANE_LATE_FREQUENCY - CRANE_BASE_FREQUENCY) * progress;
+  }
+  const progress = Math.min(1, (t - rushStart) / CRANE_RUSH_SECONDS);
+  return CRANE_LATE_FREQUENCY
+    + (CRANE_FINAL_FREQUENCY - CRANE_LATE_FREQUENCY) * progress;
+}
+
+/**
+ * The crane's horizontal position at a moment in the round. The swing
+ * is the integral of craneFrequencyAt, so the speed-up in the last
+ * 15 seconds is smooth rather than a jump.
  * @param {number} phase - The lane's starting phase in radians.
  * @param {number} time - Seconds since play started.
+ * @param {number} [buildSeconds=60] - Round length in seconds.
  * @returns {number} The crane x in metres from the lane centre.
  */
-export function craneXAt(phase, time) {
+export function craneXAt(phase, time, buildSeconds = 60) {
   const t = Math.max(0, Number.isFinite(time) ? time : 0);
-  const cycles = CRANE_BASE_FREQUENCY * t + 0.5 * CRANE_RAMP_PER_SECOND * t * t;
+  const build = Number.isFinite(buildSeconds) && buildSeconds > 0 ? buildSeconds : 60;
+  const rushStart = Math.max(1, build - CRANE_RUSH_SECONDS);
+  const span = CRANE_LATE_FREQUENCY - CRANE_BASE_FREQUENCY;
+  let cycles;
+  if (t <= rushStart) {
+    cycles = CRANE_BASE_FREQUENCY * t + (0.5 * span * t * t) / rushStart;
+  } else {
+    const headCycles = CRANE_BASE_FREQUENCY * rushStart + 0.5 * span * rushStart;
+    const rush = t - rushStart;
+    const rushSpan = CRANE_FINAL_FREQUENCY - CRANE_LATE_FREQUENCY;
+    cycles = headCycles + CRANE_LATE_FREQUENCY * rush
+      + (0.5 * rushSpan * rush * rush) / CRANE_RUSH_SECONDS;
+  }
   return CRANE_AMPLITUDE * Math.sin(phase + cycles * Math.PI * 2);
 }
 
 /**
  * The crane's fastest horizontal speed at a moment in the round.
  * @param {number} time - Seconds since play started.
+ * @param {number} [buildSeconds=60] - Round length in seconds.
  * @returns {number} The speed in metres per second.
  */
-export function craneMaxSpeedAt(time) {
-  const t = Math.max(0, Number.isFinite(time) ? time : 0);
-  return CRANE_AMPLITUDE * Math.PI * 2 * (CRANE_BASE_FREQUENCY + CRANE_RAMP_PER_SECOND * t);
+export function craneMaxSpeedAt(time, buildSeconds = 60) {
+  return CRANE_AMPLITUDE * Math.PI * 2 * craneFrequencyAt(time, buildSeconds);
 }
 
 /**
@@ -97,7 +141,7 @@ export function createPhysics(state) {
     const platform = world.createBody({ position: new Vec2(0, -0.5) });
     platform.createFixture(new Box(PLATFORM_HALF, 0.5), { friction: 1.0, density: 0 });
     const record = {
-      playerId: lane.playerId, world, bodies: {}, touchedIds: new Set(),
+      playerId: lane.playerId, world, bodies: {}, touchedIds: new Set(), calm: {},
     };
     world.on('begin-contact', (contact) => {
       recordImpact(entry, record, contact);
@@ -209,8 +253,10 @@ export function placeObject(state, lane, type, x, y, angle) {
     position: new Vec2(x, y),
     angle,
     allowSleep: true,
-    linearDamping: 0.08,
-    angularDamping: 0.3,
+    // Almost no linear damping so drops fall briskly; a little more
+    // angular damping so landed junk stops spinning and wobbling.
+    linearDamping: 0.02,
+    angularDamping: 0.55,
   });
   body.createFixture(shapeFor(def), {
     density: def.density,
@@ -254,6 +300,7 @@ export function destroyObject(state, lane, instanceId) {
   if (record && body) {
     record.world.destroyBody(body);
     delete record.bodies[instanceId];
+    delete record.calm[instanceId];
   }
   const index = lane.objects.findIndex((entryObject) => entryObject.id === instanceId);
   if (index < 0) return null;
@@ -287,9 +334,41 @@ export function stepPhysics(state, dt) {
       mirrored.vy = round4(velocity.y);
       mirrored.av = round4(body.getAngularVelocity());
       if (record.touchedIds && record.touchedIds.has(mirrored.id)) mirrored.touched = true;
+      // Put a body that has stayed calm on a surface to sleep, so a
+      // finished stack rests still instead of creeping and jittering.
+      // A body in free fall is never calm for long, and planck wakes
+      // sleeping bodies on the next impact.
+      const calm = mirrored.touched
+        && Math.hypot(mirrored.vx, mirrored.vy) < CALM_LINEAR_SPEED
+        && Math.abs(mirrored.av) < CALM_ANGULAR_SPEED;
+      if (calm && mirrored.touched) {
+        record.calm[mirrored.id] = (record.calm[mirrored.id] || 0) + 1;
+        if (record.calm[mirrored.id] >= CALM_TICKS && body.isAwake()) {
+          body.setAwake(false);
+        }
+      } else {
+        record.calm[mirrored.id] = 0;
+      }
     }
   }
   const impacts = entry.impacts;
   entry.impacts = [];
   return impacts;
+}
+
+/**
+ * Freeze every body in every lane, for the measuring moment: once
+ * the heights are taken, nothing may topple and change them while
+ * the tapes run.
+ * @param {object} state - The game state.
+ * @returns {void}
+ */
+export function freezeAllBodies(state) {
+  const entry = worldsByPhysicsId.get(state.physicsId);
+  if (!entry) return;
+  for (const record of Object.values(entry.lanes)) {
+    for (const body of Object.values(record.bodies)) {
+      body.setAwake(false);
+    }
+  }
 }
