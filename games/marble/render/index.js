@@ -1,5 +1,7 @@
 import { clamp } from '../../../src/engine/math.js';
-import { courseById, getCourseWorld } from '../courses/index.js';
+import { courseById } from '../courses/index.js';
+import { createChaseState, chasePose } from './camera.js';
+import { sfx } from '../../../src/audio/sfx.js';
 import { buildCourse } from './course.js';
 import {
   createMarbleRecord, updateMarbleRecord, createYouMarker, updateYouMarker,
@@ -64,7 +66,13 @@ function createRig(r3d) {
     courseId: null,
     courseRecord: null,
     courseData: null,
-    world: null,
+    camState: createChaseState(),
+    rollAcc: 0,
+    rollX: 0,
+    rollZ: 0,
+    rollReady: false,
+    wasWaiting: false,
+    fadeT: -1,
     marbles: new Map(),
     time: 0,
     shake: 0,
@@ -131,8 +139,9 @@ function ensureCourse(courseId) {
   rig.courseGroup.add(rig.courseRecord.group);
   rig.courseId = course.id;
   rig.courseData = course;
-  rig.world = getCourseWorld(course);
   rig.camInit = false;
+  rig.camState = createChaseState();
+  rig.rollReady = false;
 }
 
 /**
@@ -186,7 +195,7 @@ function updateScene(view, ctx, dt) {
   ensureCourse(view.course || 'candy-cliffs');
   syncMarbles(ctx);
   const simTime = typeof view.time === 'number' ? view.time : rig.time;
-  if (rig.courseRecord) rig.courseRecord.update(simTime);
+  if (rig.courseRecord) rig.courseRecord.update(simTime, view.props, dt);
   rig.effects.update(dt);
 
   const marbles = view.marbles || [];
@@ -203,7 +212,7 @@ function updateScene(view, ctx, dt) {
     updateMarbleRecord(record, entry, {
       dt,
       time: rig.time,
-      world: rig.world,
+      course: rig.courseData,
       cameraPos,
       isLocal: entry.id === ctx.myId,
       localPos: fadeFocusPos,
@@ -218,46 +227,43 @@ function updateScene(view, ctx, dt) {
     rig.youMarker.group.visible = false;
   }
 
-  // Smoothed chase camera behind the subject's look yaw.
+  // Smoothed chase camera: mouse yaw through the pure damped chase state
+  // (see camera.js), so snapshot quantization and refresh-rate differences
+  // never reach the camera raw. Shake only ever comes from impact events.
   const subject = local || ranked[0] || null;
   if (subject) {
     const course = rig.courseData;
     const pos = subjectPosition(subject, course);
-    const yaw = subject.yawAngle || 0;
-    const speed = Math.hypot(subject.vx || 0, subject.vz || 0);
-    const forwardX = -Math.sin(yaw);
-    const forwardZ = -Math.cos(yaw);
-    const dist = clamp(6.2 + speed * 0.22, 6.2, 9);
-    const height = 3.0 + speed * 0.06;
-    rig.scratch.set(
-      pos.x - forwardX * dist,
-      pos.y + height,
-      pos.z - forwardZ * dist,
-    );
     const jumped = rig.subjectId !== subject.id
-      || (rig.camInit && rig.scratch.distanceTo(cameraPos) > 45);
-    if (!rig.camInit || jumped) {
-      cameraPos.copy(rig.scratch);
-      rig.camTarget.set(pos.x + forwardX * 4.5, pos.y + 0.7, pos.z + forwardZ * 4.5);
-      rig.camInit = true;
-    } else {
-      const posK = 1 - Math.exp(-dt * 7);
-      cameraPos.lerp(rig.scratch, posK);
-      rig.scratch.set(pos.x + forwardX * 4.5, pos.y + 0.7, pos.z + forwardZ * 4.5);
-      rig.camTarget.lerp(rig.scratch, 1 - Math.exp(-dt * 10));
+      || (rig.camInit && Math.hypot(pos.x - cameraPos.x, pos.z - cameraPos.z) > 45);
+    let tight = false;
+    if (course && course.samples) {
+      const idx = Math.round(subject.mi || 0);
+      const a = course.samples[Math.max(0, idx - 2)];
+      const b = course.samples[Math.min(course.samples.length - 1, idx + 2)];
+      if (a && b) {
+        const turn = Math.abs(Math.atan2(a.hx * b.hz - a.hz * b.hx, a.hx * b.hx + a.hz * b.hz));
+        tight = turn > 0.45;
+      }
     }
+    const pose = chasePose(rig.camState, {
+      x: pos.x, y: pos.y, z: pos.z,
+      vx: subject.vx || 0, vz: subject.vz || 0,
+      yaw: subject.yawAngle || 0,
+    }, dt, jumped || !rig.camInit, tight);
+    rig.camInit = true;
     rig.subjectId = subject.id;
     const shakeX = Math.sin(rig.time * 47) * rig.shake * 0.06;
     const shakeY = Math.cos(rig.time * 53) * rig.shake * 0.05;
     camera.position.set(
-      cameraPos.x + shakeX,
-      cameraPos.y + shakeY,
-      cameraPos.z,
+      pose.pos.x + shakeX,
+      pose.pos.y + shakeY,
+      pose.pos.z,
     );
-    camera.lookAt(rig.camTarget);
-    const wantedFov = clamp(62 + speed * 0.7, 62, 74);
-    if (Math.abs(camera.fov - wantedFov) > 0.1) {
-      camera.fov += (wantedFov - camera.fov) * Math.min(1, dt * 5);
+    rig.scratch.set(pose.target.x, pose.target.y, pose.target.z);
+    camera.lookAt(rig.scratch);
+    if (Math.abs(camera.fov - pose.fov) > 0.1) {
+      camera.fov += (pose.fov - camera.fov) * Math.min(1, dt * 5);
       camera.updateProjectionMatrix();
     }
   }
@@ -272,6 +278,26 @@ function updateScene(view, ctx, dt) {
     rig.localYaw = localEntry.yawAngle || 0;
   }
   rig.lastRanked = ranked;
+  // Quiet rolling sound: a soft tick every couple of metres on the ground.
+  if (local && local.g === 1 && !(local.wait > 0)) {
+    if (rig.rollReady) {
+      rig.rollAcc += Math.hypot((local.x || 0) - rig.rollX, (local.z || 0) - rig.rollZ);
+      if (rig.rollAcc > 2.4) {
+        rig.rollAcc = 0;
+        const speed = Math.hypot(local.vx || 0, local.vz || 0);
+        sfx.play('tick', { volume: 0.1, pitch: 0.65 + Math.min(speed, 18) * 0.02 });
+      }
+    }
+    rig.rollX = local.x || 0;
+    rig.rollZ = local.z || 0;
+    rig.rollReady = true;
+  } else {
+    rig.rollReady = false;
+    rig.rollAcc = 0;
+  }
+  const waitingNow = Boolean(local && (local.wait || 0) > 0);
+  if (rig.wasWaiting && !waitingNow) rig.fadeT = rig.time;
+  rig.wasWaiting = waitingNow;
   return local;
 }
 
@@ -297,6 +323,23 @@ export function renderMarble(r, view, ctx) {
   }
   const course = (rig && rig.courseData) || courseById(view.course || 'candy-cliffs');
   const ranked = rig && rig.lastRanked ? rig.lastRanked : rankedMarbles(view.marbles || []);
+  // Respawn fade: darken as the fall ends, then ease back in at the
+  // checkpoint so the teleport never pops.
+  if (rig && local) {
+    let alpha = 0;
+    const wait = local.wait || 0;
+    if (wait > 0) alpha = Math.max(alpha, 0.5 * (1 - clamp(wait, 0, 1)));
+    if (rig.fadeT >= 0) {
+      const age = rig.time - rig.fadeT;
+      if (age < 0.35) alpha = Math.max(alpha, 0.5 * (1 - age / 0.35));
+      else rig.fadeT = -1;
+    }
+    if (alpha > 0.01) {
+      r.shape.rect(0, 0, r.width || 1920, r.height || 1080, {
+        fill: r.palette.ink, outline: null, width: 0, alpha,
+      });
+    }
+  }
   drawHud(r, view, ctx, course, ranked, hudState);
   void local;
 }

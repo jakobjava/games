@@ -3,7 +3,7 @@ import {
   colorFor, palette, shade, tint, SLOT_SYMBOLS,
 } from '../../../src/gfx/palette.js';
 import { drawSymbol } from '../../../src/gfx/avatar.js';
-import { groundHeightAt } from '../../../src/engine/world3d.js';
+import { surfaceHeightAt } from '../track.js';
 import { blobShadow, toonMesh } from '../../../src/gfx3d/helpers.js';
 import { toThreeColor } from '../../../src/gfx3d/toon.js';
 import { createAvatar3d } from '../../../src/gfx3d/avatar3d.js';
@@ -265,7 +265,7 @@ export function reactMarble(record, kind, time) {
  * @returns {void}
  */
 export function updateMarbleRecord(record, entry, opts) {
-  const { dt, time, world, cameraPos } = opts;
+  const { dt, time, course, cameraPos } = opts;
   const waiting = (entry.wait || 0) > 0;
   record.holder.visible = !waiting;
   record.shadow.visible = false;
@@ -357,8 +357,11 @@ export function updateMarbleRecord(record, entry, opts) {
   });
 
   // Ground shadow on the surface below the marble.
-  if (world) {
-    const groundY = groundHeightAt(world, x, z, y + 0.4);
+  if (course) {
+    const groundY = surfaceHeightAt(
+      course, x, z, y + 0.4,
+      typeof entry.mi === 'number' ? entry.mi : -1,
+    );
     record.groundY = groundY;
     if (groundY !== null) {
       const above = (y - RADIUS) - groundY;

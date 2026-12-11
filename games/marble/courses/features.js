@@ -1,230 +1,219 @@
-import { tracePath } from './path.js';
-import { addBlock, addSlab } from './blocks.js';
+// Course features attached to a builder: shortcut ribbons beside the main
+// line, props-library placements and disc/seesaw/moving-block platforms,
+// all anchored to samples that already exist.
 
-// Course features placed on or over the track segments: the half-pipe,
-// raised beam shortcuts, boost strips, bumper poles, spinning bars and
-// the ferry platform. Moving elements are pure functions of time (see
-// ../elements.js for their positions at a given time).
+import { clamp } from '../../../src/engine/math.js';
+import { profileHeight } from '../track.js';
+
+const EPS = 1e-9;
 
 /**
- * Attach the feature methods to a builder.
+ * Quintic smootherstep on [0,1] (zero slope at both ends).
+ * @param {number} x - Input fraction.
+ * @returns {number} Smoothed fraction.
+ */
+function smoother(x) {
+  const t = clamp(x, 0, 1);
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+/**
+ * Attach shortcut, prop and platform placement methods to a builder.
  * @param {object} builder - The course builder.
  * @returns {void}
  */
 export function attachFeatures(builder) {
   /**
-   * Half-pipe channel: flat floor, slanted side ramps, outer decks and
-   * guard walls. opts: {color, sideColor, wallColor, rise}.
-   * @param {number} len - Segment length in meters.
-   * @param {object} [opts] - Colours and side rise.
-   * @returns {object} Segment record.
+   * Remember the current sample as a shortcut entry; author the main
+   * segments beside the shortcut, then call shortcutEnd().
+   * @param {object} opts - {side (1 right, -1 left), offset, up, width}.
+   * @returns {object} The shortcut state.
    */
-  builder.halfPipe = (len, opts = {}) => {
-    len *= builder.lengthScale;
-    const rise = opts.rise || 1.6;
-    const cx = builder.x;
-    const zNear = builder.z;
-    const zFar = builder.z - len;
-    const topY = builder.y;
-    // Floor.
-    addSlab(builder, cx, cx, zNear, zFar, topY, 4, { color: opts.color });
-    // Side ramps (uphill away from the floor) and their outer decks.
-    addBlock(
-      builder,
-      { x: cx - 4.5, y: topY, z: zFar }, { x: cx - 2, y: topY + rise, z: zNear },
-      { color: opts.sideColor, ramp: 'west' },
-    );
-    addBlock(
-      builder,
-      { x: cx + 2, y: topY, z: zFar }, { x: cx + 4.5, y: topY + rise, z: zNear },
-      { color: opts.sideColor, ramp: 'east' },
-    );
-    addSlab(builder, cx - 5.1, cx - 5.1, zNear, zFar, topY + rise, 1.2, { color: opts.color });
-    addSlab(builder, cx + 5.1, cx + 5.1, zNear, zFar, topY + rise, 1.2, { color: opts.color });
-    // Guard walls on the outer edges so the channel keeps its marbles.
-    addBlock(
-      builder,
-      { x: cx - 5.85, y: topY + rise, z: zFar }, { x: cx - 5.5, y: topY + rise + 1.1, z: zNear },
-      { color: opts.wallColor },
-    );
-    addBlock(
-      builder,
-      { x: cx + 5.5, y: topY + rise, z: zFar }, { x: cx + 5.85, y: topY + rise + 1.1, z: zNear },
-      { color: opts.wallColor },
-    );
-    tracePath(builder, { x: cx, y: topY, z: zFar });
-    builder.z = zFar;
-    return {
-      cx, cz: (zNear + zFar) / 2, topY, startX: cx, startZ: zNear, endX: cx, endZ: zFar, width: 11.7,
+  builder.shortcutBegin = (opts = {}) => {
+    builder.shortcutState = {
+      startIndex: builder.samples.length - 1,
+      side: opts.side !== undefined ? opts.side : 1,
+      offset: opts.offset || 3.2,
+      up: opts.up || 1.1,
+      width: opts.width || 2.1,
     };
+    return builder.shortcutState;
   };
 
   /**
-   * Raised beam shortcut running beside the next stretch of main track.
-   * Adds entry ramp, beam and exit ramp blocks over the next len meters;
-   * the caller then lays that many meters of main track. The beam sits
-   * over the main platform, so falling off it lands on the main route.
-   * opts: {side, offset, up, width, color, rampColor, speed, phase}.
-   * @param {number} len - Shortcut length in meters.
-   * @param {object} [opts] - Side, lane offset, height and colours.
-   * @returns {object} The recorded shortcut.
+   * Build the shortcut ribbon beside the main segments since shortcutBegin.
+   * @returns {object} The alt track record.
    */
-  builder.shortcutBeam = (len, opts = {}) => {
-    len *= builder.lengthScale;
-    const side = opts.side || 1;
-    const offset = opts.offset || 3;
-    const up = opts.up || 0.9;
-    const width = opts.width || 1.6;
-    const beamX = builder.x + side * offset;
-    const zNear = builder.z;
-    const zFar = builder.z - len;
-    const topY = builder.y;
-    const entryLen = Math.min(5, len * 0.25);
-    const exitLen = Math.min(5, len * 0.25);
-    // Entry ramp up from the main surface.
-    addBlock(
-      builder,
-      { x: beamX - width / 2, y: topY, z: zNear - entryLen },
-      { x: beamX + width / 2, y: topY + up, z: zNear },
-      { color: opts.rampColor, ramp: 'north' },
-    );
-    // The beam itself.
-    addSlab(builder, beamX, beamX, zNear - entryLen, zFar + exitLen, topY + up, width, {
-      color: opts.color, thick: 0.5,
-    });
-    // Exit ramp down.
-    addBlock(
-      builder,
-      { x: beamX - width / 2, y: topY, z: zFar },
-      { x: beamX + width / 2, y: topY + up, z: zFar + exitLen },
-      { color: opts.rampColor, ramp: 'south' },
-    );
-    const points = [
-      { x: beamX, y: topY, z: zNear },
-      { x: beamX, y: topY + up, z: zNear - entryLen },
-      { x: beamX, y: topY + up, z: (zNear + zFar) / 2, risk: 1 },
-      { x: beamX, y: topY + up, z: zFar + exitLen },
-      { x: beamX, y: topY, z: zFar },
-    ];
+  builder.shortcutEnd = () => {
+    const state = builder.shortcutState;
+    if (!state) throw new Error('shortcutEnd without shortcutBegin');
+    const main = builder.samples;
+    const samples = [];
+    let length = 0;
+    let prev = null;
+    for (let i = state.startIndex; i < main.length; i += 1) {
+      const m = main[i];
+      const distFromStart = m.s - main[state.startIndex].s;
+      const distToEnd = main[main.length - 1].s - m.s;
+      const rampF = smoother(Math.min(1, Math.min(distFromStart, distToEnd) / 6));
+      const lat = state.side * state.offset * rampF;
+      const sample = {
+        x: m.x + m.rx * lat,
+        y: m.y + state.up * rampF,
+        z: m.z + m.rz * lat,
+        hx: m.hx, hz: m.hz, rx: m.rx, rz: m.rz, yaw: m.yaw,
+        halfW: m.halfW + (state.width / 2 - m.halfW) * rampF,
+        bank: m.bank, sideRise: 0, profilePow: 2, guard: false,
+        token: m.token, noSurf: false,
+        s: 0, mainProg: m.s, mainIndex: i,
+      };
+      if (prev) length += Math.hypot(sample.x - prev.x, sample.y - prev.y, sample.z - prev.z);
+      sample.s = length;
+      samples.push(sample);
+      prev = sample;
+    }
     const record = {
-      points, entry: { x: beamX, y: topY, z: zNear }, exit: { x: beamX, y: topY, z: zFar },
-      topY: topY + up, power: opts.power || 0,
+      samples,
+      entryIndex: state.startIndex,
+      exitIndex: main.length - 1,
+      entryProg: main[state.startIndex].s,
+      exitProg: main[main.length - 1].s,
+      side: state.side, offset: state.offset, up: state.up, width: state.width,
     };
+    builder.altTracks.push(record);
     builder.shortcuts.push(record);
+    builder.shortcutState = null;
     return record;
   };
 
   /**
-   * Flat segment with a boost strip over it. opts are flat opts plus
-   * {power, boostWidth}.
-   * @param {number} len - Segment length in meters.
-   * @param {object} [opts] - Flat options and boost power.
-   * @returns {object} The recorded boost strip.
+   * Interpolated main-track frame at an arc-length position.
+   * @param {number} sTarget - Arc length along the main track.
+   * @param {number} lateral - Lateral offset (meters to the right).
+   * @returns {object} {x, y (surface), z, hx, hz, rx, rz, yaw, index}.
    */
-  builder.boostFlat = (len, opts = {}) => {
-    const startX = builder.x;
-    const startZ = builder.z;
-    const seg = builder.flat(len, opts);
-    const record = {
-      x: seg.cx, z: seg.cz, hw: (opts.boostWidth || 4.4) / 2, hd: Math.abs(seg.endZ - seg.startZ) / 2,
-      topY: builder.y, dirX: 0, dirZ: -1, power: opts.power || 8.5,
+  builder.sampleAt = (sTarget, lateral = 0) => {
+    const samples = builder.samples;
+    let index = samples.length - 2;
+    for (let i = 0; i < samples.length - 1; i += 1) {
+      if (sTarget <= samples[i + 1].s || i === samples.length - 2) {
+        index = i;
+        break;
+      }
+    }
+    const a = samples[index];
+    const b = samples[index + 1] || a;
+    const span = Math.max(EPS, b.s - a.s);
+    const f = clamp((sTarget - a.s) / span, 0, 1);
+    const lerp = (p, q) => p + (q - p) * f;
+    let rx = lerp(a.rx, b.rx);
+    let rz = lerp(a.rz, b.rz);
+    let hx = lerp(a.hx, b.hx);
+    let hz = lerp(a.hz, b.hz);
+    const rl = Math.hypot(rx, rz) || 1;
+    const hl = Math.hypot(hx, hz) || 1;
+    rx /= rl; rz /= rl; hx /= hl; hz /= hl;
+    const params = {
+      halfW: lerp(a.halfW, b.halfW), bank: lerp(a.bank, b.bank),
+      sideRise: lerp(a.sideRise, b.sideRise), profilePow: lerp(a.profilePow, b.profilePow),
     };
-    void startX;
-    void startZ;
-    builder.boosts.push(record);
-    return record;
+    const cx = lerp(a.x, b.x);
+    const cy = lerp(a.y, b.y);
+    const cz = lerp(a.z, b.z);
+    return {
+      x: cx + rx * lateral,
+      y: cy + profileHeight(params, lateral),
+      z: cz + rz * lateral,
+      hx, hz, rx, rz,
+      yaw: Math.atan2(-hx, -hz),
+      index, params,
+    };
   };
 
   /**
-   * Record a boost strip at an explicit rectangle (for beam shortcuts).
-   * @param {object} strip - {x, z, hw, hd, topY, power}.
-   * @returns {object} The recorded strip.
+   * Place a props-library prop on the track.
+   * @param {string} type - Prop type (jumpPad, boost, conveyor, bumper, spinner, ice).
+   * @param {object} [opts] - {ds (along from cursor), lateral, angleOffset, ...prop params}.
+   * @returns {object} The prop definition.
    */
-  builder.boostAt = (strip) => {
-    const record = {
-      x: strip.x, z: strip.z, hw: strip.hw, hd: strip.hd, topY: strip.topY,
-      dirX: strip.dirX || 0, dirZ: strip.dirZ === undefined ? -1 : strip.dirZ,
-      power: strip.power || 8.5,
+  builder.prop = (type, opts = {}) => {
+    const ds = opts.ds || 0;
+    const lateral = opts.lateral || 0;
+    const here = builder.samples[builder.samples.length - 1];
+    const at = builder.sampleAt(here.s + ds, lateral);
+    const { ds: _ds, lateral: _lat, angleOffset, ...params } = opts;
+    void _ds; void _lat;
+    const angle = Math.atan2(at.hz, at.hx) + (angleOffset || 0);
+    const def = {
+      type,
+      id: `${type}${builder.propDefs.length}`,
+      x: at.x, y: at.y, z: at.z, angle,
+      ...params,
     };
-    builder.boosts.push(record);
-    return record;
+    builder.propDefs.push(def);
+    return def;
   };
 
   /**
-   * Place a bumper (pole obstacle) at an explicit spot.
-   * @param {object} spot - {x, z, topY, r, color}.
-   * @returns {object} The recorded bumper.
+   * Place a rotating disc platform on the track.
+   * @param {object} [opts] - {ds, lateral, r, omega, topOffset}.
+   * @returns {object} The disc record.
    */
-  builder.bumper = (spot) => {
-    const record = {
-      x: spot.x, z: spot.z, baseY: spot.topY, r: spot.r || 0.45, h: 1.2,
+  builder.disc = (opts = {}) => {
+    const here = builder.samples[builder.samples.length - 1];
+    const at = builder.sampleAt(here.s + (opts.ds || 0), opts.lateral || 0);
+    const disc = {
+      x: at.x, z: at.z, topY: at.y + (opts.topOffset || 0),
+      hx: at.hx, hz: at.hz, rx: at.rx, rz: at.rz,
+      r: opts.r || 3.4, omega: opts.omega !== undefined ? opts.omega : 0.7,
     };
-    builder.bumpers.push(record);
-    // A low square base the marble can roll over, topped by the pole the
-    // element collision pushes away from.
-    addBlock(
-      builder,
-      { x: spot.x - 0.38, y: spot.topY, z: spot.z - 0.38 },
-      { x: spot.x + 0.38, y: spot.topY + 0.22, z: spot.z + 0.38 },
-      { color: spot.color },
+    builder.discs.push(disc);
+    return disc;
+  };
+
+  /**
+   * Place a seesaw plank across the track.
+   * @param {object} [opts] - {ds, lateral, len, width, period, phase, tilt}.
+   * @returns {object} The seesaw record.
+   */
+  builder.seesaw = (opts = {}) => {
+    const here = builder.samples[builder.samples.length - 1];
+    const at = builder.sampleAt(here.s + (opts.ds || 0), opts.lateral || 0);
+    const plank = {
+      x: at.x, z: at.z, y: at.y + 0.1,
+      hx: at.hx, hz: at.hz, rx: at.rx, rz: at.rz,
+      halfLen: (opts.len || 7) / 2, halfW: (opts.width || 3.4) / 2,
+      period: opts.period || 4.5, phase: opts.phase || 0, tilt: opts.tilt || 0.17,
+    };
+    builder.seesaws.push(plank);
+    return plank;
+  };
+
+  /**
+   * Place a moving block (props library) ferrying between two track points.
+   * opts: {ds, lateral, toDs, toLateral, toDy, w, d, h, period, phase}.
+   * @param {object} [opts] - Placement and size options.
+   * @returns {object} The prop definition.
+   */
+  builder.movingBlock = (opts = {}) => {
+    const here = builder.samples[builder.samples.length - 1];
+    const from = builder.sampleAt(here.s + (opts.ds || 0), opts.lateral || 0);
+    const to = builder.sampleAt(
+      here.s + (opts.ds || 0) + (opts.toDs || 0),
+      (opts.lateral || 0) + (opts.toLateral || 0),
     );
-    return record;
-  };
-
-  /**
-   * Place a spinning bar over the track at an explicit spot.
-   * @param {object} spot - {x, z, topY, halfLen, radius, speed, phase, color}.
-   * @returns {object} The recorded spinner.
-   */
-  builder.spinner = (spot) => {
-    const record = {
-      x: spot.x, z: spot.z, y: spot.topY + 0.78,
-      halfLen: spot.halfLen || 3.4, radius: spot.radius || 0.26,
-      speed: spot.speed || 1.1, phase: spot.phase || 0,
+    const h = opts.h || 0.9;
+    const def = {
+      type: 'movingBlock',
+      id: `movingBlock${builder.propDefs.length}`,
+      x: from.x, y: from.y - h, z: from.z,
+      x2: to.x, y2: to.y + (opts.toDy || 0) - h, z2: to.z,
+      w: opts.w || 4.4, d: opts.d || 4.4, h,
+      period: opts.period || 5, phase: opts.phase || 0,
+      angle: Math.atan2(from.hz, from.hx),
     };
-    builder.spinners.push(record);
-    // Centre pole block.
-    addBlock(
-      builder,
-      { x: spot.x - 0.3, y: spot.topY, z: spot.z - 0.3 },
-      { x: spot.x + 0.3, y: spot.topY + 1.05, z: spot.z + 0.3 },
-      { color: spot.color },
-    );
-    return record;
-  };
-
-  /**
-   * Ferry: a moving platform crossing a gap while the track shifts
-   * sideways by travelX. Advances the cursor over the gap.
-   * opts: {width, color, speed, phase}.
-   * @param {number} gapLen - Gap length along z.
-   * @param {number} travelX - Sideways shift over the gap.
-   * @param {object} [opts] - Platform size and motion.
-   * @returns {object} The recorded mover.
-   */
-  builder.ferry = (gapLen, travelX, opts = {}) => {
-    gapLen *= builder.lengthScale;
-    const record = {
-      kind: 'ferry',
-      id: builder.movers.length,
-      x0: builder.x,
-      zc: builder.z - gapLen / 2,
-      topY: builder.y,
-      w: opts.width || 4.4,
-      d: gapLen + 2.6,
-      travelX,
-      speed: opts.speed || 0.5,
-      phase: opts.phase || 0,
-      nearZ: builder.z,
-      farZ: builder.z - gapLen,
-      entryX: builder.x,
-      exitX: builder.x + travelX,
-    };
-    builder.movers.push(record);
-    tracePath(builder, { x: builder.x + travelX, y: builder.y, z: builder.z - gapLen }, { risk: 1 });
-    builder.x += travelX;
-    builder.z -= gapLen;
-    return record;
+    builder.propDefs.push(def);
+    return def;
   };
 
 }

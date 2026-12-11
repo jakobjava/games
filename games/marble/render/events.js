@@ -102,6 +102,17 @@ export function handleMarbleEvent(rig, hudState, r, event, ctx) {
     if (rig) rig.shake = Math.min(0.7, rig.shake + amount);
   };
 
+  if (type === 'jumpLaunch') {
+    reactMarble(recordOf(data.playerId), 'jump', time);
+    if (data.playerId === mine) {
+      sfx.play('propLaunch', { volume: 0.5, pitch: 1.1 });
+      ringAt(data.x || 0, data.y || 0, data.z || 0, 'text', 1.4);
+    } else {
+      playAt(rig, 'propLaunch', data.x || 0, data.z || 0, { volume: 0.35 });
+    }
+    return;
+  }
+
   if (type === 'jump') {
     reactMarble(recordOf(data.playerId), 'jump', time);
     if (data.playerId === mine) {
@@ -117,10 +128,10 @@ export function handleMarbleEvent(rig, hudState, r, event, ctx) {
       color: 'sand', count: 5, speed: [0.6, 1.8], life: [0.2, 0.4], size: [0.04, 0.08], gravity: 1.5, up: 0.8,
     });
     if (data.playerId === mine) {
-      sfx.play('hit', { volume: 0.55, pitch: 0.75 });
-      shake(0.12);
+      sfx.play('hit', { volume: 0.38, pitch: 0.75 });
+      shake(0.08);
     } else {
-      playAt(rig, 'hit', data.x || 0, data.z || 0, { volume: 0.4, pitch: 0.8 });
+      playAt(rig, 'hit', data.x || 0, data.z || 0, { volume: 0.28, pitch: 0.8 });
     }
     return;
   }

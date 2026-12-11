@@ -1,163 +1,145 @@
+// Moving platform surfaces that are not part of the track ribbon: rotating
+// discs, seesaw planks and moving blocks (the props library's movingBlock,
+// positioned with its pure time function). Everything here is a pure
+// function of time and position, so every client agrees without state.
+
+import { clamp } from '../../src/engine/math.js';
+import { movingBlockPosition } from '../../src/props/geometry.js';
 import { RADIUS } from './movement.js';
 
-// Pure-function course elements: ferry platforms, spinning bars, bumper
-// poles and boost strips. Positions depend only on the given time, never
-// on stored state, so every client can agree on them.
-
 /**
- * Sideways offset of a ferry platform at a time (0 at the near side,
- * travelX at the far side, easing to rest at both ends).
- * @param {object} mover - Ferry record from the course builder.
+ * Centre base position of a moving block at a time.
+ * @param {object} prop - Normalized movingBlock prop (sx/sy/sz to tx/ty/tz).
  * @param {number} time - Seconds since play started.
- * @returns {number} The offset along x.
+ * @returns {{x: number, y: number, z: number}} Base centre (y is the bottom).
  */
-export function ferryOffsetAt(mover, time) {
-  const wave = 0.5 - 0.5 * Math.cos(mover.speed * time + mover.phase);
-  return mover.travelX * wave;
+export function moverCenterAt(prop, time) {
+  return movingBlockPosition(prop, time);
 }
 
 /**
- * Centre position of a ferry platform at a time.
- * @param {object} mover - Ferry record from the course builder.
+ * Tilt angle of a seesaw plank at a time, radians around its lateral axis.
+ * @param {object} seesaw - Seesaw record {period, phase, tilt}.
  * @param {number} time - Seconds since play started.
- * @returns {{x: number, y: number, z: number}} The platform centre top.
+ * @returns {number} Tilt (positive raises the far end along +heading).
  */
-export function ferryCenterAt(mover, time) {
-  return { x: mover.x0 + ferryOffsetAt(mover, time), y: mover.topY, z: mover.zc };
+export function seesawAngleAt(seesaw, time) {
+  const period = seesaw.period || 4;
+  const wave = Math.sin((Math.PI * 2 * time) / period + (seesaw.phase || 0));
+  return (seesaw.tilt || 0.16) * wave;
 }
 
 /**
- * Collision block of a ferry platform at a time.
- * @param {object} mover - Ferry record from the course builder.
+ * Tangential surface velocity of a rotating disc at a point.
+ * @param {object} disc - Disc record {x, z, omega}.
+ * @param {{x: number, z: number}} pos - Point on the disc.
+ * @returns {{x: number, y: number, z: number}} Surface velocity.
+ */
+export function discSurfaceVelocity(disc, pos) {
+  const dx = pos.x - disc.x;
+  const dz = pos.z - disc.z;
+  return { x: -disc.omega * dz, y: 0, z: disc.omega * dx };
+}
+
+/**
+ * Support candidates from discs, seesaws and moving blocks near a position.
+ * @param {object} course - Course definition {discs, seesaws, movers}.
+ * @param {{x: number, y: number, z: number}} pos - Sphere centre.
  * @param {number} time - Seconds since play started.
- * @returns {object} Block {min, max, platformId} for the sphere mover.
+ * @returns {Array<object>} Candidates for track.js querySupport.
  */
-export function ferryBlockAt(mover, time) {
-  const centre = ferryCenterAt(mover, time);
-  return {
-    min: { x: centre.x - mover.w / 2, y: mover.topY - 1.2, z: centre.z - mover.d / 2 },
-    max: { x: centre.x + mover.w / 2, y: mover.topY, z: centre.z + mover.d / 2 },
-    platformId: mover.id,
-  };
-}
+export function platformSupport(course, pos, time) {
+  const out = [];
+  const slack = RADIUS * 0.55;
 
-/**
- * How far a ferry moved between two times (for carrying a resting marble).
- * @param {object} mover - Ferry record from the course builder.
- * @param {number} fromTime - Start time.
- * @param {number} toTime - End time.
- * @returns {{x: number, y: number, z: number}} The movement delta.
- */
-export function ferryDeltaAt(mover, fromTime, toTime) {
-  return {
-    x: ferryOffsetAt(mover, toTime) - ferryOffsetAt(mover, fromTime),
-    y: 0,
-    z: 0,
-  };
-}
-
-/**
- * Angle of a spinning bar at a time, radians in the XZ plane.
- * @param {object} spinner - Spinner record from the course builder.
- * @param {number} time - Seconds since play started.
- * @returns {number} The bar angle.
- */
-export function spinnerAngleAt(spinner, time) {
-  return spinner.phase + spinner.speed * time;
-}
-
-/**
- * Endpoints of a spinning bar at a time.
- * @param {object} spinner - Spinner record from the course builder.
- * @param {number} time - Seconds since play started.
- * @returns {{a: object, b: object}} The bar end centres.
- */
-export function spinnerEndsAt(spinner, time) {
-  const angle = spinnerAngleAt(spinner, time);
-  const dx = Math.cos(angle) * spinner.halfLen;
-  const dz = Math.sin(angle) * spinner.halfLen;
-  return {
-    a: { x: spinner.x - dx, y: spinner.y, z: spinner.z - dz },
-    b: { x: spinner.x + dx, y: spinner.y, z: spinner.z + dz },
-  };
-}
-
-/**
- * Push a sphere out of a capsule segment and bounce its velocity, in the
- * horizontal plane. Returns the impact speed along the separation normal,
- * or 0 when there was no contact. Used for bars and bumper poles.
- * @param {object} marble - Marble-like {pos, vel} to mutate.
- * @param {{x: number, y: number, z: number}} a - Segment start.
- * @param {{x: number, y: number, z: number}} b - Segment end.
- * @param {number} radius - Segment radius.
- * @param {number} rest - Restitution along the normal.
- * @param {object} [surfaceVel] - Velocity of the segment surface here.
- * @returns {number} Impact speed, or 0 without contact.
- */
-export function pushOutOfSegment(marble, a, b, radius, rest, surfaceVel = { x: 0, y: 0, z: 0 }) {
-  const abx = b.x - a.x;
-  const aby = b.y - a.y;
-  const abz = b.z - a.z;
-  const lenSq = abx * abx + aby * aby + abz * abz;
-  let t = 0;
-  if (lenSq > 1e-12) {
-    t = ((marble.pos.x - a.x) * abx + (marble.pos.y - a.y) * aby + (marble.pos.z - a.z) * abz) / lenSq;
-    t = Math.max(0, Math.min(1, t));
+  for (let i = 0; i < (course.discs || []).length; i += 1) {
+    const disc = course.discs[i];
+    const dx = pos.x - disc.x;
+    const dz = pos.z - disc.z;
+    const hd = Math.hypot(dx, dz);
+    if (hd > disc.r + slack) continue;
+    const point = { x: pos.x, y: disc.topY, z: pos.z };
+    out.push({
+      kind: 'disc', surfId: i, trackId: -1, u: 0,
+      point, normal: { x: 0, y: 1, z: 0 },
+      forward: { x: disc.hx || 0, y: 0, z: disc.hz || -1 },
+      right: { x: disc.rx || 1, y: 0, z: disc.rz || 0 },
+      dist: pos.y - disc.topY, guard: false, halfW: disc.r,
+      score: (pos.y - (disc.topY + RADIUS)) ** 2 + Math.max(0, hd - disc.r) ** 2,
+      platform: disc,
+    });
   }
-  const cx = a.x + abx * t;
-  const cy = a.y + aby * t;
-  const cz = a.z + abz * t;
-  let nx = marble.pos.x - cx;
-  let ny = marble.pos.y - cy;
-  let nz = marble.pos.z - cz;
-  const dist = Math.hypot(nx, ny, nz);
-  const minDist = RADIUS + radius;
-  if (dist >= minDist || dist < 1e-9) return 0;
-  nx /= dist;
-  ny /= dist;
-  nz /= dist;
-  marble.pos.x = cx + nx * minDist;
-  marble.pos.y = cy + ny * minDist;
-  marble.pos.z = cz + nz * minDist;
-  const relX = marble.vel.x - surfaceVel.x;
-  const relY = marble.vel.y - surfaceVel.y;
-  const relZ = marble.vel.z - surfaceVel.z;
-  const vn = relX * nx + relY * ny + relZ * nz;
-  if (vn < 0) {
-    marble.vel.x -= (1 + rest) * vn * nx;
-    marble.vel.y -= (1 + rest) * vn * ny;
-    marble.vel.z -= (1 + rest) * vn * nz;
-  }
-  // The moving surface drags the marble along with it a little.
-  marble.vel.x += surfaceVel.x * 0.35;
-  marble.vel.z += surfaceVel.z * 0.35;
-  return -vn > 0 ? -vn : 0;
-}
 
-/**
- * Whether a marble sits on a boost strip and the strip may fire.
- * @param {object} marble - Marble-like {pos, grounded, boostCd}.
- * @param {object} strip - Boost strip record {x, z, hw, hd, topY}.
- * @returns {boolean} True when the strip fires this tick.
- */
-export function boostReady(marble, strip) {
-  if (!marble.grounded || (marble.boostCd || 0) > 0) return false;
-  if (Math.abs(marble.pos.x - strip.x) > strip.hw) return false;
-  if (Math.abs(marble.pos.z - strip.z) > strip.hd) return false;
-  return Math.abs(marble.pos.y - RADIUS - strip.topY) < 0.9;
-}
-
-/**
- * Speed cap applied after a boost impulse.
- * @param {object} marble - Marble-like {vel} to mutate.
- * @param {number} maxSpeed - Horizontal speed cap.
- * @returns {void}
- */
-export function capHorizontalSpeed(marble, maxSpeed) {
-  const speed = Math.hypot(marble.vel.x, marble.vel.z);
-  if (speed > maxSpeed) {
-    const scale = maxSpeed / speed;
-    marble.vel.x *= scale;
-    marble.vel.z *= scale;
+  for (let i = 0; i < (course.seesaws || []).length; i += 1) {
+    const plank = course.seesaws[i];
+    const relX = pos.x - plank.x;
+    const relZ = pos.z - plank.z;
+    const along = relX * plank.hx + relZ * plank.hz;
+    const lat = relX * plank.rx + relZ * plank.rz;
+    if (Math.abs(along) > plank.halfLen + slack || Math.abs(lat) > plank.halfW + slack) continue;
+    // The plank tilts across the track (around the heading axis), so its
+    // entry and exit edges stay at track level and only the balance across
+    // the plank changes while crossing it.
+    const tilt = seesawAngleAt(plank, time);
+    const slope = Math.tan(tilt);
+    const clampedAlong = clamp(along, -plank.halfLen, plank.halfLen);
+    const clampedLat = clamp(lat, -plank.halfW, plank.halfW);
+    const point = {
+      x: plank.x + plank.hx * clampedAlong + plank.rx * clampedLat,
+      y: plank.y + slope * clampedLat,
+      z: plank.z + plank.hz * clampedAlong + plank.rz * clampedLat,
+    };
+    let nx = -plank.rx * slope;
+    let ny = 1;
+    let nz = -plank.rz * slope;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl; ny /= nl; nz /= nl;
+    const dist = (pos.x - point.x) * nx + (pos.y - point.y) * ny + (pos.z - point.z) * nz;
+    const cx = point.x + nx * RADIUS;
+    const cy = point.y + ny * RADIUS;
+    const cz = point.z + nz * RADIUS;
+    out.push({
+      kind: 'seesaw', surfId: i, trackId: -1, u: lat,
+      point, normal: { x: nx, y: ny, z: nz },
+      forward: { x: plank.hx, y: 0, z: plank.hz },
+      right: { x: plank.rx, y: slope, z: plank.rz },
+      dist, guard: false, halfW: plank.halfW,
+      score: (pos.x - cx) ** 2 + (pos.y - cy) ** 2 + (pos.z - cz) ** 2,
+      platform: plank,
+    });
   }
+
+  const movers = course.movers || [];
+  for (let i = 0; i < movers.length; i += 1) {
+    const prop = movers[i];
+    const centre = moverCenterAt(prop, time);
+    const topY = centre.y + (prop.h || 0);
+    const dirX = Math.cos(prop.angle || 0);
+    const dirZ = Math.sin(prop.angle || 0);
+    const relX = pos.x - centre.x;
+    const relZ = pos.z - centre.z;
+    const along = relX * dirX + relZ * dirZ;
+    const lat = -relX * dirZ + relZ * dirX;
+    if (Math.abs(along) > (prop.w || 0) / 2 + slack || Math.abs(lat) > (prop.d || prop.h || 0) / 2 + slack) {
+      continue;
+    }
+    const clampedAlong = clamp(along, -(prop.w || 0) / 2, (prop.w || 0) / 2);
+    const clampedLat = clamp(lat, -(prop.d || prop.h || 0) / 2, (prop.d || prop.h || 0) / 2);
+    const point = {
+      x: centre.x + dirX * clampedAlong - dirZ * clampedLat,
+      y: topY,
+      z: centre.z + dirZ * clampedAlong + dirX * clampedLat,
+    };
+    out.push({
+      kind: 'mover', surfId: i, trackId: -1, u: lat,
+      point, normal: { x: 0, y: 1, z: 0 },
+      forward: { x: dirX, y: 0, z: dirZ },
+      right: { x: -dirZ, y: 0, z: dirX },
+      dist: pos.y - topY, guard: false, halfW: (prop.d || prop.h || 0) / 2,
+      score: (pos.y - (topY + RADIUS)) ** 2,
+      platform: prop,
+    });
+  }
+
+  return out;
 }

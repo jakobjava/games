@@ -73,9 +73,11 @@ export function addSkyDecor(three, course, shared) {
   // Distant floating islands and clouds, seeded per course so the sky is
   // the same on every machine. Anchored to spline points for height.
   const rng = createRng(`${course.id}-sky`);
-  const islandTops = course.id === 'clockwork'
+  const islandTops = course.id === 'clockwork-tower'
     ? ['stone', 'wood', 'stone']
-    : (course.id === 'sky-rails' ? ['ice', 'grass', 'ice'] : ['grass', 'sand', 'grass']);
+    : (course.id === 'sky-rails' ? ['ice', 'grass', 'ice']
+      : (course.id === 'pinball-plunge' ? ['sand', 'water', 'grass']
+        : ['grass', 'sand', 'grass']));
   const rockGeo = track(new three.ConeGeometry(1, 1, 7));
   const trunkGeo = track(new three.CylinderGeometry(0.14, 0.2, 1.2, 8));
   for (let index = 0; index < 16; index += 1) {

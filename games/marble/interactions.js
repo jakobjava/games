@@ -1,84 +1,79 @@
 import { round1 } from '../../src/engine/math.js';
+import { stepProps, bodiesInProp } from '../../src/props/index.js';
 import { RADIUS } from './movement.js';
-import {
-  spinnerEndsAt, pushOutOfSegment, boostReady, capHorizontalSpeed,
-} from './elements.js';
 
-// Per-tick interactions after movement: spinning bars, bumper poles and
-// boost strips along the course, plus elastic marble-versus-marble bumps.
-
-/**
- * Clamp a number to [0, 1].
- * @param {number} value - The value.
- * @returns {number} The clamped value.
- */
-function clamp01(value) {
-  return Math.max(0, Math.min(1, value));
-}
+// Per-tick interactions after movement: props-library elements (jump pads,
+// boost strips, conveyors, bumpers, spinners) stepped through the shared
+// library, plus elastic marble-versus-marble bumps. The library tests
+// bodies in the XZ plane only, so each prop is stepped with just the
+// marbles near its height (track spirals pass over their own lower loops).
+// Moving blocks are carried by the movement code instead (their position
+// is the library's pure time function), so they are skipped here.
 
 /**
- * Velocity of a spinning bar surface at the point nearest a marble.
- * @param {object} spinner - Spinner record.
- * @param {object} a - Bar end a.
- * @param {object} b - Bar end b.
- * @param {object} pos - Marble centre.
- * @returns {{x: number, y: number, z: number}} Surface velocity.
+ * Whether a marble is near a prop's height, so XZ triggers apply to it.
+ * @param {object} prop - Live prop state.
+ * @param {object} marble - Marble state {pos}.
+ * @returns {boolean} True when the marble should interact with the prop.
  */
-function spinnerSurfaceVelocity(spinner, a, b, pos) {
-  const abx = b.x - a.x;
-  const aby = b.y - a.y;
-  const abz = b.z - a.z;
-  const lenSq = abx * abx + aby * aby + abz * abz;
-  let t = 0;
-  if (lenSq > 1e-12) {
-    t = clamp01(((pos.x - a.x) * abx + (pos.y - a.y) * aby + (pos.z - a.z) * abz) / lenSq);
+function nearPropHeight(prop, marble) {
+  const centreY = marble.pos.y;
+  const surfaceY = centreY - RADIUS;
+  switch (prop.type) {
+    case 'spinner':
+      return Math.abs(centreY - (prop.y + 0.62)) < 1.15;
+    case 'bumper':
+      return Math.abs(centreY - (prop.y + 1.0)) < 1.6;
+    default:
+      return Math.abs(surfaceY - prop.y) < 1.7;
   }
-  const rx = (a.x + abx * t) - spinner.x;
-  const rz = (a.z + abz * t) - spinner.z;
-  // The bar angle grows from +x toward +z, a rotation about -Y.
-  return { x: -spinner.speed * rz, y: 0, z: spinner.speed * rx };
 }
 
 /**
- * Run spinner, bumper and boost interactions for one marble.
- * @param {object} marble - The marble that just moved.
- * @param {object} course - The course definition.
- * @param {object} ctx - The simulation context.
+ * Step every interactive prop (except moving blocks) for this tick.
+ * @param {object} state - Game state {players, props}.
+ * @param {object} course - Course definition (unused; props carry layout).
+ * @param {object} ctx - Simulation context.
  * @returns {void}
  */
-export function applyElements(marble, course, ctx) {
-  for (const spinner of course.spinners) {
-    const ends = spinnerEndsAt(spinner, ctx.time);
-    const surfaceVel = spinnerSurfaceVelocity(spinner, ends.a, ends.b, marble.pos);
-    const impact = pushOutOfSegment(marble, ends.a, ends.b, spinner.radius, 0.7, surfaceVel);
-    if (impact > 1.5 && marble.hitCd <= 0) {
-      marble.hitCd = 0.35;
-      ctx.emit('spinnerHit', {
-        playerId: marble.id, x: marble.pos.x, y: marble.pos.y, z: marble.pos.z,
-      });
+export function applyElements(state, course, ctx) {
+  void course;
+  const props = state.props || [];
+  const marbles = (state.players || []).filter((marble) => (marble.respawnTimer || 0) <= 0);
+  for (const prop of props) {
+    if (prop.type === 'movingBlock' || prop.type === 'ice') continue;
+    const bodies = marbles.filter((marble) => nearPropHeight(prop, marble));
+    if (bodies.length === 0) continue;
+    const events = stepProps([prop], ctx, bodies, { dimension: '3d', emit: false });
+    for (const event of events) {
+      const marble = bodies.find((body) => body.id === event.bodyId);
+      if (!marble) continue;
+      if (event.kind === 'jump') {
+        marble.grounded = false;
+        marble.onMover = -1;
+        ctx.emit('jumpLaunch', {
+          playerId: marble.id, x: marble.pos.x, y: marble.pos.y, z: marble.pos.z,
+        });
+      } else if (event.kind === 'bumper') {
+        ctx.emit('bumperHit', {
+          playerId: marble.id, x: prop.x, y: marble.pos.y, z: prop.z,
+        });
+      } else if (event.kind === 'spinner') {
+        ctx.emit('spinnerHit', {
+          playerId: marble.id, x: marble.pos.x, y: marble.pos.y, z: marble.pos.z,
+        });
+      }
     }
-  }
-  for (const bumper of course.bumpers) {
-    const a = { x: bumper.x, y: bumper.baseY + 0.25, z: bumper.z };
-    const b = { x: bumper.x, y: bumper.baseY + bumper.h + 0.15, z: bumper.z };
-    const impact = pushOutOfSegment(marble, a, b, bumper.r, 1.05);
-    if (impact > 1.2 && marble.hitCd <= 0) {
-      marble.hitCd = 0.35;
-      ctx.emit('bumperHit', {
-        playerId: marble.id, x: bumper.x, y: marble.pos.y, z: bumper.z,
-      });
+    if (prop.type === 'boost') {
+      for (const marble of bodies) {
+        if ((marble.boostCd || 0) > 0 || !marble.grounded) continue;
+        if (bodiesInProp(prop, [marble], { dimension: '3d', padRatio: 0.4 }).length === 0) continue;
+        marble.boostCd = 0.9;
+        ctx.emit('boost', {
+          playerId: marble.id, x: prop.x, y: prop.y + 0.4, z: prop.z,
+        });
+      }
     }
-  }
-  for (const strip of course.boosts) {
-    if (!boostReady(marble, strip)) continue;
-    marble.vel.x += strip.dirX * strip.power;
-    marble.vel.z += strip.dirZ * strip.power;
-    capHorizontalSpeed(marble, 20);
-    marble.boostCd = 0.9;
-    ctx.emit('boost', {
-      playerId: marble.id, x: strip.x, y: strip.topY + 0.4, z: strip.z,
-    });
-    break;
   }
 }
 
