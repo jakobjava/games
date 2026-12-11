@@ -18,3 +18,6 @@ Things noticed in reviews, to fix in a polish pass.
   should continue from the shared Olympiad state (as `olympiad.md` describes).
 - Deploy step: bump `src/version.js` on every push that changes game code, so the
   lobby's version check catches stale caches.
+- Golf holes (after 019b): better than before, but rooms are still wide and some
+  features (bumpers) can be avoided in open space. Wait for the next playtest before
+  another redesign.
