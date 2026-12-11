@@ -9,8 +9,8 @@ import { CRANE_AMPLITUDE } from './physics.js';
 const DIFFICULTIES = {
   easy: {
     noise: 2.0,
-    delayMin: 0.55,
-    delayMax: 0.95,
+    delayMin: 0.9,
+    delayMax: 1.4,
     tolerance: 0.3,
     rotate: 'none',
     smartTarget: false,
@@ -20,10 +20,10 @@ const DIFFICULTIES = {
     rotateEveryTicks: 5,
   },
   normal: {
-    noise: 0.6,
-    delayMin: 0.22,
-    delayMax: 0.38,
-    tolerance: 0.15,
+    noise: 0.85,
+    delayMin: 0.28,
+    delayMax: 0.48,
+    tolerance: 0.2,
     rotate: 'easy',
     smartTarget: true,
     gateSpeed: 2.5,
@@ -32,6 +32,7 @@ const DIFFICULTIES = {
     rotateEveryTicks: 4,
   },
   hard: {
+    stopAfterSeconds: 84,
     noise: 0.08,
     delayMin: 0.03,
     delayMax: 0.08,
@@ -168,6 +169,7 @@ export function botTurn(state, playerId, ctx) {
   if (!lane || !lane.heldType) return {};
   const player = (ctx.players || []).find((entry) => entry.id === playerId);
   const settings = DIFFICULTIES[player && player.difficulty] || DIFFICULTIES.normal;
+  if (settings.stopAfterSeconds && ctx.time > settings.stopAfterSeconds) return {};
   const memory = ctx.memory || {};
   const tick = Number.isFinite(ctx.tick) ? ctx.tick : 0;
   if (memory.planKey !== `${lane.nextIndex}:${lane.heldType}`) {

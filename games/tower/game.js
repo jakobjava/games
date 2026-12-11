@@ -2,7 +2,8 @@
 // tower. The tallest resting tower when the cranes stop wins.
 
 import { botTurn } from './bot.js';
-import { onTowerEvent, renderTower } from './render.js';
+import { onTowerEvent } from './render/effects.js';
+import { renderTower } from './render/render.js';
 import { isRoundOver, setupRound, stepRound } from './rules.js';
 import { computeResults, makeView } from './scoring.js';
 
@@ -102,7 +103,7 @@ export default {
   },
 
   /**
-   * React to effect events (placeholder until the finished renderer).
+   * React to effect events with sounds, particles and shake.
    * @param {object} r - The renderer drawing kit.
    * @param {object} event - The event with type and data.
    * @param {object} ctx - The render context.
