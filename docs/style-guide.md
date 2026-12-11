@@ -1,0 +1,130 @@
+# Style guide
+
+Colorful, playful, funny and consistent. Every game should look like it comes from
+the same studio. Consistency beats cleverness: when unsure, reuse what exists.
+
+## Look: bold cartoon
+
+- Bright, saturated colors on darker, calmer backgrounds, so the action pops.
+- Chunky outlines in the ink color on characters, objects and pickups. Floors,
+  backgrounds and large surfaces have no outlines.
+- Simple, rounded shapes. No realistic textures, gradients only very subtle (a soft
+  top highlight at most).
+- Soft ground shadow under every object that stands or moves (`r.shadow`).
+- Every color comes from `src/gfx/palette.js`.
+
+### Line widths (logical 1920x1080 pixels)
+
+| Thing | Outline |
+|---|---|
+| Avatars, large objects | 5 |
+| Small objects, projectiles, pickups | 3 |
+| UI panels drawn on canvas | 0 (no outline, use contrast) |
+
+### Palette (tokens in `palette.js`)
+
+| Token | Hex | Use |
+|---|---|---|
+| `ink` | `#1E1A2E` | outlines, dark text on light |
+| `night` | `#221F36` | app background |
+| `surface` | `#2E2A47` | panels, arena floor (dark) |
+| `surface2` | `#3D3860` | raised panels, hover |
+| `text` | `#FFF7EA` | main text |
+| `textMuted` | `#B4AED3` | secondary text |
+| `accent` | `#FFC93C` | primary buttons, highlights, the local player marker |
+| `danger` | `#FF4D5E` | damage, warnings, out of bounds |
+| `success` | `#3DDC97` | success, ready |
+
+Environment tokens for arenas:
+
+| Token | Hex | Token | Hex |
+|---|---|---|---|
+| `grass` | `#5BC46A` | `sand` | `#F2CF8A` |
+| `stone` | `#8C88A8` | `water` | `#3FA7E0` |
+| `wood` | `#B9784A` | `lava` | `#FF6B2D` |
+| `ice` | `#BFE9FF` | `void` | `#14111F` |
+
+Shades come from the helpers (`shade(token, 0.2)` darkens, `tint(token, 0.2)`
+lightens). Do not invent new hex values. If a game truly needs a new color, ask the
+orchestrator to add a token.
+
+### Player slots
+
+Each of the 8 slots has a color and a symbol. The symbol keeps players apart for
+colorblind friends and in team games, where players share their team's color.
+
+| Slot | Color token | Hex | Symbol |
+|---|---|---|---|
+| 0 | `p0` red | `#FF5A5F` | circle |
+| 1 | `p1` blue | `#4F7CFF` | triangle |
+| 2 | `p2` yellow | `#FFD23F` | square |
+| 3 | `p3` green | `#3DDC84` | diamond |
+| 4 | `p4` orange | `#FF9F1C` | star |
+| 5 | `p5` purple | `#A66CFF` | cross |
+| 6 | `p6` cyan | `#2EC4D6` | hexagon |
+| 7 | `p7` pink | `#FF7EB6` | ring |
+
+Team colors are `team0` red `#FF5A5F`, `team1` blue `#4F7CFF`, `team2` yellow
+`#FFD23F` and `team3` green `#3DDC84`. In team mode, avatars use the team color and keep
+their slot symbol.
+
+## The avatar
+
+One character for every game (`src/gfx/avatar.js`): a round, slightly squashy bean
+body in the player color, ink outline, big white eyes with ink pupils that look toward
+`facing`, and the slot symbol on the belly. It has expressions: `normal`, `happy`,
+`hurt`, `dizzy`, `ko`, `determined`. Movement uses squash and stretch: stretch when
+dashing or jumping, squash when landing or hit. Games may add held items (sword, paint
+roller, car around the avatar) drawn in the same outlined style. They never replace the
+body.
+
+## Motion and effects
+
+- Everything that appears or disappears eases in or out (100 to 250 ms). Nothing pops.
+- Hits feel punchy: a short squash, a small particle burst and a light camera shake.
+  Big moments (knockouts, goals) get a bigger shake, kept short (under 300 ms).
+- Particles are simple shapes (circles, stars, sparks) in palette colors, few and
+  short-lived. No screen-filling effects.
+- No flashing at more than 3 times per second.
+
+## Typography
+
+- Headings, titles and big numbers: **Fredoka** (rounded, bold, friendly).
+- Body text and UI labels: **Nunito**.
+- Both are self-hosted in `assets/fonts/` (SIL Open Font License).
+- Canvas sizes: title 96, heading 56, big number 72, body 32, small 24.
+- DOM UI uses the same fonts and the same scale, divided by two.
+
+## UI
+
+- Clean and calm. The game is the show, the UI frames it.
+- Panels are rounded rectangles (radius 16) in `surface`/`surface2`. No glassmorphism,
+  no glows, no gradients on panels.
+- One primary button per screen (accent color). Everything else is secondary.
+- Keycaps (for controls) are small rounded rectangles with the key label, drawn the
+  same everywhere through `src/gfx/ui.js`.
+
+### HUD layout during play
+
+| Place | What |
+|---|---|
+| top center | round timer or the round's main goal ("First to 5") |
+| top left | scores or team scores |
+| top right | kill feed / event feed (max 4 lines, fades out) |
+| bottom center | the local player's own status (health, ability cooldown) |
+| above avatars | name tags (the local player's tag in accent color) |
+
+## Tone of voice
+
+- Short, playful, a little dry. Jokes are welcome: in results highlights, bot names,
+  knockout messages, loading lines.
+- Funny comes from understatement, not from shouting. "Player 3 left the arena
+  faster than planned." beats "LOL REKT!!!".
+- Sentence case everywhere. At most one exclamation mark per screen.
+- No emojis. No internet slang, no memes, no references to real people or brands.
+- Instructions are always plain and clear. Jokes never replace information.
+
+## Sound
+
+Short, soft, synthesized sound effects (`src/audio/sfx.js`): click, hit, knockout,
+pickup, countdown tick, start, win. Nothing harsh or loud, one shared volume setting.

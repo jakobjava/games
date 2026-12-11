@@ -1,0 +1,138 @@
+# Game contract
+
+Every game is a folder `games/<id>/` with a `game.js` whose default export follows
+this contract exactly. The framework handles everything else: lobby, networking,
+bots running, intro card, countdown, results screen and Olympiad scoring.
+
+## Shape
+
+```js
+export default {
+  // ---------------------------------------------------------------- metadata
+  id: 'brawl',                       // same as the folder name: lowercase, dashes
+  title: 'Brawl Ring',               // display name
+  tagline: 'Punch your friends off a shrinking platform.', // one line, intro card
+  modes: ['ffa', 'teams'],           // at least one of 'ffa', 'teams'
+  players: { min: 2, max: 8 },       // counts bots; the lobby fills up to min with bots
+  teams: { min: 2, max: 4 },         // only if modes includes 'teams'
+  roundSeconds: 90,                  // expected length, shown in the lobby
+  camera: 'fixed',                   // 'fixed' (whole arena visible) or 'follow'
+  controls: [                        // shown as keycaps on the intro card
+    { input: 'move', label: 'Move' },
+    { input: 'aim', label: 'Aim' },
+    { input: 'primary', label: 'Punch' },
+    { input: 'dash', label: 'Dash' },
+  ],
+  showdown: false,                   // true if it works as a 1v1 duel for the Olympiad final
+  onLeave: 'bot',                    // 'bot' (a bot takes over) or 'remove'
+  entities: ['players', 'projectiles'], // view arrays of {id, ...} that get interpolated
+
+  // -------------------------------------------- simulation (pure, host only)
+  setup(ctx) { return state; },
+  step(state, inputs, ctx) { /* mutate state */ },
+  bot(state, playerId, ctx) { return input; },
+  isOver(state, ctx) { return false; },
+  results(state, ctx) { return results; },
+  view(state) { return snapshot; },              // optional, default: the state itself
+
+  // --------------------------------------------------- client side (browser)
+  render(r, view, ctx) { },
+  onEvent(r, event, ctx) { },                     // optional
+  predictSelf(me, input, dt, view) { },           // optional
+};
+```
+
+## Simulation context `ctx` (setup, step, bot, isOver, results)
+
+```js
+{
+  mode: 'ffa' | 'teams',
+  players: [                              // every participant, bots included
+    { id, name, slot, team, isBot, difficulty }
+    // slot: 0-7, fixed color and symbol (see style guide)
+    // team: team id or null in ffa
+    // difficulty: 'easy' | 'normal' | 'hard' for bots, null for humans
+  ],
+  teams: [ { id, name, colorIndex, members: [playerId, ...] } ], // [] in ffa
+  rng,                // seeded: rng.next() in [0,1), rng.int(a, b), rng.pick(arr), rng.range(a, b)
+  dt,                 // always 1/60
+  tick,               // integer, starts at 0
+  time,               // seconds since play started (tick * dt)
+  emit(type, data),   // one-shot event for effects on all clients (step only)
+  memory,             // bot(): a private object per bot that persists between calls
+  settings,           // game-specific options from the lobby, may be {}
+}
+```
+
+## Input
+
+Both humans and bots produce exactly this shape. `inputs` in `step()` is an object
+`{ [playerId]: Input }` that contains every participant.
+
+```js
+{
+  move: { x, y },       // each -1..1, length at most 1 (WASD gives 8 directions)
+  aim: { x, y },        // world position of the mouse (logical 1920x1080 space)
+  down: { primary, secondary, jump, dash, ability, alt },    // held now
+  pressed: { primary, secondary, jump, dash, ability, alt }, // went down this tick
+}
+```
+
+The `bot()` function returns the same shape. Keys it leaves out count as not pressed
+and zero movement.
+
+## Results
+
+```js
+{
+  ranking: [['p1'], ['p3', 'p2'], ['p4']],  // groups best first; a group is a tie
+                                            // every participant appears exactly once
+  teamRanking: [['t1'], ['t2']],            // teams mode only, same format
+  bonus: { p1: 10, p2: 5 },                 // optional, 0-20 per player (Olympiad)
+  highlights: [                             // optional, at most 3 short lines
+    'Player 3 knocked out four people.',
+  ],
+}
+```
+
+## Rendering `render(r, view, ctx)`
+
+This runs every frame on every machine, the host included. `view` is the interpolated
+snapshot. `ctx` holds `{ time, dt, myId, mode, players, teams }`, where `players` is the
+same list as in the simulation context.
+
+`r` is the drawing kit from `src/gfx/renderer.js`:
+
+- `r.ctx`: the raw `CanvasRenderingContext2D`, already scaled to 1920x1080 logical
+  pixels. You may draw with it directly, using palette colors only.
+- `r.palette`: color tokens, plus `shade`, `tint`, `mix` and `alpha`
+- `r.avatar(x, y, opts)`: the shared player character. `opts` is
+  `{ player, facing, expression, scale, squash, alpha }`.
+- `r.shadow(x, y, radius)`: soft ground shadow
+- `r.shape`: `circle`, `rect`, `roundRect`, `polygon`, `line`. Each takes
+  `{ fill, outline, width }`, and the outline defaults to the style-guide ink.
+- `r.text(str, x, y, opts)`: `{ size, weight, align, color, outline }`
+- `r.nameTag(x, y, player)`: name above an avatar, marks the local player
+- `r.particles`: `burst(x, y, opts)`, `trail(...)`; updated and drawn by the
+  framework
+- `r.camera`: `shake(amount)`, `follow(x, y)` (follow-camera games only)
+- `r.ease`: easing functions
+
+The framework draws the HUD frame: timer, kill feed area and scoreboard on Tab. A
+game draws only its arena and its own HUD elements (score counters, health),
+following the style guide's HUD layout.
+
+## Prediction `predictSelf(me, input, dt, view)`
+
+Optional. `me` is a copy of the local player's entity from the view. Apply one tick of
+movement to it, by mutating it. Use the same movement rules as `step()`, preferably
+by sharing a function. Leave out combat and collisions with other players.
+
+## Rules recap
+
+- `setup`, `step`, `bot`, `isOver`, `results` and `view` are pure simulation code: no
+  DOM, no `Math.random`, no clock, plain-data state (see AGENTS.md section 4).
+- Every participant in `ctx.players` must be handled, including ones whose input is
+  empty.
+- The game must end by itself, at the latest after `roundSeconds * 1.5`.
+- Bots must be beatable on easy and a real challenge on hard.

@@ -1,0 +1,62 @@
+# Roadmap
+
+The work is split into small tasks. The orchestrator writes each task as
+`docs/tasks/NNN-name.md` and hands it to the coding agent. Then it reviews and tests
+the result and commits it. A task is accepted only if it follows `AGENTS.md`.
+
+## Task file format
+
+```
+# NNN: Title
+Goal: one or two sentences.
+Read first: the docs and existing files that matter.
+Files to create/change: exact list. Nothing else may change.
+Requirements: numbered, testable.
+Out of scope: what not to do.
+Checks: commands to run and what they must show.
+```
+
+## Phase 1: Foundation
+
+| # | Task | Result |
+|---|---|---|
+| 001 | Restructure into a single-page app | `index.html` + `src/main.js` with a scene switcher. Move `shared/net.js` to `src/net/`. Remove the old `template/`, `shared/` and `new-game.sh`, and all emojis. |
+| 002 | Engine basics | `engine/rng.js`, `math.js`, `collide.js`, `loop.js` (fixed 60 Hz step, render with alpha) |
+| 003 | Input | `engine/input.js`: keyboard and mouse to the Input shape, press counters, pointer in logical coordinates |
+| 004 | Palette, renderer, text, fonts | `gfx/palette.js`, `renderer.js` (1920x1080 scaling, letterbox), `text.js`, self-hosted Fredoka and Nunito |
+| 005 | Avatar | `gfx/avatar.js` with expressions, squash and stretch, slot symbols; a dev page that shows all 8 slots and every expression |
+| 006 | Effects | `gfx/particles.js`, `camera.js` (shake, follow), `r.shadow`, `r.shape`, `r.nameTag` |
+| 007 | Headless game checker | `tools/check-game.mjs`, plus a tiny `games/dummy/` that passes it |
+| 008 | Match runner, solo | `scenes/match.js`: intro card, countdown, play, results. Runs a game offline with bots. |
+| 009 | Netcode | `net/clock.js`, `net/sync.js`: input upload, snapshots, interpolation, prediction. A match with 2+ tabs works. |
+| 010 | Home and lobby | `scenes/home.js`, `scenes/lobby.js`: names, slots, teams, bots, difficulty, game picker, ready state |
+| 011 | Sound | `audio/sfx.js` with the style guide's sound set, volume setting |
+
+## Phase 2: First games
+
+| # | Game | Why first |
+|---|---|---|
+| 012 | **Stack** (one button, ffa) | Simple. Tests the whole pipeline end to end. |
+| 013 | **Brawl Ring** (WASD + mouse, ffa + teams, showdown) | Real-time arena that proves the netcode and prediction |
+
+## Phase 3: Olympiad
+
+| # | Task |
+|---|---|
+| 014 | `olympiad/olympiad.js`: rounds, scoring, multipliers, showdown (with Node tests) |
+| 015 | Voting and the standings screen with podium |
+
+## Phase 4: More games
+
+Each game gets its own design spec in the task file, written by the orchestrator first.
+The balance of ffa and team games is decided per game.
+
+Ideas pool (ffa / teams):
+- Twin-stick shooter rounds: ffa + teams
+- Capture zones: teams
+- Top-down racing: ffa
+- Floor breaker (break the floor under others): ffa + teams
+- Prop hunt (hide as objects, seekers search): teams
+- Platformer race: ffa
+- Co-op wave survival with individual scores: teams (everyone vs waves)
+- Quick one-button breathers: quickdraw, pump, hop
