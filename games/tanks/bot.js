@@ -6,7 +6,7 @@ import { enemyTanks, findFiringSolution, scoreAngle } from './aiming.js';
 import { hasLineOfSight, steer } from './bot-move.js';
 import { findNavPath, pointBlockedForTank, segmentClearForTank } from './navigate.js';
 import { mineCountFor } from './combat.js';
-import { shellCastOptions, shellCountFor, SHELL_SPEED } from './shells.js';
+import { canFire, RELOAD_SECONDS, shellCastOptions, SHELL_SPEED } from './shells.js';
 import { TANK_RADIUS } from './movement.js';
 import { isPowerup, shieldActive } from './powerups.js';
 import { insideSafeRect, safeRectAt } from './rounds.js';
@@ -18,6 +18,7 @@ const SETTINGS = {
     refine: false, refineStepDeg: 2, dodgeChance: 0.35, dodgeHorizon: 0.55,
     mineChance: 0.2, preferredMin: 180, preferredMax: 520, strafeChance: 0.3,
     barrelAware: 0.55, grabRange: 170, switchChance: 0.15, dangerWeight: 0, shrinkLead: 0,
+    fireScore: 45, utilityScore: 40, shotPatienceSeconds: 0,
   },
   normal: {
     delayTicks: 16, speed: 0.92, aimNoiseDeg: 4, lead: 0.7, bounceDepth: 1,
@@ -25,6 +26,7 @@ const SETTINGS = {
     refine: true, refineStepDeg: 1.5, dodgeChance: 0.75, dodgeHorizon: 0.85,
     mineChance: 0.55, preferredMin: 210, preferredMax: 480, strafeChance: 0.55,
     barrelAware: 0.85, grabRange: 380, switchChance: 0.6, dangerWeight: 3, shrinkLead: 1.5,
+    fireScore: 70, utilityScore: 45, shotPatienceSeconds: 1.25,
   },
   hard: {
     delayTicks: 9, speed: 1, aimNoiseDeg: 1.5, lead: 1, bounceDepth: 3,
@@ -32,6 +34,7 @@ const SETTINGS = {
     refine: true, refineStepDeg: 2, dodgeChance: 1, dodgeHorizon: 1.15,
     mineChance: 0.9, preferredMin: 240, preferredMax: 440, strafeChance: 0.7,
     barrelAware: 1.05, grabRange: 700, switchChance: 1, dangerWeight: 6, shrinkLead: 3,
+    fireScore: 80, utilityScore: 50, shotPatienceSeconds: 1.75,
   },
 };
 
@@ -43,6 +46,10 @@ const SETTINGS = {
 function settingsFor(difficulty) {
   return SETTINGS[difficulty] || SETTINGS.normal;
 }
+
+// A cast score at or above this is a shot worth taking the moment
+// the barrel loads; weaker shots wait out the bot's patience.
+const EXCELLENT_SCORE = 95;
 
 /**
  * Closest point on a polyline to a point, with distance along the path.
@@ -296,6 +303,7 @@ function think(state, me, ctx, settings, memory) {
     memory.strafeDir *= -1;
   }
   memory.fireAngle = null;
+  memory.fireScore = 0;
   memory.layMine = false;
   planDodge(state, me, ctx, settings, memory);
 
@@ -311,9 +319,12 @@ function think(state, me, ctx, settings, memory) {
     const noisyAngle = solution.angle + noise;
     aimAngle = noisyAngle;
     const rescored = scoreAngle(state, me, ctx, noisyAngle, settings.bounceDepth);
-    if ((rescored.kind === 'enemy' || rescored.kind === 'mine'
-      || rescored.kind === 'barrel' || rescored.kind === 'switch') && rescored.score >= 40) {
+    const utility = rescored.kind === 'mine' || rescored.kind === 'barrel'
+      || rescored.kind === 'switch';
+    const threshold = utility ? settings.utilityScore : settings.fireScore;
+    if ((rescored.kind === 'enemy' || utility) && rescored.score >= threshold) {
       memory.fireAngle = noisyAngle;
+      memory.fireScore = rescored.score;
       memory.fireExpiresTick = ctx.tick + 30;
     }
   } else if (target) {
@@ -326,6 +337,7 @@ function think(state, me, ctx, settings, memory) {
     // A homing charge is worth firing on sight: the missile locks itself.
     if (me.homing && directLos && dist < 850) {
       memory.fireAngle = aimAngle;
+      memory.fireScore = 100;
       memory.fireExpiresTick = ctx.tick + 30;
     }
   }
@@ -389,8 +401,9 @@ function think(state, me, ctx, settings, memory) {
     }
 
     // While reloading with an enemy watching, slip out of sight: sample
-    // nearby clear points the enemy cannot see, take the closest.
-    if (directLos && !solution && me.fireCd > 0.05 && ctx.rng.chance(settings.strafeChance)) {
+    // nearby clear points the enemy cannot see, take the closest. The
+    // reload second is for repositioning, shot or no shot in hand.
+    if (directLos && me.fireCd > 0.05 && ctx.rng.chance(settings.strafeChance)) {
       let cover = null;
       let coverDist = Infinity;
       for (let step = 0; step < 8; step += 1) {
@@ -496,11 +509,21 @@ export function botInput(state, playerId, ctx) {
     if (ctx.tick > (memory.fireExpiresTick || 0)) {
       memory.fireAngle = null;
     } else if (Math.abs(wrapAngle(memory.fireAngle - me.turret)) <= 0.07
-      && me.fireCd <= 0
-      && shellCountFor(state, me.id) < 4) {
-      memory.fireAngle = null;
-      input.down = { primary: true };
-      return input;
+      && canFire(state, me)) {
+      // Ordinary shots wait out this difficulty's patience after the
+      // reload; an excellent cast may go the moment the barrel loads.
+      const waited = Math.round(RELOAD_SECONDS * 60)
+        + Math.round(settings.shotPatienceSeconds * 60);
+      const sinceShot = typeof memory.lastShotTick === 'number'
+        ? ctx.tick - memory.lastShotTick
+        : Infinity;
+      const allowed = (memory.fireScore || 0) >= EXCELLENT_SCORE || sinceShot >= waited;
+      if (allowed) {
+        memory.fireAngle = null;
+        memory.lastShotTick = ctx.tick;
+        input.down = { primary: true };
+        return input;
+      }
     }
   }
 

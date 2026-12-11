@@ -44,6 +44,7 @@ function createTank(info, spawn) {
     out: false,
     outTick: -1,
     fireCd: 0,
+    reloadPending: false,
     mineCd: 0,
     r: TANK_RADIUS,
     tripleUntil: -1,

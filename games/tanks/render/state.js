@@ -58,6 +58,8 @@ export function noteView(view, time) {
         visual.travelled = 0;
         visual.x = null;
         visual.y = null;
+        visual.lastCd = null;
+        visual.loadedAt = -Infinity;
       }
       roundStartedAt = time;
     } else {
@@ -84,10 +86,22 @@ export function noteView(view, time) {
         hitAt: -Infinity,
         hitStrength: 0,
         fireAt: -Infinity,
+        lastCd: null,
+        loadedAt: -Infinity,
         nextDustAt: 0,
         nextSmokeAt: 0,
       };
       tankVisuals.set(tank.id, visual);
+    }
+    // A cooldown crossing zero is the barrel loading: remember when,
+    // unless the loaded event already marked it this frame.
+    const cdNow = typeof tank.cd === 'number' ? tank.cd : null;
+    if (cdNow !== null && typeof visual.lastCd === 'number'
+      && visual.lastCd > 0 && cdNow <= 0 && time > visual.loadedAt) {
+      visual.loadedAt = time;
+    }
+    if (cdNow !== null) {
+      visual.lastCd = cdNow;
     }
     if (typeof visual.x === 'number' && typeof visual.y === 'number'
       && typeof tank.x === 'number' && typeof tank.y === 'number') {
@@ -135,6 +149,8 @@ export function tankVisual(tankId) {
       hitAt: -Infinity,
       hitStrength: 0,
       fireAt: -Infinity,
+      lastCd: null,
+      loadedAt: -Infinity,
       nextDustAt: 0,
       nextSmokeAt: 0,
     };
@@ -204,7 +220,8 @@ export function markFire(tankId, time) {
 }
 
 /**
- * Fire pulse from 1 just after a shot down to 0 after 0.18 s.
+ * Fire pulse from 1 just after a shot down to 0 after 0.3 s, long
+ * enough to read as a proper recoil now shots are rarer.
  * @param {string} tankId - The tank id.
  * @param {number} time - The current render time in seconds.
  * @returns {number} The pulse from 0 to 1.
@@ -215,10 +232,41 @@ export function firePulse(tankId, time) {
     return 0;
   }
   const age = time - visual.fireAt;
-  if (age < 0 || age > 0.18) {
+  if (age < 0 || age > 0.3) {
     return 0;
   }
-  return 1 - age / 0.18;
+  return 1 - age / 0.3;
+}
+
+/**
+ * Remember a barrel finishing its reload, for the ready glow.
+ * @param {string} tankId - The tank id.
+ * @param {number} time - The event time in seconds.
+ * @returns {void}
+ */
+export function markLoaded(tankId, time) {
+  if (tankId === undefined || typeof time !== 'number') {
+    return;
+  }
+  tankVisual(tankId).loadedAt = time;
+}
+
+/**
+ * Ready glow pulse from 1 when a reload finishes down to 0 after 0.35 s.
+ * @param {string} tankId - The tank id.
+ * @param {number} time - The current render time in seconds.
+ * @returns {number} The pulse from 0 to 1.
+ */
+export function reloadGlowPulse(tankId, time) {
+  const visual = tankVisuals.get(tankId);
+  if (!visual || typeof time !== 'number') {
+    return 0;
+  }
+  const age = time - visual.loadedAt;
+  if (age < 0 || age > 0.35) {
+    return 0;
+  }
+  return 1 - age / 0.35;
 }
 
 /**

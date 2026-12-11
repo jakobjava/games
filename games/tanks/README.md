@@ -91,6 +91,13 @@ in every game:
   budget. Shells destroy each other on contact. A shell hits any
   tank, including your own and your teammates', once it has left your
   barrel.
+- Firing takes about 1 s to reload between shots, and at most 2 of
+  your own shells may be alive at once. The barrel recoils, a ring
+  around the turret fills as the reload runs, and your own tank
+  clicks softly when loaded (the HUD fire bar fills the same way;
+  it stays dull while two shells are still out). Triple shot is the
+  exception that stays special: its three-shell volley still fits
+  under its own cap of 3, fired together in one reload or not at all.
 - Mines arm after 1 s, explode on touch when armed or when shot at any
   time, and chain-detonate nearby mines and barrels. The blast knocks
   out every tank in it, owner included. The mine's owner is credited
@@ -111,7 +118,7 @@ in every game:
 |---|---|
 | move | Drive twin-stick style: WASD moves in that direction at up to 270 px/s; the hull turns smoothly toward it. |
 | aim | Turret follows the mouse, turning at up to 10 rad/s. |
-| primary | Fire a shell. At most 4 of your shells alive at once, 0.25 s cooldown. Holding fire keeps shooting as cooldown and the cap allow. |
+| primary | Fire a shell. About 1 s reload between shots and at most 2 of your shells alive at once (triple shot fires 3 together under a cap of 3). Holding fire keeps shooting as the reload and the cap allow. |
 | secondary | Lay a mine at your tank. At most 2 live mines, 0.4 s between lays. |
 
 ## Scoring
@@ -129,6 +136,15 @@ hard) multi-bounce sweeps. They reject shots whose cast path first
 hits themselves or a teammate, lead moving targets by difficulty,
 dodge shells whose cast path crosses them (portal jumps included),
 slip out of sight while reloading, and lay mines while on the move.
+
+They also respect the reload instead of spending it: a bot only
+fires when its cast shot clears the difficulty's score bar (a real
+direct or banked hit, a mine or barrel beside an enemy, a switch),
+and ordinary shots then wait out a patience pause after the reload
+before leaving the barrel — excellent casts (score 95+) go as soon
+as the barrel loads. While the barrel reloads they use the second
+to reposition: strafing in their preferred range and slipping
+behind cover with the enemy watching, on top of dodging.
 
 They understand the props, each at its difficulty's level:
 
@@ -152,11 +168,11 @@ plus solid props, smoothed into driveable waypoints, so bots route
 around walls, through gates when open, and out of mud when a fight is
 not there.
 
-| Difficulty | Reaction | Aim noise | Shot planning |
-|---|---|---|---|
-| easy | 0.45 s | +/-10 degrees | Direct shots only, poor target lead, dodges rarely. |
-| normal | 0.27 s | +/-4 degrees | Direct and one-bounce shots, leads targets partly. |
-| hard | 0.15 s | +/-1.5 degrees | Direct, one-bounce and swept multi-bounce shots, reliable dodging. |
+| Difficulty | Reaction | Aim noise | Shot planning | Patience after reload |
+|---|---|---|---|---|
+| easy | 0.45 s | +/-10 degrees | Direct shots only, poor target lead, dodges rarely. | None: fires when loaded if the cast hits. |
+| normal | 0.27 s | +/-4 degrees | Direct and one-bounce shots, leads targets partly. | About 1.25 s on ordinary shots. |
+| hard | 0.15 s | +/-1.5 degrees | Direct, one-bounce and swept multi-bounce shots, reliable dodging. | About 1.75 s unless the cast scores 95+. |
 
 Bots re-plan on their reaction timer and act on that snapshot in
 between, so the delay is real.
@@ -174,8 +190,9 @@ between, so the delay is real.
 - `path.js`: shell path casting against walls, diagonals, pillars,
   mirrors, gates, bumpers, crates and portal warps, shared by shell
   flight and bot aim planning.
-- `shells.js`: firing (triple shot, homing missiles), shell flight,
-  bounces, portal warps, fizzles and shell clashes.
+- `shells.js`: firing with the 1 s reload and shell caps (triple
+  shot, homing missiles), the once-only loaded event when a reload
+  finishes, shell flight, bounces, portal warps, fizzles and clashes.
 - `combat.js`: knockouts and shields, mines, barrel explosions and
   chain credits, crate drops. `powerups.js`: the four pedestal items.
 - `rounds.js`: arena picking per round, elimination and timeout
@@ -185,15 +202,17 @@ between, so the delay is real.
 - `results.js`: match ranking, team ranking, bonuses and highlights.
 - `render/`: `arena.js` (floor, wall blocks, low slabs, diagonals,
   pillars, shrink zone, and the rebuilt arena props), `tanks.js`
-  (treads, hulls, turrets, drivers, wrecks, shield rings and homing
-  lock warnings), `projectiles.js` (shell and missile trails,
-  blinking mines), `hud.js` (round wins, round pill with sudden-death
-  states, local power-up chips, announcements), `effects.js` (event
-  sounds via the props FX, particles and shake) and `state.js`
-  (render-only trails, recoil and hit marks).
+  (treads, hulls, turrets with recoil and reload rings, drivers,
+  wrecks, shield rings and homing lock warnings), `projectiles.js`
+  (shell and missile trails, blinking mines), `hud.js` (round wins,
+  round pill with sudden-death states, the fire bar on the same 1 s
+  reload as the barrel ring, local power-up chips, announcements),
+  `effects.js` (event sounds via the props FX including the own-only
+  reload-done click, particles and shake) and `state.js`
+  (render-only trails, recoil, reload-glow and hit marks).
 - The view carries the arena key `[id, variant, flip]`, compact prop
   rows from the props library, the shrink zone when sudden death is
-  live, per-tank position, velocity, angles, cooldown, mine count and
-  any active power timers (short field names, only while active),
-  plus shells and mines as bare positions (missiles add their lock
-  target and lock fraction).
+  live, per-tank position, velocity, angles, cooldown, own live
+  shell count, mine count and any active power timers (short field
+  names, only while active), plus shells and mines as bare positions
+  (missiles add their lock target and lock fraction).

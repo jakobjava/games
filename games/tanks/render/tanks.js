@@ -8,8 +8,9 @@ import { SLOT_SYMBOLS } from '../../../src/gfx/palette.js';
 import { drawSymbol } from '../../../src/gfx/avatar.js';
 import { clamp } from '../../../src/engine/math.js';
 import { TANK_RADIUS } from '../movement.js';
+import { RELOAD_SECONDS } from '../shells.js';
 import {
-  effectDue, firePulse, hitPulse, tankVisual,
+  effectDue, firePulse, hitPulse, reloadGlowPulse, tankVisual,
 } from './state.js';
 
 const HULL_LENGTH = 68;
@@ -123,6 +124,61 @@ function drawTurret(r, color, wreck, recoil) {
   r.shape.circle(-5 - recoil * 0.5, 0, 7.5, {
     fill: shade(body, 0.24), outline: palette.ink, width: 3,
   });
+}
+
+/**
+ * Reload ring around the turret dome: a faint track while the shell
+ * count blocks the barrel, an accent arc filling with the reload,
+ * and a short success glow the moment the barrel loads.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} tank - The view tank.
+ * @param {boolean} isMine - True for the local tank (drawn clearest).
+ * @param {number} time - The render time in seconds.
+ * @returns {void}
+ */
+function drawReloadRing(r, tank, isMine, time) {
+  const radius = 25;
+  const width = isMine ? 5 : 3;
+  const cd = typeof tank.cd === 'number' ? tank.cd : 0;
+  if (cd > 0) {
+    const fraction = clamp(1 - cd / RELOAD_SECONDS, 0.03, 1);
+    r.shape.circle(tank.x, tank.y, radius, {
+      fill: null,
+      outline: alpha(palette.text, isMine ? 0.3 : 0.16),
+      width,
+    });
+    const steps = Math.max(2, Math.ceil(fraction * 28));
+    const points = [];
+    for (let step = 0; step <= steps; step += 1) {
+      const angle = -Math.PI / 2 + (step / steps) * fraction * Math.PI * 2;
+      points.push({
+        x: tank.x + Math.cos(angle) * radius,
+        y: tank.y + Math.sin(angle) * radius,
+      });
+    }
+    r.shape.line(points, {
+      outline: isMine ? palette.accent : alpha(palette.accent, 0.8),
+      width,
+    });
+    return;
+  }
+  const glow = reloadGlowPulse(tank.id, time);
+  if (glow > 0) {
+    r.shape.circle(tank.x, tank.y, radius + (1 - glow) * 5, {
+      fill: null,
+      outline: alpha(palette.success, (isMine ? 0.95 : 0.65) * glow),
+      width,
+    });
+    return;
+  }
+  const cap = typeof tank.tr === 'number' && tank.tr > 0 ? 3 : 2;
+  if ((tank.own || 0) >= cap) {
+    r.shape.circle(tank.x, tank.y, radius, {
+      fill: null,
+      outline: alpha(palette.textMuted, isMine ? 0.4 : 0.2),
+      width,
+    });
+  }
 }
 
 /**
@@ -309,10 +365,11 @@ function drawTank(r, tank, ctx, time, missiles) {
   ctx2d.save();
   ctx2d.translate(tank.x, tank.y);
   ctx2d.rotate(turret);
-  drawTurret(r, color, wreck, wreck ? 0 : firePulse(tank.id, time) * 7);
+  drawTurret(r, color, wreck, wreck ? 0 : firePulse(tank.id, time) * 10);
   ctx2d.restore();
 
   if (!wreck) {
+    drawReloadRing(r, tank, isMine, time);
     const speedFrac = clamp(speed / 270, 0, 1);
     let squash = Math.sin(time * 2 + slotPhase) * 0.03 + Math.sin(time * 17 + slotPhase) * 0.04 * speedFrac;
     const pulse = hitPulse(tank.id, time);

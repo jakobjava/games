@@ -439,30 +439,75 @@ test('a bounced shell can knock out its own shooter, with no credit', () => {
   assert.ok(events.some((event) => event.type === 'feed'));
 });
 
-test('firing respects the 0.25 s cooldown and the four-shell cap', () => {
+test('firing respects the 1 s reload and the two-shell cap', () => {
   const sim = makeSim(2);
   borderOnlyWalls(sim);
   const [p1, p2] = sim.state.tanks;
   placeTank(p1, 400, 595, 0);
   placeTank(p2, 1600, 300);
 
+  const fireTicks = [];
   let maxOwned = 0;
-  for (let tick = 0; tick < 90; tick += 1) {
+  for (let tick = 0; tick < 140; tick += 1) {
+    sim.step({
+      p1: makeInput({ primary: true, aim: { x: p1.x + 300, y: p1.y } }),
+      p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
+    });
+    for (const event of sim.drainEvents()) {
+      if (event.type === 'fire') {
+        fireTicks.push(tick);
+      }
+    }
+    const owned = sim.state.shells.filter((shell) => shell.ownerId === 'p1').length;
+    maxOwned = Math.max(maxOwned, owned);
+    if (tick === 0) {
+      assert.equal(owned, 1);
+      assert.ok(Math.abs(p1.fireCd - 1) < 0.02, `reload ${p1.fireCd}`);
+    }
+    if (tick === 30) {
+      assert.equal(owned, 1, 'still reloading after half a second');
+    }
+  }
+  assert.equal(maxOwned, 2);
+  assert.equal(fireTicks.length, 2, `shots at ${fireTicks}`);
+  assert.ok(fireTicks[1] >= 55, `second shot at tick ${fireTicks[1]}`);
+});
+
+test('a finished reload emits loaded exactly once', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 400, 595, 0);
+  placeTank(p2, 1600, 300);
+  let loaded = 0;
+  for (let tick = 0; tick < 75; tick += 1) {
+    sim.step({
+      p1: makeInput({ primary: tick === 0, aim: { x: p1.x + 300, y: p1.y } }),
+      p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
+    });
+    loaded += sim.drainEvents().filter((event) => event.type === 'loaded'
+      && event.data.playerId === 'p1').length;
+  }
+  assert.equal(loaded, 1);
+  assert.equal(p1.fireCd, 0);
+});
+
+test('two live shells block a third shot until one dies', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 400, 595, 0);
+  placeTank(p2, 1600, 300);
+  addShell(sim, 'p1', 600, 500, SHELL_SPEED, 0);
+  addShell(sim, 'p1', 600, 700, SHELL_SPEED, 0);
+  for (let tick = 0; tick < 5; tick += 1) {
     sim.step({
       p1: makeInput({ primary: true, aim: { x: p1.x + 300, y: p1.y } }),
       p2: makeInput({ aim: { x: p2.x, y: p2.y } }),
     });
     sim.drainEvents();
-    const owned = sim.state.shells.filter((shell) => shell.ownerId === 'p1').length;
-    maxOwned = Math.max(maxOwned, owned);
-    if (tick === 0) {
-      assert.equal(owned, 1);
-    }
-    if (tick === 1) {
-      assert.equal(owned, 1);
-    }
   }
-  assert.equal(maxOwned, 4);
+  assert.equal(sim.state.shells.filter((shell) => shell.ownerId === 'p1').length, 2);
 });
 
 test('a fired shell knocks out the tank it hits and credits the shooter', () => {
@@ -1008,6 +1053,7 @@ function makeFakeRenderer() {
     avatars: 0,
     nameTags: 0,
     strokePaths: [],
+    lines: [],
   };
   let path = [];
   const noop = () => {};
@@ -1049,7 +1095,7 @@ function makeFakeRenderer() {
       rect() {},
       roundRect() {},
       circle() {},
-      line() {},
+      line(points) { calls.lines.push(points); },
       polygon() {},
     },
     text,
@@ -1105,6 +1151,16 @@ test('render and event effects run against a fake renderer', () => {
   });
   assert.equal(hasTrail, true);
 
+  // A mid-reload tank draws its filling reload ring as an arc polyline.
+  const tankView = view.tanks.find((tank) => tank.id === 'p1');
+  tankView.cd = 0.5;
+  const linesBefore = fake.calls.lines.length;
+  ctx.time = 2.2;
+  tanks.render(fake, view, ctx);
+  const newLines = fake.calls.lines.slice(linesBefore);
+  assert.ok(newLines.some((points) => points.length > 3), 'reload ring arc drawn');
+  tankView.cd = 0;
+
   const between = { ...view, phase: 'between', winners: ['p1'], timeLeft: 1.2 };
   ctx.time = 2.2;
   tanks.render(fake, between, ctx);
@@ -1115,6 +1171,8 @@ test('render and event effects run against a fake renderer', () => {
 
   const events = [
     { type: 'fire', data: { playerId: 'p1', shellId: 9, x: 500, y: 500, angle: 0 } },
+    { type: 'loaded', data: { playerId: 'p1', x: 500, y: 500 } },
+    { type: 'loaded', data: { playerId: 'p2', x: 900, y: 500 } },
     { type: 'bounce', data: { playerId: 'p1', shellId: 9, x: 900, y: 500, bouncesLeft: 2 } },
     { type: 'fizzle', data: { playerId: 'p1', shellId: 9, x: 950, y: 500 } },
     { type: 'shellClash', data: { aId: 'p1', bId: 'p2', x: 600, y: 500 } },
@@ -1139,6 +1197,48 @@ test('render and event effects run against a fake renderer', () => {
   }
   assert.ok(fake.calls.bursts > burstsBefore);
   assert.ok(fake.calls.shakes > 0);
+});
+
+test('a bot waits out its patience on ordinary shots, not excellent ones', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 400, 600, 0);
+  placeTank(p2, 1500, 900, Math.PI);
+  const baseMemory = () => ({
+    nextThinkTick: 9999,
+    fireExpiresTick: 9999,
+    fireAngle: 0,
+    aimAngle: 0,
+    destX: p1.x,
+    destY: p1.y,
+    waypoints: [],
+    lastShotTick: 30,
+  });
+  const ctx = {
+    mode: 'ffa',
+    tick: 100,
+    rng: createRng(5),
+    memory: { ...baseMemory(), fireScore: 70 },
+    players: [
+      { id: 'p1', name: 'Bot', slot: 0, team: null, isBot: true, difficulty: 'normal' },
+      { id: 'p2', name: 'Bot 2', slot: 1, team: null, isBot: true, difficulty: 'normal' },
+    ],
+    teams: [],
+    roundKos: {},
+  };
+  // 60 ticks since the last shot: reloaded, but normal patience is longer.
+  const held = tanks.bot(sim.state, 'p1', ctx);
+  assert.ok(!held.down || !held.down.primary, 'ordinary shot held for patience');
+  ctx.tick = 170;
+  const fired = tanks.bot(sim.state, 'p1', ctx);
+  assert.equal(fired.down && fired.down.primary, true);
+  assert.equal(ctx.memory.lastShotTick, 170);
+
+  ctx.memory = { ...baseMemory(), fireScore: 95 };
+  ctx.tick = 100;
+  const excellent = tanks.bot(sim.state, 'p1', ctx);
+  assert.equal(excellent.down && excellent.down.primary, true);
 });
 
 test('bots fire shells and knock each other out in a full match', () => {

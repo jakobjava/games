@@ -6,7 +6,7 @@ import { propEventFx } from '../../../src/gfx/props/index.js';
 import { colorFor, palette } from '../../../src/gfx/palette.js';
 import { sfx } from '../../../src/audio/sfx.js';
 import { clamp } from '../../../src/engine/math.js';
-import { markFire, markHit, tankSnapshot } from './state.js';
+import { markFire, markHit, markLoaded, tankSnapshot } from './state.js';
 
 const LOGICAL_WIDTH = 1920;
 
@@ -169,6 +169,15 @@ export function onTanksEvent(r, event, ctx) {
       direction: typeof data.angle === 'number' ? data.angle : 0,
       spread: 0.85,
     });
+    return;
+  }
+
+  if (event.type === 'loaded') {
+    markLoaded(data.playerId, time);
+    // The ready click is your own barrel only, never other tanks'.
+    if (ctx && ctx.myId && data.playerId === ctx.myId) {
+      playAt('reloadDone', data.x, data.y, ctx, { volume: 0.55, pitch: 1.1 });
+    }
     return;
   }
 

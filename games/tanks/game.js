@@ -6,7 +6,7 @@ import { buildArena } from './arenas.js';
 import {
   applyMovement, resolveTankPairs, resolveTankShapes,
 } from './movement.js';
-import { advanceShells, handleActions } from './shells.js';
+import { advanceShells, handleActions, shellCountFor } from './shells.js';
 import {
   mineCountFor, MINE_ARM_SECONDS, processPropEvents, updateMineTouches,
 } from './combat.js';
@@ -272,9 +272,11 @@ export default {
           turret: round2(tank.turret),
           out: !tank.alive,
           cd: round2(tank.fireCd || 0),
+          own: shellCountFor(state, tank.id),
           mines: mineCountFor(state, tank.id),
         };
-        // Power timers ride along only while active, under short names
+        // own counts this tank's live shells against its cap, and
+        // power timers ride along only while active, under short names
         // (sh shield, tr triple, bo speed boost, hm homing charge,
         // sp speed multiplier for prediction) to hold the view budget.
         if (timers.shield > 0) entry.sh = timers.shield;

@@ -8,6 +8,7 @@ import {
 import { drawSymbol } from '../../../src/gfx/avatar.js';
 import { clamp } from '../../../src/engine/math.js';
 import { BETWEEN_SECONDS, ROUND_TIME_LIMIT } from '../rounds.js';
+import { RELOAD_SECONDS } from '../shells.js';
 import { roundAnnouncement, shrinkAnnouncement } from './state.js';
 
 const PANEL_X = 20;
@@ -298,13 +299,17 @@ function drawLocalStatus(r, view, ctx) {
   const barWidth = 118;
   const barY = centerY - 6;
   const cooldown = typeof mine.cd === 'number' ? mine.cd : 0;
-  const ready = cooldown <= 0;
-  const fraction = ready ? 1 : clamp(1 - cooldown / 0.25, 0.08, 1);
+  const reloading = cooldown > 0;
+  const cap = typeof mine.tr === 'number' && mine.tr > 0 ? 3 : 2;
+  const capBlocked = !reloading && (mine.own || 0) >= cap;
+  const ready = !reloading && !capBlocked;
+  const fraction = reloading ? clamp(1 - cooldown / RELOAD_SECONDS, 0.08, 1) : 1;
   r.shape.roundRect(barX, barY, barWidth, 12, 6, {
     fill: alpha(palette.ink, 0.6), outline: null, width: 0,
   });
   r.shape.roundRect(barX, barY, Math.max(10, barWidth * fraction), 12, 6, {
-    fill: ready ? palette.success : palette.accent, outline: null, width: 0,
+    fill: ready ? palette.success : (reloading ? palette.accent : palette.textMuted),
+    outline: null, width: 0,
   });
 
   r.text('Mines', x + 248, centerY, {

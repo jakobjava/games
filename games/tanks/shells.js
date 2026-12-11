@@ -21,8 +21,10 @@ import { playerName } from './results.js';
 export const SHELL_SPEED = 520;
 export const SHELL_RADIUS = 7;
 export const SHELL_MAX_BOUNCES = 3;
-export const FIRE_COOLDOWN = 0.25;
-export const MAX_SHELLS_PER_PLAYER = 4;
+export const FIRE_COOLDOWN = 1;
+export const RELOAD_SECONDS = FIRE_COOLDOWN;
+export const MAX_SHELLS_PER_PLAYER = 2;
+export const MAX_TRIPLE_SHELLS_PER_PLAYER = 3;
 export const SHELL_MAX_AGE = 6;
 const SPAWN_OFFSET = TANK_RADIUS + SHELL_RADIUS + 6;
 
@@ -129,6 +131,48 @@ export function shellCountFor(state, ownerId) {
 }
 
 /**
+ * Shells one trigger pull fires: a homing charge is a single missile,
+ * triple shot a three-shell volley, anything else one shell.
+ * @param {object} state - The game state.
+ * @param {object} tank - The firing tank.
+ * @returns {number} The volley size.
+ */
+export function volleySizeFor(state, tank) {
+  if (!tank || tank.homing) {
+    return 1;
+  }
+  return (tank.tripleUntil || 0) > (state.roundTime || 0) ? 3 : 1;
+}
+
+/**
+ * Most live shells a tank may own: two normally, three while triple
+ * shot lets the full volley fly as one special shot.
+ * @param {object} state - The game state.
+ * @param {object} tank - The firing tank.
+ * @returns {number} The shell cap.
+ */
+export function shellCapFor(state, tank) {
+  if (tank && !tank.homing && (tank.tripleUntil || 0) > (state.roundTime || 0)) {
+    return MAX_TRIPLE_SHELLS_PER_PLAYER;
+  }
+  return MAX_SHELLS_PER_PLAYER;
+}
+
+/**
+ * Whether a tank can fire a whole volley right now: barrel loaded
+ * and enough room under its shell cap for every shell in the volley.
+ * @param {object} state - The game state.
+ * @param {object} tank - The firing tank.
+ * @returns {boolean} True when a full volley can leave the barrel.
+ */
+export function canFire(state, tank) {
+  if (!tank || !tank.alive || (tank.fireCd || 0) > 0) {
+    return false;
+  }
+  return shellCountFor(state, tank.id) + volleySizeFor(state, tank) <= shellCapFor(state, tank);
+}
+
+/**
  * Muzzle position for a tank firing along its turret.
  * @param {object} tank - The firing tank.
  * @returns {{x: number, y: number}} The spawn point.
@@ -209,12 +253,15 @@ export function fireShell(state, tank, ctx) {
   if (!tank || !tank.alive || tank.fireCd > 0) {
     return false;
   }
-  if (shellCountFor(state, tank.id) >= MAX_SHELLS_PER_PLAYER) {
+  // The whole volley must fit under the cap, so triple shot always
+  // fires its three shells together or not at all.
+  if (!canFire(state, tank)) {
     return false;
   }
   const now = state.roundTime || 0;
   const isMissile = Boolean(tank.homing);
   const triple = !isMissile && (tank.tripleUntil || 0) > now;
+  const cap = shellCapFor(state, tank);
   const angles = triple
     ? [tank.turret - TRIPLE_SPREAD, tank.turret, tank.turret + TRIPLE_SPREAD]
     : [tank.turret];
@@ -225,7 +272,7 @@ export function fireShell(state, tank, ctx) {
   let fired = false;
   let firstShellId = null;
   for (const angle of angles) {
-    if (shellCountFor(state, tank.id) >= MAX_SHELLS_PER_PLAYER) {
+    if (shellCountFor(state, tank.id) >= cap) {
       break;
     }
     const spawn = muzzlePoint({ x: tank.x, y: tank.y, turret: angle });
@@ -261,6 +308,7 @@ export function fireShell(state, tank, ctx) {
     return false;
   }
   tank.fireCd = FIRE_COOLDOWN;
+  tank.reloadPending = true;
   if (isMissile) {
     tank.homing = false;
   }
@@ -283,6 +331,9 @@ export function fireShell(state, tank, ctx) {
 
 /**
  * Handle held actions that spawn things: primary fire and secondary mines.
+ * A reload finishing is announced once with a loaded event (skipped
+ * when the tank spends the fresh shell the same tick), so clients can
+ * click only for their own loaded barrel.
  * @param {object} state - The game state.
  * @param {object} inputs - Sanitized inputs by player id.
  * @param {object} ctx - The simulation context.
@@ -297,8 +348,13 @@ export function handleActions(state, inputs, ctx) {
     if (!input) {
       continue;
     }
+    let fired = false;
     if (input.down && input.down.primary) {
-      fireShell(state, tank, ctx);
+      fired = fireShell(state, tank, ctx);
+    }
+    if (!fired && tank.reloadPending && (tank.fireCd || 0) <= 0) {
+      tank.reloadPending = false;
+      ctx.emit('loaded', { playerId: tank.id, x: tank.x, y: tank.y });
     }
     if (input.down && input.down.secondary) {
       layMine(state, tank, ctx);
