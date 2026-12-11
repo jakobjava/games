@@ -338,6 +338,31 @@ export const games = [
     hidden: true,
     load: () => import('./marble/game.js'),
   },
+  {
+    id: 'thruster',
+    title: 'Thruster Rush',
+    tagline: 'Tap to thrust through the asteroid field. Do not fall off the left edge.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 150,
+    kind: 'simple',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [],
+    load: () => import('./thruster/game.js'),
+    thumb: () => import('./thruster/thumb.js'),
+    hidden: true,
+  },
 ];
 
 /**
