@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startQuickPlay } from '../src/app/flow.js';
-import { createLobbyState, syncAssignments } from '../src/lobby/state.js';
+import { startOlympiad, startQuickPlay } from '../src/app/flow.js';
+import {
+  createLobbyState, setBotFillTo, syncAssignments, updateOlympiad,
+} from '../src/lobby/state.js';
+import {
+  buildClientSceneParams, createSharedSceneWatcher,
+} from '../src/lobby/watcher.js';
 import { VERSION_MISMATCH_MESSAGE, hasVersionMismatch } from '../src/lobby/version-check.js';
 import { VERSION } from '../src/version.js';
 import {
@@ -471,4 +476,214 @@ test('host listeners note a matchLeave message for the leaving player', () => {
   assert.deepEqual(simulation.state.balls, [{ id: 'p1' }]);
   for (const cleanup of cleanups) cleanup();
   setup.destroy();
+});
+
+/** Fake registry entries whose games load instantly. */
+function olympiadGames(ids) {
+  return ids.map((id) => ({
+    id,
+    title: id,
+    tagline: 'Fake.',
+    modes: ['ffa'],
+    players: { min: 2, max: 8 },
+    roundSeconds: 60,
+    showdown: false,
+    settings: [],
+    load: async () => ({
+      default: {
+        id, title: id, tagline: 'Fake.', modes: ['ffa'],
+        players: { min: 2, max: 8 }, roundSeconds: 60, showdown: false, settings: [],
+      },
+    }),
+  }));
+}
+
+/** Two version-matched humans, host first. */
+function olympiadHumans() {
+  return [
+    { id: 'p1', name: 'Host', version: VERSION },
+    { id: 'p2', name: 'Guest', version: VERSION },
+  ];
+}
+
+test('online Olympiad drives matches and standings through shared state', async () => {
+  const loaded = olympiadGames(['alpha', 'beta']);
+  let lobby = createLobbyState(loaded);
+  lobby = updateOlympiad(lobby, {
+    type: 'solo', gameChoice: 'pick', pickedGames: ['alpha'], rounds: 1, showdown: false,
+  });
+  lobby.olympiad.rounds = 1;
+  lobby = syncAssignments(setBotFillTo(lobby, 4), ['p1', 'p2']);
+  const room = fakeRoom({ players: [{ id: 'p1' }, { id: 'p2' }] });
+  const shared = fakeShared({ scene: 'lobby' });
+  room.setShared(shared);
+  const scenes = [];
+  const presented = [];
+  let doneState = null;
+  const started = await startOlympiad({
+    lobby,
+    humans: olympiadHumans(),
+    games: loaded,
+    seed: 5,
+    myId: 'p1',
+    room,
+    clock: { hostNow: () => 1000 },
+    onDone: (state) => {
+      doneState = state;
+    },
+    goto: (name, params) => {
+      scenes.push(name);
+      if (name === 'match') {
+        assert.equal(params.net.isHost, true);
+        assert.equal(shared.value.scene, 'match');
+        assert.ok(shared.value.match.participants.some((player) => player.id === 'p2'));
+        presented.push(['match', shared.value.match.olympiadStepId]);
+        params.onDone({ ranking: params.participants.map((player) => [player.id]) });
+      } else if (name === 'standings') {
+        presented.push([params.kind, shared.value.olympiad.stepId]);
+        params.onDone();
+      } else if (name === 'lobby') {
+        assert.equal(shared.value.scene, 'lobby');
+      }
+    },
+    showMessage: (message) => assert.fail(`unexpected message: ${message}`),
+  });
+  assert.equal(started, true);
+  assert.deepEqual(scenes, ['match', 'standings', 'lobby']);
+  assert.deepEqual(presented, [['match', 1], ['final', 2]]);
+  assert.equal(doneState.current, 1);
+  assert.deepEqual(doneState.played, ['alpha']);
+  assert.equal(shared.value.scene, 'lobby');
+});
+
+test('online Olympiad vote collects the host and client ballots', async () => {
+  const loaded = olympiadGames(['alpha', 'beta', 'gamma']);
+  let lobby = createLobbyState(loaded);
+  lobby = updateOlympiad(lobby, {
+    type: 'solo', gameChoice: 'vote', rounds: 1, showdown: false,
+  });
+  lobby.olympiad.rounds = 1;
+  lobby = syncAssignments(setBotFillTo(lobby, 4), ['p1', 'p2']);
+  const room = fakeRoom({ players: [{ id: 'p1' }, { id: 'p2' }] });
+  const shared = fakeShared({ scene: 'lobby' });
+  room.setShared(shared);
+  const scenes = [];
+  let voteOptions = null;
+  let doneState = null;
+  const started = await startOlympiad({
+    lobby,
+    humans: olympiadHumans(),
+    games: loaded,
+    seed: 5,
+    myId: 'p1',
+    room,
+    clock: { hostNow: () => 1000 },
+    onDone: (state) => {
+      doneState = state;
+    },
+    goto: (name, params) => {
+      scenes.push(name);
+      if (name === 'vote') {
+        assert.equal(shared.value.scene, 'vote');
+        voteOptions = shared.value.olympiad.options;
+        params.onVote('beta');
+        room.emit('olympiadVote', { stepId: shared.value.olympiad.stepId, gameId: 'beta' }, { id: 'p2' });
+      } else if (name === 'match') {
+        assert.equal(params.gameId, 'beta');
+        params.onDone({ ranking: params.participants.map((player) => [player.id]) });
+      } else if (name === 'standings') {
+        params.onDone();
+      }
+    },
+    showMessage: (message) => assert.fail(`unexpected message: ${message}`),
+  });
+  assert.equal(started, true);
+  assert.deepEqual(scenes, ['vote', 'match', 'standings', 'lobby']);
+  assert.deepEqual(voteOptions.map((option) => option.id).sort(), ['alpha', 'beta', 'gamma']);
+  assert.equal(voteOptions[0].load, undefined);
+  assert.deepEqual(doneState.played, ['beta']);
+});
+
+test('multiplayer Olympiad without a room still gets the calm message', async () => {
+  const loaded = olympiadGames(['alpha']);
+  let lobby = createLobbyState(loaded);
+  lobby = updateOlympiad(lobby, { type: 'solo', gameChoice: 'pick', pickedGames: ['alpha'], rounds: 1 });
+  lobby = syncAssignments(setBotFillTo(lobby, 4), ['p1', 'p2']);
+  const messages = [];
+  const started = await startOlympiad({
+    lobby,
+    humans: olympiadHumans(),
+    games: loaded,
+    seed: 1,
+    myId: 'p1',
+    goto: () => assert.fail('should not open a scene'),
+    showMessage: (message) => messages.push(message),
+  });
+  assert.equal(started, false);
+  assert.deepEqual(messages, ['Online Olympiad arrives with the next update']);
+});
+
+test('the watcher follows Olympiad scenes only for participants', () => {
+  const shared = fakeShared({
+    scene: 'standings',
+    olympiad: { stepId: 7, participants: [{ id: 'me', isBot: false }] },
+  });
+  const entered = [];
+  let late = 0;
+  const watcher = createSharedSceneWatcher({
+    shared,
+    games: [],
+    myId: 'me',
+    onEnterScene: (scene, payload) => entered.push([scene, payload.stepId]),
+    onLateJoin: () => {
+      late += 1;
+    },
+  });
+  watcher.check(false);
+  assert.deepEqual(entered, [['standings', 7]]);
+
+  shared.set({
+    scene: 'vote',
+    olympiad: { stepId: 8, participants: [{ id: 'me', isBot: false }] },
+  });
+  shared.emitChange();
+  assert.deepEqual(entered, [['standings', 7], ['vote', 8]]);
+
+  shared.set({
+    scene: 'vote',
+    olympiad: { stepId: 9, participants: [{ id: 'other', isBot: false }] },
+  });
+  shared.emitChange();
+  assert.deepEqual(entered, [['standings', 7], ['vote', 8]]);
+  assert.equal(late, 1);
+  watcher.destroy();
+});
+
+test('client vote params send the ballot to the host and advance on done', () => {
+  const sent = [];
+  const room = {
+    hostId: 'host',
+    sendToHost(type, data) {
+      sent.push([type, data]);
+    },
+  };
+  let nexts = 0;
+  const onHostLeft = () => {};
+  const params = buildClientSceneParams('vote', { stepId: 3 }, {
+    shared: fakeShared({ scene: 'vote' }),
+    room,
+    myId: 'me',
+    onHostLeft,
+    gotoNext: () => {
+      nexts += 1;
+    },
+  });
+  assert.equal(params.solo, false);
+  assert.equal(params.sharedScene, 'vote');
+  assert.equal(params.onHostLeft, onHostLeft);
+  assert.equal(params.room, room);
+  params.onVote('beta');
+  params.onDone();
+  assert.deepEqual(sent, [['olympiadVote', { stepId: 3, gameId: 'beta' }]]);
+  assert.equal(nexts, 1);
 });

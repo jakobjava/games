@@ -26,7 +26,9 @@ import {
   validateStart,
 } from '../lobby/state.js';
 import { renderLobby } from '../lobby/view.js';
-import { buildClientMatchParams, createSharedSceneWatcher } from '../lobby/watcher.js';
+import {
+  buildClientMatchParams, buildClientSceneParams, createSharedSceneWatcher,
+} from '../lobby/watcher.js';
 import { hasVersionMismatch } from '../lobby/version-check.js';
 import { VERSION } from '../version.js';
 
@@ -163,6 +165,183 @@ export default {
         versionMismatch,
         notice,
       }, callbacks);
+    }
+
+    // Following the host through an online Olympiad: the shared scene
+    // decides what comes next after each local scene finishes, and the
+    // vote/standings scenes also finish early when the host moves on.
+    let followingKey = null;
+    let followOffs = [];
+
+    /**
+     * A stable key for one shared scene presentation.
+     * @param {object} state - The shared app state.
+     * @returns {string} The scene key.
+     */
+    function sharedSceneKey(state) {
+      if (!state) return 'none';
+      if (state.scene === 'match' && state.match) return `match:${state.match.startAt}`;
+      if (state.scene === 'lobby') return 'lobby';
+      return `${state.scene}:${state.olympiad ? state.olympiad.stepId : ''}`;
+    }
+
+    /**
+     * Stop waiting for the next shared scene, if any.
+     * @returns {void}
+     */
+    function stopFollowWaiters() {
+      for (const off of followOffs) off();
+      followOffs = [];
+    }
+
+    /**
+     * Lobby parameters for returning from a followed scene.
+     * @returns {object} Lobby scene parameters.
+     */
+    function lobbyReturnForClient() {
+      const me = humans().find((human) => human.id === myId);
+      return {
+        room,
+        solo: false,
+        name: (me && me.name) || params.name || 'Player 1',
+        code: room ? room.code : null,
+        lobby: effectiveLobby(),
+        net: params.net,
+        onDone: params.onDone,
+      };
+    }
+
+    /**
+     * Show whatever scene the host wrote into shared state.
+     * @param {object} state - The shared app state.
+     * @param {object} [fallback] - Lobby params to use for the lobby scene.
+     * @returns {void}
+     */
+    function gotoSharedScene(state, fallback) {
+      stopFollowWaiters();
+      if (!state || state.scene === 'lobby') {
+        app.goto('lobby', fallback || lobbyReturnForClient());
+        return;
+      }
+      if (state.scene === 'match' && state.match) {
+        followingKey = sharedSceneKey(state);
+        void enterSharedMatch(state.match);
+        return;
+      }
+      if ((state.scene === 'vote' || state.scene === 'standings') && state.olympiad) {
+        followingKey = sharedSceneKey(state);
+        app.goto(state.scene, buildClientSceneParams(state.scene, state.olympiad, {
+          shared,
+          room,
+          myId,
+          gotoNext: () => advanceFromScene(),
+          onHostLeft: () => {
+            stopFollowWaiters();
+            app.goto('lobby', { ...lobbyReturnForClient(), hostLeft: true });
+          },
+        }));
+        return;
+      }
+      app.goto('lobby', fallback || lobbyReturnForClient());
+    }
+
+    /**
+     * Wait until the shared scene moves past the one just finished.
+     * @param {object} [fallback] - Lobby params to use when the host ends.
+     * @returns {void}
+     */
+    function waitForNextSharedScene(fallback) {
+      if (!shared || typeof shared.onChange !== 'function') return;
+      const watchedKey = followingKey;
+      const off = shared.onChange(() => {
+        const next = shared.get();
+        if (next && sharedSceneKey(next) !== watchedKey) {
+          stopFollowWaiters();
+          gotoSharedScene(next, fallback);
+        }
+      });
+      if (typeof off === 'function') followOffs.push(off);
+      if (room && typeof room.onPlayersChange === 'function') {
+        const hostAtWait = room.hostId || null;
+        const offPlayers = room.onPlayersChange(() => {
+          const current = room.hostId || null;
+          if (hostAtWait && current && current !== hostAtWait) {
+            stopFollowWaiters();
+            app.goto('lobby', { ...lobbyReturnForClient(), hostLeft: true });
+          }
+        });
+        if (typeof offPlayers === 'function') followOffs.push(offPlayers);
+      }
+    }
+
+    /**
+     * Move on from a finished vote/standings scene to the host's next.
+     * @param {object} [fallback] - Lobby params to use when the host ends.
+     * @returns {void}
+     */
+    function advanceFromScene(fallback) {
+      const state = shared ? shared.get() : null;
+      if (!state || sharedSceneKey(state) === followingKey) {
+        if (shared) {
+          waitForNextSharedScene(fallback);
+        } else if (state) {
+          gotoSharedScene(state, fallback);
+        }
+        return;
+      }
+      gotoSharedScene(state, fallback);
+    }
+
+    /**
+     * After a client match: leaving or host-left goes to the lobby,
+     * anything else follows the host's next shared scene.
+     * @param {object} next - The lobby return params from the match.
+     * @returns {void}
+     */
+    function advanceAfterMatch(next) {
+      if (next && (next.hostLeft || next.left)) {
+        app.goto('lobby', next);
+        return;
+      }
+      advanceFromScene(next);
+    }
+
+    /**
+     * Load and enter a shared match (used between Olympiad scenes).
+     * @param {object} matchData - The shared match data.
+     * @returns {Promise<void>}
+     */
+    async function enterSharedMatch(matchData) {
+      const entry = games.find((game) => game && game.id === matchData.gameId);
+      if (!entry || typeof entry.load !== 'function') {
+        followingKey = null;
+        return;
+      }
+      let game;
+      try {
+        const loaded = await entry.load();
+        game = loaded && loaded.default ? loaded.default : loaded;
+      } catch (error) {
+        console.warn('Could not load the shared match game:', error);
+        followingKey = null;
+        return;
+      }
+      const latest = shared ? shared.get() : null;
+      if (!latest || latest.scene !== 'match' || !latest.match
+        || latest.match.startAt !== matchData.startAt) {
+        followingKey = null;
+        return;
+      }
+      followingKey = sharedSceneKey(latest);
+      app.goto('match', buildClientMatchParams(matchData, game, {
+        room,
+        myId,
+        name: lobbyReturnForClient().name,
+        lobby: effectiveLobby(),
+        net: params.net,
+        callerOnDone: params.onDone,
+        gotoLobby: advanceAfterMatch,
+      }));
     }
 
     /**
@@ -349,14 +528,23 @@ export default {
         }
       },
       /**
-       * Start quick play, or explain why the Olympiad is not ready yet.
+       * Start quick play or an Olympiad, with the full lobby context.
        * @returns {void}
        */
       onStart() {
         if (!isHost) return;
         const effective = effectiveLobby();
         if (effective.view === 'olympiad') {
-          startOlympiad({
+          void startOlympiad({
+            lobby: effective,
+            humans: humans(),
+            games,
+            seed: randomSeed(),
+            goto: app.goto,
+            myId,
+            room,
+            net: params.net,
+            onDone: params.onDone,
             showMessage: (message) => {
               notice = message;
               render();
@@ -441,25 +629,27 @@ export default {
       });
       if (typeof stopErrors === 'function') cleanups.push(stopErrors);
 
-      // Follow the host into a quick play match (and stay put, with a
-      // note, when this player is not in it).
+      // Follow the host into a match (and through Olympiad vote and
+      // standings scenes), staying put with a note when not playing.
       const watcher = createSharedSceneWatcher({
         shared,
         games,
         myId,
         getIsHost: () => isHost,
+        followOlympiad: !params.left && !params.hostLeft,
         onEnterMatch: (matchData, game) => {
-          const me = humans().find((human) => human.id === myId);
+          followingKey = sharedSceneKey({ scene: 'match', match: matchData });
           app.goto('match', buildClientMatchParams(matchData, game, {
             room,
             myId,
-            name: (me && me.name) || params.name || 'Player 1',
+            name: lobbyReturnForClient().name,
             lobby: effectiveLobby(),
             net: params.net,
             callerOnDone: params.onDone,
-            gotoLobby: (next) => app.goto('lobby', next),
+            gotoLobby: advanceAfterMatch,
           }));
         },
+        onEnterScene: (sceneName, payload, state) => gotoSharedScene(state),
         onLateJoin: () => {
           notice = LATE_JOIN_MESSAGE;
           render();
@@ -472,6 +662,7 @@ export default {
         },
       });
       cleanups.push(() => watcher.destroy());
+      cleanups.push(() => stopFollowWaiters());
       // A new host coming back from an aborted match closes the stale
       // shared match so everyone else is released to the lobby too.
       if (room.isHost && params.hostLeft) {

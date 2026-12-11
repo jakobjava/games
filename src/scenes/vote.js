@@ -90,6 +90,14 @@ function teardownSession(session) {
   session.destroyed = true;
   if (activeSession === session) activeSession = null;
   if (session.loop) session.loop.stop();
+  if (session.sharedOff) {
+    session.sharedOff();
+    session.sharedOff = null;
+  }
+  if (session.hostOff) {
+    session.hostOff();
+    session.hostOff = null;
+  }
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', session.onKey);
   }
@@ -278,6 +286,7 @@ export default {
       duration: Number.isFinite(duration) && duration > 0 ? duration : VOTE_SECONDS,
       elapsed: 0, hoverIndex: -1,
       onDone: params.onDone, onVote: params.onVote, canvas: app.canvas,
+      sharedOff: null, hostOff: null,
       renderer, loop: null, done: false, destroyed: false, started: false,
       sfx: params.sfx && typeof params.sfx.play === 'function' ? params.sfx : sfx,
       onKey: null, onClick: null, onMove: null,
@@ -306,6 +315,27 @@ export default {
     if (app.canvas && typeof app.canvas.addEventListener === 'function') {
       app.canvas.addEventListener('mousedown', session.onClick);
       app.canvas.addEventListener('mousemove', session.onMove);
+    }
+    // Online: the host ends the vote early once every ballot is in, so
+    // finish as soon as the shared scene moves on from voting.
+    if (params.sharedState && typeof params.sharedState.onChange === 'function') {
+      const off = params.sharedState.onChange(() => {
+        const state = typeof params.sharedState.get === 'function'
+          ? params.sharedState.get() : null;
+        if (state && state.scene !== 'vote') finishSession(session);
+      });
+      if (typeof off === 'function') session.sharedOff = off;
+    }
+    // Online: if the host goes away mid-vote, leave instead of waiting
+    // forever for a shared scene that will never change again.
+    if (typeof params.onHostLeft === 'function' && params.room
+      && typeof params.room.onPlayersChange === 'function') {
+      const hostAtEnter = params.room.hostId || null;
+      const off = params.room.onPlayersChange(() => {
+        const current = params.room.hostId || null;
+        if (hostAtEnter && current && current !== hostAtEnter) params.onHostLeft();
+      });
+      if (typeof off === 'function') session.hostOff = off;
     }
 
     const renderFrame = (alpha, frameSeconds) => {

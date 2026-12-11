@@ -1,6 +1,7 @@
-// Watches the shared app state for a quick play match starting while this
-// player sits in the lobby. Participants enter the match scene; everyone
-// else stays put with a late-joiner note (handled by the lobby callbacks).
+// Watches the shared app state for a match (quick play or an Olympiad
+// round) starting while this player sits in the lobby. Participants enter
+// the match or follow vote/standings scenes; everyone else stays put
+// with a late-joiner note (handled by the lobby callbacks).
 
 /**
  * Build the match scene parameters for a client entering a shared match.
@@ -50,11 +51,78 @@ export function buildClientMatchParams(matchData, game, options = {}) {
       gotoLobby({
         ...returnParams,
         hostLeft: Boolean(meta && meta.hostLeft),
+        left: Boolean(meta && meta.left),
       });
       if (typeof callerOnDone === 'function') {
         callerOnDone(result, meta);
       }
     },
+  };
+}
+
+/**
+ * Build vote or standings scene parameters for a client following the
+ * host's Olympiad. The scene finishes on its own timer or when the
+ * shared scene moves on; either way `gotoNext` asks the lobby to show
+ * whatever the host wrote next. Votes go to the host over the room.
+ * @param {string} sceneName - 'vote' or 'standings'.
+ * @param {object} payload - The shared Olympiad payload for this scene.
+ * @param {object} [options] - Shared state, room, myId and gotoNext.
+ * @returns {object} Scene parameters.
+ */
+export function buildClientSceneParams(sceneName, payload = {}, options = {}) {
+  const {
+    shared = null,
+    room = null,
+    myId = null,
+    gotoNext = () => {},
+    onHostLeft = null,
+  } = options;
+  const base = {
+    sharedState: shared,
+    sharedScene: sceneName,
+    room,
+    onHostLeft,
+    onDone: () => gotoNext(),
+  };
+  if (sceneName === 'vote') {
+    return {
+      ...base,
+      options: payload.options || [],
+      participants: payload.participants || [],
+      myId,
+      round: payload.round,
+      rounds: payload.rounds,
+      multiplier: payload.multiplier,
+      solo: false,
+      onVote: (gameId) => {
+        if (!room) return;
+        const message = { stepId: payload.stepId, gameId };
+        if (typeof room.sendToHost === 'function') {
+          room.sendToHost('olympiadVote', message);
+        } else if (typeof room.send === 'function' && room.hostId) {
+          room.send('olympiadVote', message, room.hostId);
+        }
+      },
+    };
+  }
+  return {
+    ...base,
+    kind: payload.kind || 'standings',
+    state: payload.state || {},
+    participants: payload.participants || [],
+    teams: payload.teams || [],
+    rows: payload.rows,
+    round: payload.round,
+    rounds: payload.rounds,
+    highlights: payload.highlights,
+    nextLabel: payload.nextLabel,
+    nextMultiplier: payload.nextMultiplier,
+    aName: payload.aName,
+    bName: payload.bName,
+    wins: payload.wins,
+    gameTitle: payload.gameTitle,
+    finalOrder: payload.finalOrder,
   };
 }
 
@@ -66,8 +134,10 @@ export function buildClientMatchParams(matchData, game, options = {}) {
  * @param {string} options.myId - The local player's id.
  * @param {Function} [options.getIsHost] - Returns whether this player is the host.
  * @param {Function} [options.onEnterMatch] - Called with (matchData, game) to enter the match.
+ * @param {Function} [options.onEnterScene] - Called with (sceneName, payload, state) for vote/standings.
  * @param {Function} [options.onLateJoin] - Called when a match is running without this player.
  * @param {Function} [options.onBackToLobby] - Called when the shared scene returns to the lobby.
+ * @param {boolean} [options.followOlympiad] - Follow Olympiad scenes (false after leaving a match).
  * @returns {{destroy: Function, check: Function}} The watcher.
  */
 export function createSharedSceneWatcher({
@@ -76,11 +146,14 @@ export function createSharedSceneWatcher({
   myId,
   getIsHost = () => false,
   onEnterMatch = () => {},
+  onEnterScene = () => {},
   onLateJoin = () => {},
   onBackToLobby = () => {},
+  followOlympiad = true,
 } = {}) {
   let destroyed = false;
   let entryStarted = false;
+  let enteredStepId = null;
   let lateJoinNotified = false;
   let unsubscribe = null;
 
@@ -93,6 +166,13 @@ export function createSharedSceneWatcher({
   const isParticipant = (match) => Boolean(match
     && Array.isArray(match.participants)
     && match.participants.some((player) => player && player.id === myId && !player.isBot));
+
+  const notifyLate = () => {
+    if (!lateJoinNotified) {
+      lateJoinNotified = true;
+      onLateJoin();
+    }
+  };
 
   /**
    * Load the shared match's game and hand it to the lobby to enter.
@@ -137,11 +217,10 @@ export function createSharedSceneWatcher({
     if (state.scene === 'match' && state.match) {
       // The host enters the match itself (see flow.js), never through here.
       if (getIsHost()) return;
-      if (!isParticipant(state.match) || initial) {
-        if (!lateJoinNotified) {
-          lateJoinNotified = true;
-          onLateJoin();
-        }
+      const olympiadMatch = state.match.olympiadStepId !== undefined
+        || state.match.olympiad === true;
+      if (!isParticipant(state.match) || initial || (olympiadMatch && !followOlympiad)) {
+        notifyLate();
         return;
       }
       if (!entryStarted) {
@@ -151,8 +230,23 @@ export function createSharedSceneWatcher({
       }
       return;
     }
+    if ((state.scene === 'vote' || state.scene === 'standings') && state.olympiad) {
+      if (getIsHost()) return;
+      const payload = state.olympiad;
+      if (initial || !followOlympiad || !isParticipant(payload)) {
+        notifyLate();
+        return;
+      }
+      if (enteredStepId !== payload.stepId) {
+        enteredStepId = payload.stepId;
+        lateJoinNotified = false;
+        onEnterScene(state.scene, payload, state);
+      }
+      return;
+    }
     if (state.scene === 'lobby') {
       entryStarted = false;
+      enteredStepId = null;
       if (lateJoinNotified) {
         lateJoinNotified = false;
         onBackToLobby();

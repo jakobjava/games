@@ -446,7 +446,7 @@ test('startQuickPlay shows a calm message when the match scene is missing', asyn
   assert.deepEqual(messages, ['Match scene not available yet']);
 });
 
-test('startOlympiad is a stub that says so', () => {
+test('startOlympiad without a lobby still says so', () => {
   const messages = [];
   assert.equal(startOlympiad({ showMessage: (message) => messages.push(message) }), false);
   assert.deepEqual(messages, ['Olympiad coming soon']);

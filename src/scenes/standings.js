@@ -27,6 +27,14 @@ function teardownSession(session) {
   session.destroyed = true;
   if (activeSession === session) activeSession = null;
   if (session.loop) session.loop.stop();
+  if (session.sharedOff) {
+    session.sharedOff();
+    session.sharedOff = null;
+  }
+  if (session.hostOff) {
+    session.hostOff();
+    session.hostOff = null;
+  }
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', session.onKey);
   }
@@ -146,7 +154,7 @@ export default {
       winsA: params.winsA, winsB: params.winsB,
       gameTitle: params.gameTitle || params.game?.title || '',
       duration, elapsed: 0, lastConfetti: -1,
-      onDone: params.onDone, canvas: app.canvas,
+      onDone: params.onDone, canvas: app.canvas, sharedOff: null, hostOff: null,
       renderer: createRenderer(app.canvas),
       loop: null, done: false, destroyed: false,
       rng: createRng(params.seed ?? 99),
@@ -166,6 +174,27 @@ export default {
     };
     if (app.canvas && typeof app.canvas.addEventListener === 'function') {
       app.canvas.addEventListener('mousedown', session.onClick);
+    }
+    // Online: finish as soon as the host moves the shared scene on, so
+    // clients stay in step even when their own timer runs longer.
+    if (params.sharedState && typeof params.sharedState.onChange === 'function') {
+      const off = params.sharedState.onChange(() => {
+        const state = typeof params.sharedState.get === 'function'
+          ? params.sharedState.get() : null;
+        if (state && state.scene !== 'standings') finishSession(session);
+      });
+      if (typeof off === 'function') session.sharedOff = off;
+    }
+    // Online: if the host goes away here (the podium timer never ends
+    // on its own), leave instead of waiting for a scene change.
+    if (typeof params.onHostLeft === 'function' && params.room
+      && typeof params.room.onPlayersChange === 'function') {
+      const hostAtEnter = params.room.hostId || null;
+      const off = params.room.onPlayersChange(() => {
+        const current = params.room.hostId || null;
+        if (hostAtEnter && current && current !== hostAtEnter) params.onHostLeft();
+      });
+      if (typeof off === 'function') session.hostOff = off;
     }
 
     const renderFrame = (alpha, frameSeconds) => {

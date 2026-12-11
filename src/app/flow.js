@@ -65,6 +65,25 @@ function writeSharedApp(room, patch) {
 }
 
 /**
+ * Check whether a start would involve more than one human, from the
+ * humans list or from a room's player list.
+ * @param {object} ctx - Start context, with an optional room.
+ * @param {Array<object>} humans - The humans present.
+ * @returns {boolean} True when other humans would be involved.
+ */
+function isMultiplayerStart(ctx, humans) {
+  const humanCount = (humans || []).filter((human) => human && human.id).length;
+  if (humanCount > 1) {
+    return true;
+  }
+  const room = ctx && ctx.room;
+  const roomPlayers = room && Array.isArray(room.players)
+    ? room.players.filter((player) => player && player.id).length
+    : 0;
+  return roomPlayers > 1;
+}
+
+/**
  * Build the parameters for returning to the lobby after a match: the same
  * room (or solo), the local player's name and the lobby state as it was.
  * Room lobbies read their setup back through shared state; the lobby
@@ -359,9 +378,11 @@ export async function startSoloDevOlympiad(ctx = {}) {
 /**
  * Start an Olympiad and play it through with the run driver: vote or
  * announce each round, matches, standings, showdown, podium, lobby.
- * Offline and solo for now; several humans get a calm message until
- * online Olympiads land. A context without a lobby (the old lobby
- * stub call) gets the same "coming soon" message it always showed.
+ * Online (with a room) the host drives the run: every scene is written
+ * to the shared app state for the clients to follow, matches start the
+ * quick-play way, and votes arrive from clients as room messages.
+ * A context without a lobby (the old lobby stub call) gets the same
+ * "coming soon" message it always showed.
  * @param {object} [ctx={}] - Lobby, humans, games, seed, goto, myId, room,
  *   net, name, onDone, onOlympiadState, showMessage, dev autoplay/stage.
  * @returns {Promise<boolean>|boolean} False if it cannot start, else the run.
@@ -377,8 +398,17 @@ export function startOlympiad(ctx = {}) {
   const lobby = { ...ctx.lobby, view: 'olympiad' };
   const reason = validateStart(lobby, humans, games);
   if (reason) return fail(reason);
-  if (isMultiplayerStart(ctx, humans)) {
+  if (hasVersionMismatch(humans, VERSION)) return fail(VERSION_MISMATCH_MESSAGE);
+  const room = ctx.room || null;
+  if (room && room.isHost === false) {
+    return fail('Only the host can start the match.');
+  }
+  const online = Boolean(room);
+  if (isMultiplayerStart(ctx, humans) && !online) {
     return fail('Online Olympiad arrives with the next update');
+  }
+  if (online && typeof room.sharedState !== 'function') {
+    return fail('Online Olympiad is not available right now.');
   }
   return (async () => {
     const { catalog, loadedById } = await enrichCatalog(games);
@@ -392,7 +422,7 @@ export function startOlympiad(ctx = {}) {
       try { ctx.goto(name, { ...params, onDone: (result) => resolve(result) }); }
       catch (error) { reject(error); }
     });
-    const playMatch = async (step) => {
+    const playMatchOffline = async (step) => {
       const entry = byId.get(step.gameId) || step.game;
       const game = loadedById.get(step.gameId) || (entry ? await loadEntry(entry) : null);
       if (!game) throw new Error(`Game not available: ${step.gameId}`);
@@ -404,7 +434,7 @@ export function startOlympiad(ctx = {}) {
         myId: ctx.myId, net: ctx.net, room: ctx.room,
       });
     };
-    const vote = async (step) => {
+    const voteOffline = async (step) => {
       if (ctx.autoplay && ctx.stage !== 'vote') return {};
       return showScene('vote', {
         options: step.games, participants: step.participants, myId: ctx.myId,
@@ -412,24 +442,168 @@ export function startOlympiad(ctx = {}) {
         durationSeconds: ctx.stage === 'vote' ? Infinity : undefined, onVote: ctx.onVote,
       });
     };
-    const showStandings = (step) => showScene('standings', {
+    const showStandingsOffline = (step) => showScene('standings', {
       kind: 'standings', state: step.state, participants: step.participants,
       teams: step.teams, rows: step.rows, round: step.round, rounds: step.rounds,
       highlights: step.highlights, nextLabel: step.label, nextMultiplier: step.multiplier,
       durationSeconds: ctx.stage === 'standings' ? Infinity
         : ctx.autoplay ? (ctx.stage === 'final' ? 0.8 : 2.5) : undefined,
     });
-    const showShowdown = (step) => showScene('standings', {
+    const showShowdownOffline = (step) => showScene('standings', {
       kind: 'showdown', state: step.state, participants: step.participants,
       teams: step.teams, aName: step.aName, bName: step.bName, wins: step.wins,
       gameTitle: step.game ? step.game.title : '',
       durationSeconds: ctx.stage === 'showdown' ? Infinity
         : ctx.autoplay ? 1.2 : undefined,
     });
-    const showFinal = (step) => showScene('standings', {
+    const showFinalOffline = (step) => showScene('standings', {
       kind: 'final', state: step.state, participants: step.participants,
       teams: step.teams, rows: step.rows, finalOrder: step.standings,
     });
+
+    // Online presenters: write the scene to shared state first so every
+    // client follows, then show it locally on the host. Votes from
+    // clients arrive as room messages; the host's own vote comes from
+    // its vote scene. The vote resolves as soon as every human voted.
+    let stepCounter = 0;
+    let olympiadRun = null;
+    let cleanupOnline = () => {};
+    const nextStepId = () => {
+      stepCounter += 1;
+      return stepCounter;
+    };
+    const playMatchOnline = async (step) => {
+      const entry = byId.get(step.gameId) || step.game;
+      const game = loadedById.get(step.gameId) || (entry ? await loadEntry(entry) : null);
+      if (!game) throw new Error(`Game not available: ${step.gameId}`);
+      const settings = defaultSettings(entry);
+      const clock = ctx.clock ?? createHostClock({ room });
+      const startAt = clock.hostNow() + ONLINE_START_DELAY_MS;
+      const stepId = nextStepId();
+      writeSharedApp(room, {
+        scene: 'match',
+        olympiad: { stepId, active: true },
+        match: {
+          gameId: step.gameId, mode: step.mode, participants: step.participants,
+          teams: step.teams, seed: step.seed, settings, startAt, olympiadStepId: stepId,
+        },
+      });
+      const net = {
+        room, isHost: true, hostId: room.hostId ?? ctx.myId ?? null, clock, startAt,
+      };
+      return new Promise((resolve, reject) => {
+        try {
+          ctx.goto('match', {
+            gameId: step.gameId, game, mode: step.mode, participants: step.participants,
+            teams: step.teams, seed: step.seed, settings, myId: ctx.myId, net, room,
+            onDone: (result, meta) => {
+              if (meta && (meta.left || meta.hostLeft)) {
+                reject(new Error('Olympiad match left'));
+              } else {
+                resolve(result);
+              }
+            },
+          });
+        } catch (error) {
+          reject(error);
+        }
+      });
+    };
+    const voteOnline = (step) => {
+      const stepId = nextStepId();
+      const expected = new Set(
+        step.participants.filter((player) => player && !player.isBot).map((player) => String(player.id)),
+      );
+      const optionIds = new Set(step.options);
+      const votes = {};
+      writeSharedApp(room, {
+        scene: 'vote',
+        match: null,
+        olympiad: {
+          stepId,
+          options: (step.games || []).map((entry) => ({
+            id: entry.id, title: entry.title || entry.id, tagline: entry.tagline || '',
+            modes: entry.modes || [], kind: entry.kind || null, dimension: entry.dimension || null,
+          })),
+          participants: step.participants, round: step.round, rounds: step.rounds,
+          multiplier: step.multiplier,
+        },
+      });
+      return new Promise((resolve) => {
+        let settled = false;
+        let offVote = null;
+        let timer = null;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (timer !== null) clearTimeout(timer);
+          if (typeof offVote === 'function') offVote();
+          resolve({ ...votes });
+        };
+        const maybeFinish = () => {
+          if (expected.size > 0
+            && [...expected].every((id) => Object.prototype.hasOwnProperty.call(votes, id))) {
+            finish();
+          }
+        };
+        if (room && typeof room.on === 'function') {
+          offVote = room.on('olympiadVote', (data, from) => {
+            const voterId = String((data && data.playerId) || (from && from.id) || '');
+            if (!voterId || !expected.has(voterId)) return;
+            if (data && data.stepId !== undefined && data.stepId !== stepId) return;
+            const gameId = data && data.gameId;
+            if (typeof gameId !== 'string' || !optionIds.has(gameId)) return;
+            votes[voterId] = gameId;
+            maybeFinish();
+          });
+        }
+        // The vote scene lasts 10s; collect stragglers' abstentions after.
+        timer = setTimeout(finish, 10500);
+        try {
+          ctx.goto('vote', {
+            options: step.games, participants: step.participants, myId: ctx.myId,
+            round: step.round, rounds: step.rounds, multiplier: step.multiplier, solo: false,
+            onVote: (gameId) => {
+              if (gameId) {
+                votes[String(ctx.myId)] = gameId;
+                maybeFinish();
+              }
+            },
+            onDone: () => {},
+          });
+        } catch (error) {
+          console.warn('Could not show the vote scene:', error);
+          finish();
+        }
+      });
+    };
+    const presentStandingsOnline = (payload) => {
+      writeSharedApp(room, {
+        scene: 'standings',
+        match: null,
+        olympiad: { ...payload, stepId: nextStepId() },
+      });
+      return showScene('standings', payload);
+    };
+    const showStandingsOnline = (step) => presentStandingsOnline({
+      kind: 'standings', state: step.state, participants: step.participants,
+      teams: step.teams, rows: step.rows, round: step.round, rounds: step.rounds,
+      highlights: step.highlights, nextLabel: step.label, nextMultiplier: step.multiplier,
+    });
+    const showShowdownOnline = (step) => presentStandingsOnline({
+      kind: 'showdown', state: step.state, participants: step.participants,
+      teams: step.teams, aName: step.aName, bName: step.bName, wins: step.wins,
+      gameTitle: step.game ? step.game.title : '',
+    });
+    const showFinalOnline = (step) => presentStandingsOnline({
+      kind: 'final', state: step.state, participants: step.participants,
+      teams: step.teams, rows: step.rows, finalOrder: step.standings,
+    });
+    const playMatch = online ? playMatchOnline : playMatchOffline;
+    const vote = online ? voteOnline : voteOffline;
+    const showStandings = online ? showStandingsOnline : showStandingsOffline;
+    const showShowdown = online ? showShowdownOnline : showShowdownOffline;
+    const showFinal = online ? showFinalOnline : showFinalOffline;
     const initial = createOlympiad({
       type: setup.type, rounds: setup.rounds, gameChoice: setup.gameChoice,
       pickedGames: setup.pickedGames, showdown: setup.showdown,
@@ -439,15 +613,27 @@ export function startOlympiad(ctx = {}) {
       state: initial, catalog, participants, teams, playMatch, vote,
       showStandings, showShowdown, showFinal, onOlympiadState: ctx.onOlympiadState,
     });
+    olympiadRun = run;
+    if (online && room && typeof room.on === 'function') {
+      const offLeave = room.on('matchLeave', (data, from) => {
+        const id = (data && data.playerId) || (from && from.id);
+        if (id && olympiadRun) olympiadRun.removeParticipant(id);
+      });
+      if (typeof offLeave === 'function') cleanupOnline = offLeave;
+    }
     let finalState;
     try {
       finalState = await run.run();
     } catch (error) {
       console.warn('The Olympiad could not continue:', error);
+      cleanupOnline();
+      if (online) writeSharedApp(room, { scene: 'lobby', match: null, olympiad: null });
       fail('The Olympiad could not continue. Back to the lobby.');
       try { ctx.goto('lobby', lobbyReturnParams(ctx, humans)); } catch { /* already leaving */ }
       return false;
     }
+    cleanupOnline();
+    if (online) writeSharedApp(room, { scene: 'lobby', match: null, olympiad: null });
     try {
       ctx.goto('lobby', lobbyReturnParams(ctx, humans));
     } catch (error) {
