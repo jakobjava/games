@@ -23,7 +23,7 @@ function drawTufts(ctx, theme, rng) {
     paint.ellipse(ctx, x, y, rng.range(90, 210), rng.range(34, 66), theme.backdropLight, 0.3);
   }
   ctx.lineCap = 'round';
-  for (let index = 0; index < 80; index += 1) {
+  for (let index = 0; index < 48; index += 1) {
     const x = rng.range(16, WIDTH - 16);
     const y = rng.range(16, HEIGHT - 16);
     const lean = rng.range(-6, 6);
@@ -41,7 +41,7 @@ function drawTufts(ctx, theme, rng) {
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  for (let index = 0; index < 16; index += 1) {
+  for (let index = 0; index < 8; index += 1) {
     const x = rng.range(24, WIDTH - 24);
     const y = rng.range(24, HEIGHT - 24);
     paint.circle(ctx, x, y, 4, palette.text, null, 0, 0.75);
@@ -71,7 +71,7 @@ function drawDesertBackdrop(ctx, theme, rng) {
     ctx.stroke();
     ctx.restore();
   }
-  for (let index = 0; index < 70; index += 1) {
+  for (let index = 0; index < 48; index += 1) {
     const x = rng.range(14, WIDTH - 14);
     const y = rng.range(14, HEIGHT - 14);
     const color = index % 4 === 0 ? shade(palette.stone, 0.25) : theme.backdropDark;
@@ -92,7 +92,7 @@ function drawGlacierBackdrop(ctx, theme, rng) {
     const y = rng.range(30, HEIGHT - 30);
     paint.ellipse(ctx, x, y, rng.range(40, 110), rng.range(12, 24), theme.backdropLight, 0.35);
   }
-  for (let index = 0; index < 70; index += 1) {
+  for (let index = 0; index < 48; index += 1) {
     const x = rng.range(14, WIDTH - 14);
     const y = rng.range(14, HEIGHT - 14);
     const radius = rng.range(2, 4.5);

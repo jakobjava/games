@@ -18,13 +18,13 @@ const MAX_SIM_TICKS = 360;
 
 const DIFFICULTIES = {
   easy: {
-    candidates: 12, angleError: 0.14, speedError: 0.22,
-    thinkMin: 1.5, thinkMax: 2.5, randomShare: 0.25, spread: 1.1,
-    speedFactors: [0.75, 1, 1.3],
+    candidates: 10, angleError: 0.2, speedError: 0.3,
+    thinkMin: 1.5, thinkMax: 2.5, randomShare: 0.45, spread: 1.25,
+    speedFactors: [0.7, 1, 1.35],
   },
   normal: {
-    candidates: 40, angleError: 0.07, speedError: 0.12,
-    thinkMin: 1, thinkMax: 2, randomShare: 0.35, spread: 0.85,
+    candidates: 40, angleError: 0.09, speedError: 0.15,
+    thinkMin: 1, thinkMax: 2, randomShare: 0.4, spread: 0.9,
     speedFactors: [0.65, 0.85, 1, 1.15, 1.35],
   },
   hard: {
@@ -177,7 +177,7 @@ function simulateCandidate(ball, hole, grid, time, shot) {
   const clone = {
     id: ball.id,
     x: ball.x, y: ball.y, vx: shot.vx, vy: shot.vy,
-    sunk: false, splashed: false,
+    sunk: false, splashed: false, ghost: false,
     teleCooldown: ball.teleCooldown || 0, cupInside: false,
   };
   const events = [];
@@ -240,7 +240,7 @@ function planShot(state, ball, ctx, settings) {
       let target = null;
       let targetCupDistance = Infinity;
       for (const other of state.balls || []) {
-        if (other.id === ball.id || other.sunk || other.capped) continue;
+        if (other.id === ball.id || other.sunk || other.capped || other.ghost) continue;
         if (Math.hypot(other.vx, other.vy) >= REST_SPEED) continue;
         const cupDistance = Math.hypot(other.x - hole.cup.x, other.y - hole.cup.y);
         const myDistance = Math.hypot(other.x - ball.x, other.y - ball.y);

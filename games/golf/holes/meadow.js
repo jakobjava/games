@@ -1,6 +1,22 @@
 // Meadow holes: grass fairways and wood walls, easiest course first.
+//
+// Every hole is a chain of rooms joined by gates in full-length walls, so
+// the only way to the cup runs through each gate. The interesting element
+// of each room sits on the line between its entry gate and its exit gate
+// (or the cup), so there is no quiet route around it. The tee row stands
+// across the west bay, clear of the first gate.
+//
+// Cup clearance: no wall comes within 140 px of any cup, so a slow ball
+// can drop in from every side.
 
 const rect = (x, y, w, h) => ({ kind: 'rect', x, y, w, h });
+
+// The shared outline: the top-left corner is cut away for the strokes
+// panel (see holes/index.js).
+const outline = [
+  { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
+  { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
+];
 
 export const meadowHoles = [
   {
@@ -10,72 +26,62 @@ export const meadowHoles = [
     par: 3,
     fairway: 'grass',
     wall: 'wood',
-    tee: { x: 230, y: 580 },
-    cup: { x: 1690, y: 430 },
-    outline: [
-      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
-      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
-    ],
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1660, y: 300 },
+    outline,
     elements: [
-      { type: 'wall', a: { x: 980, y: 140 }, b: { x: 980, y: 820 } },
-      { type: 'wall', a: { x: 980, y: 820 }, b: { x: 1320, y: 820 } },
-      { type: 'bumper', x: 1150, y: 920, r: 30 },
-      { type: 'bumper', x: 620, y: 330, r: 30 },
-      { type: 'bumper', x: 1740, y: 250, r: 28 },
-      { type: 'sand', shape: rect(140, 880, 240, 110) },
+      // West bay: past the bumper, south through the gate under the wall.
+      { type: 'wall', a: { x: 900, y: 140 }, b: { x: 900, y: 760 } },
+      { type: 'bumper', x: 610, y: 575, r: 28 },
+      // South corridor: east along the bottom, over the bumper.
+      { type: 'bumper', x: 1080, y: 880, r: 30 },
+      // North through the east gate, then through the sand to the cup.
+      { type: 'wall', a: { x: 900, y: 580 }, b: { x: 1480, y: 580 } },
+      { type: 'sand', shape: rect(1500, 420, 280, 160) },
     ],
   },
   {
     id: 'meadow-2',
     course: 'meadow',
     name: 'Bumper bank',
-    par: 3,
+    par: 4,
     fairway: 'grass',
     wall: 'wood',
-    tee: { x: 230, y: 860 },
-    cup: { x: 1700, y: 260 },
-    outline: [
-      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
-      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
-    ],
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1660, y: 840 },
+    outline,
     elements: [
-      { type: 'wall', a: { x: 700, y: 140 }, b: { x: 700, y: 680 } },
-      { type: 'wall', a: { x: 1250, y: 400 }, b: { x: 1250, y: 1010 } },
-      { type: 'wall', a: { x: 760, y: 890 }, b: { x: 1090, y: 770 } },
-      { type: 'bumper', x: 975, y: 760, r: 36 },
-      { type: 'bumper', x: 975, y: 500, r: 36 },
-      { type: 'bumper', x: 975, y: 300, r: 28 },
-      {
-        type: 'wall',
-        arc: { x: 1700, y: 260, r: 95, start: -1.1, end: 1.25 },
-      },
-      { type: 'sand', shape: rect(340, 540, 260, 140) },
-      { type: 'sand', shape: rect(1420, 720, 300, 170) },
-      { type: 'bumper', x: 1520, y: 520, r: 30 },
+      // South gate in the first wall, then east along the bottom corridor.
+      { type: 'wall', a: { x: 720, y: 140 }, b: { x: 720, y: 690 } },
+      { type: 'bumper', x: 600, y: 760, r: 28 },
+      { type: 'bumper', x: 1020, y: 850, r: 30 },
+      // North through the top gate.
+      { type: 'wall', a: { x: 1320, y: 350 }, b: { x: 1320, y: 1010 } },
+      // South to the cup, across the sand patch in front of it.
+      { type: 'sand', shape: rect(1420, 600, 340, 170) },
     ],
   },
   {
     id: 'meadow-3',
     course: 'meadow',
     name: 'Windmill finish',
-    par: 2,
+    par: 3,
     fairway: 'grass',
     wall: 'wood',
-    tee: { x: 230, y: 580 },
-    cup: { x: 1740, y: 300 },
-    outline: [
-      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
-      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
-    ],
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1660, y: 280 },
+    outline,
     elements: [
-      { type: 'wall', a: { x: 1120, y: 430 }, b: { x: 1850, y: 430 } },
-      { type: 'wall', a: { x: 980, y: 760 }, b: { x: 1850, y: 760 } },
-      { type: 'wall', a: { x: 980, y: 430 }, b: { x: 980, y: 760 } },
-      { type: 'windmill', x: 1350, y: 595, arms: 4, length: 145, period: 3.6, phase: 0.6 },
-      { type: 'bumper', x: 760, y: 760, r: 30 },
-      { type: 'bumper', x: 760, y: 400, r: 30 },
-      { type: 'sand', shape: rect(430, 820, 300, 120) },
-      { type: 'bumper', x: 1500, y: 880, r: 32 },
+      // South gate, then east straight through the windmill's sweep.
+      { type: 'wall', a: { x: 860, y: 140 }, b: { x: 860, y: 610 } },
+      { type: 'bumper', x: 620, y: 760, r: 28 },
+      { type: 'windmill', x: 1200, y: 815, arms: 4, length: 145, period: 3.6, phase: 0.6 },
+      // North through the east gate toward the cup.
+      { type: 'wall', a: { x: 860, y: 440 }, b: { x: 1540, y: 440 } },
+      { type: 'bumper', x: 1690, y: 560, r: 28 },
     ],
   },
 ];

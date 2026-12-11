@@ -8,7 +8,7 @@
 // {
 //   id, course: 'meadow' | 'desert' | 'glacier', name, par,
 //   fairway, wall,          // palette token names used by the renderer
-//   tee: {x, y}, cup: {x, y},
+//   tee: {x, y}, teeDir: {x, y}, cup: {x, y},   // teeDir = along the tee row
 //   outline: [{x, y}, ...], // polygon the ball bounces inside
 //   elements: [
 //     { type: 'wall', a: {x, y}, b: {x, y} },

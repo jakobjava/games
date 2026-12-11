@@ -5,7 +5,7 @@
 
 import { getHole, holes, courses } from './holes/index.js';
 import {
-  MAX_PULL, MAX_SPEED, REST_SPEED, advanceBalls,
+  MAX_PULL, MAX_SPEED, REST_SPEED, advanceBalls, teePositions,
 } from './physics.js';
 
 export const HOLE_TIME = 60;
@@ -16,10 +16,6 @@ export const CAP_SCORE = 10;
 export const MIN_PULL = 15;
 
 const COURSE_IDS = ['meadow', 'desert', 'glacier'];
-const TEE_OFFSETS = [
-  [0, 0], [-38, 0], [38, 0], [0, -38],
-  [0, 38], [-38, -38], [38, -38], [-38, 38],
-];
 
 /**
  * Choose the ordered list of hole ids for a round from the settings.
@@ -52,16 +48,18 @@ export function selectHoleIds(ctx) {
 
 function placeBallsOnTee(state) {
   const hole = getHole(state.holeId) || holes[0];
+  const positions = teePositions(hole, state.balls.length);
   state.balls.forEach((ball, index) => {
-    const offset = TEE_OFFSETS[index % TEE_OFFSETS.length];
-    ball.x = hole.tee.x + offset[0];
-    ball.y = hole.tee.y + offset[1];
+    ball.x = positions[index].x;
+    ball.y = positions[index].y;
     ball.vx = 0;
     ball.vy = 0;
     ball.strokes = 0;
     ball.sunk = false;
     ball.capped = false;
     ball.splashed = false;
+    // Not shot yet on this hole: a ghost ball other balls pass through.
+    ball.ghost = true;
     ball.aiming = false;
     ball.aimX = ball.x;
     ball.aimY = ball.y;
@@ -100,7 +98,7 @@ export function setupRound(ctx) {
       id: player.id,
       x: 0, y: 0, vx: 0, vy: 0,
       strokes: 0,
-      sunk: false, capped: false, splashed: false,
+      sunk: false, capped: false, splashed: false, ghost: true,
       aiming: false, aimX: 0, aimY: 0,
       lastX: 0, lastY: 0, sunkAt: null,
       teleCooldown: 0, cupInside: false,
@@ -192,6 +190,7 @@ function processInput(ball, input, ctx) {
     const shotSpeed = (pull / MAX_PULL) * MAX_SPEED;
     ball.vx = (dx / distance) * shotSpeed;
     ball.vy = (dy / distance) * shotSpeed;
+    ball.ghost = false;
     ball.lastX = ball.x;
     ball.lastY = ball.y;
     ball.strokes += 1;
@@ -297,9 +296,9 @@ export function stepRound(state, inputs, ctx) {
   }
 
   const activeBalls = state.balls.filter((ball) => !ball.sunk && !ball.capped);
-  const events = advanceBalls(activeBalls, hole, ctx.time || 0, dt, {
-    collisions: state.holeTime >= 1,
-  });
+  // Ball collisions always run; ghost balls (not shot yet) are skipped in
+  // collideBalls, so a waiting ball can never be knocked off the tee.
+  const events = advanceBalls(activeBalls, hole, ctx.time || 0, dt);
 
   const ballById = new Map(state.balls.map((ball) => [ball.id, ball]));
   for (const event of events) {

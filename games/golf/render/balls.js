@@ -11,6 +11,12 @@ import { moodExpression } from './effects.js';
 import * as paint from './paint.js';
 
 const AVATAR_SCALE = 0.5;
+// The shared "you" marker is sized for an avatar (ring radius 50 at scale
+// 1); at this scale its ring hugs a ball instead (radius about 28).
+const YOU_MARKER_SCALE = 0.55;
+// The chevron needs a larger scale: the helper's ink outline is a fixed
+// 3 px at any scale, which would swallow the accent fill of a small one.
+const YOU_TOP_SCALE = 0.75;
 // Reused scratch slots for resting avatars, so the frame loop allocates
 // nothing: at most eight players can rest at once.
 const placements = [];
@@ -91,25 +97,33 @@ function drawAim(r, ball, color, aim, isMine) {
   const ux = pullDx / pullDist;
   const uy = pullDy / pullDist;
   const power = clamp(pullDist, 0, MAX_PULL) / MAX_PULL;
-  const shotLength = 70 + power * 330;
 
+  // Other players' aims stay faint and short: just enough to sense where
+  // a shot is going, never a second full aim line crossing the course.
+  if (!isMine) {
+    dottedLine(
+      ctx, ball.x, ball.y, -ux, -uy, 60 + power * 220,
+      color, 0.22, 26, 4,
+    );
+    return;
+  }
+
+  const shotLength = 70 + power * 330;
   dottedLine(
     ctx, ball.x, ball.y, -ux, -uy, shotLength,
-    color, isMine ? 0.95 : 0.4, isMine ? 20 : 24, isMine ? 5.5 : 4.5,
+    color, 0.95, 20, 5.5,
   );
   dottedLine(
     ctx, ball.x, ball.y, ux, uy, Math.min(pullDist, 320),
-    palette.text, isMine ? 0.9 : 0.35, 18, 4,
+    palette.text, 0.9, 18, 4,
   );
-  if (isMine) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(aim.x, aim.y, 11, 0, Math.PI * 2);
-    ctx.strokeStyle = palette.accent;
-    ctx.lineWidth = 4;
-    ctx.stroke();
-    ctx.restore();
-  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(aim.x, aim.y, 11, 0, Math.PI * 2);
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.restore();
 }
 
 /**
@@ -123,8 +137,10 @@ function drawAim(r, ball, color, aim, isMine) {
 function drawBall(r, ball, player, color) {
   const ctx = r.ctx;
   const capped = ball.state === 'capped';
-  const ballAlpha = capped ? 0.45 : 1;
-  r.shadow(ball.x + 4, ball.y + 7, BALL_RADIUS + 4, { alpha: 0.28 });
+  // Ghost balls (not shot yet on this hole) draw slightly transparent so
+  // it reads that other balls pass through them.
+  const ballAlpha = capped ? 0.45 : ball.ghost ? 0.55 : 1;
+  r.shadow(ball.x + 4, ball.y + 7, BALL_RADIUS + 4, { alpha: ball.ghost ? 0.15 : 0.28 });
   const speed = Math.hypot(ball.vx || 0, ball.vy || 0);
 
   ctx.save();
@@ -148,6 +164,42 @@ function drawBall(r, ball, player, color) {
   const slot = player && typeof player.slot === 'number' ? player.slot : 0;
   const symbol = SLOT_SYMBOLS[slot] || 'circle';
   drawSymbol(ctx, symbol, ball.x, ball.y, 12.5, alpha(palette.ink, 0.68 * ballAlpha));
+}
+
+/**
+ * Draw the ground ring of the shared "you" marker around the local
+ * player's ball, scaled down from avatar size to ball size. The marker's
+ * ground point is the ball's bottom edge, like feet under a body.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} ball - The local player's ball from the view.
+ * @param {number} now - The render time in seconds.
+ * @returns {void}
+ */
+function drawYouGround(r, ball, now) {
+  if (!r.youMarker || typeof r.youMarker.ground !== 'function') return;
+  r.youMarker.ground(ball.x, ball.y + BALL_RADIUS, {
+    scale: YOU_MARKER_SCALE,
+    time: now,
+  });
+}
+
+/**
+ * Draw the chevron of the shared "you" marker directly above the local
+ * player's ball. Only used when no avatar stands by the ball (rolling or
+ * capped): a resting ball's avatar carries the accent highlight instead.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} ball - The local player's ball from the view.
+ * @param {number} now - The render time in seconds.
+ * @returns {void}
+ */
+function drawYouTop(r, ball, now) {
+  if (!r.youMarker || typeof r.youMarker.top !== 'function') return;
+  // The ground point sits 20 px below the ball's bottom edge so the larger
+  // chevron still ends just above the ball instead of floating far away.
+  r.youMarker.top(ball.x, ball.y + BALL_RADIUS + 20, {
+    scale: YOU_TOP_SCALE,
+    time: now,
+  });
 }
 
 /**
@@ -200,11 +252,12 @@ function placeAvatar(slot, ball, balls, hole, aim) {
   let avatarY = ball.y + 30;
   if (avatarY > 985) avatarY = ball.y + 8;
 
-  // Nudge away from neighbouring balls (the tee spread is tight).
+  // Nudge away from neighbouring balls. The tee row is spaced 96 apart,
+  // so putters stay holstered there instead of crossing the mat.
   slot.crowded = false;
   for (const other of balls) {
     if (other === ball || other.state === 'sunk') continue;
-    if (Math.hypot(other.x - ball.x, other.y - ball.y) < 75) slot.crowded = true;
+    if (Math.hypot(other.x - ball.x, other.y - ball.y) < 115) slot.crowded = true;
     const awayX = avatarX - other.x;
     const awayY = avatarY - (other.y + 6);
     const awayDist = Math.hypot(awayX, awayY);
@@ -264,6 +317,21 @@ function drawAvatars(r, ctx, now, count) {
     placements[j + 1] = held;
   }
 
+  // The local player's avatar draws last, so it is never hidden behind a
+  // neighbour's when balls rest close together.
+  const myId = ctx && ctx.myId;
+  let localIndex = -1;
+  for (let index = 0; index < count; index += 1) {
+    if (placements[index].ball && placements[index].ball.id === myId) localIndex = index;
+  }
+  if (localIndex >= 0 && localIndex < count - 1) {
+    const held = placements[localIndex];
+    for (let index = localIndex; index < count - 1; index += 1) {
+      placements[index] = placements[index + 1];
+    }
+    placements[count - 1] = held;
+  }
+
   for (let index = 0; index < count; index += 1) {
     const slot = placements[index];
     const ball = slot.ball;
@@ -282,6 +350,7 @@ function drawAvatars(r, ctx, now, count) {
       expression,
       scale: AVATAR_SCALE,
       time: now,
+      highlight: ctx && ctx.myId === ball.id ? 'accent' : undefined,
     });
   }
 }
@@ -313,10 +382,14 @@ export function drawBalls(r, view, ctx, hole, now) {
     }
   }
 
+  const myId = ctx && ctx.myId;
   for (const ball of balls) {
     if (ball.state === 'sunk') continue;
     const player = playerOf(players, ball.id);
     const color = player ? colorFor(player, mode) : palette.accent;
+    // The local ball carries the "you" ring on the ground under it;
+    // drawn before the ball so the ball sits inside the ring.
+    if (ball.id === myId) drawYouGround(r, ball, now);
     drawBall(r, ball, player, color);
   }
 
@@ -331,4 +404,14 @@ export function drawBalls(r, view, ctx, hole, now) {
     count += 1;
   }
   if (count > 0) drawAvatars(r, ctx, now, count);
+
+  // No avatar stands by a rolling or capped ball, so its chevron goes
+  // directly above the ball, drawn last so nothing covers it. A resting
+  // local ball gets no chevron: its avatar's accent highlight marks it.
+  if (myId) {
+    const myBall = balls.find((ball) => ball.id === myId);
+    if (myBall && myBall.state !== 'sunk' && myBall.state !== 'rest') {
+      drawYouTop(r, myBall, now);
+    }
+  }
 }
