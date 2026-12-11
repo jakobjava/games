@@ -61,6 +61,7 @@ function createRig(r3d) {
     mapRecord: null,
     world: null,
     avatars: new Map(),
+    propById: new Map(),
     placedPads: [],
     placedPadData: null,
     lastPlayers: new Map(),
@@ -268,7 +269,10 @@ function updateScene(view, ctx, r, dt) {
   syncAvatars(ctx);
   syncPlacedPads(view);
   if (rig.mapRecord) {
-    rig.mapRecord.update(rig.time, dt, view.packs || []);
+    rig.mapRecord.update(rig.time, dt, view.props || []);
+    rig.propById = new Map(
+      (rig.mapRecord.liveProps || []).map((prop) => [prop.id, prop]),
+    );
   }
   for (const pad of rig.placedPads) {
     pad.update(rig.time);

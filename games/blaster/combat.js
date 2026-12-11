@@ -4,6 +4,7 @@ import { CROUCH_HEIGHT } from './movement.js';
 import { PLAYER_HEIGHT } from '../../src/engine/mover3d.js';
 import { WEAPONS, damageForShot, moveFracForPlayer, shotOffsetFor } from './weapons.js';
 import { applyDamage, isOpponent } from './rules.js';
+import { damageShotProp, raycastProps } from './prop-shots.js';
 
 const MAX_RANGE = 160;
 const HEAD_RADIUS = 0.32;
@@ -84,17 +85,20 @@ function offsetDirection(dir, yaw, offset) {
 
 /**
  * Resolve one shot (one trigger pull, Boomer pellets included) against
- * lag-compensated target positions and the world. Emits shot, hit and
- * headshot events; knockouts are announced by the damage rules.
+ * lag-compensated target positions, the world and any library props a
+ * shot can hit (barrels, crates, switches, gates, moving platforms).
+ * Emits shot, hit and headshot events; knockouts are announced by the
+ * damage rules.
  * @param {object} state - The game state.
  * @param {object} shooter - The player firing.
  * @param {object} shot - {weapon, chargeFrac} from weapons update.
  * @param {object} input - The shooter's input (viewTick for lag comp).
  * @param {object} ctx - The simulation context.
  * @param {object} world - The collision world.
+ * @param {Array<object>} [props] - The map props in state.
  * @returns {void}
  */
-export function resolveShot(state, shooter, shot, input, ctx, world) {
+export function resolveShot(state, shooter, shot, input, ctx, world, props = []) {
   const def = WEAPONS[shot.weapon] || WEAPONS.zapper;
   const chargeFrac = typeof shot.chargeFrac === 'number' ? shot.chargeFrac : 1;
   const origin = eyePosition(shooter);
@@ -133,11 +137,13 @@ export function resolveShot(state, shooter, shot, input, ctx, world) {
       maxDist: MAX_RANGE,
       ignoreId: shooter.id,
     });
-    const end = hit ? hit.point : {
+    const propHit = raycastProps(props, origin, dir, MAX_RANGE);
+    const propNearer = propHit && (!hit || propHit.dist < hit.distance - 1e-6);
+    const end = propNearer ? propHit.point : (hit ? hit.point : {
       x: origin.x + dir.x * MAX_RANGE,
       y: origin.y + dir.y * MAX_RANGE,
       z: origin.z + dir.z * MAX_RANGE,
-    };
+    });
     ctx.emit('shot', {
       playerId: shooter.id,
       weapon: shot.weapon,
@@ -145,6 +151,13 @@ export function resolveShot(state, shooter, shot, input, ctx, world) {
       to: { x: end.x, y: end.y, z: end.z },
       charge: chargeFrac,
     });
+    if (propNearer) {
+      // A multi-pellet blast should not toggle a switch many times.
+      if (!(propHit.prop.type === 'switch' && def.pellets > 1)) {
+        damageShotProp(state, shooter, propHit.prop, ctx);
+      }
+      continue;
+    }
     if (!hit || (hit.kind !== 'head' && hit.kind !== 'body')) {
       continue;
     }

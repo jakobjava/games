@@ -77,16 +77,13 @@ export const toyFactory = {
     // Pipe racks in the strip lanes beside the press.
     box(-15, 0, -8, -12, 0.9, -5, 'pipeMetal'),
     box(12, 0, 5, 15, 0.9, 8, 'pipeMetal'),
-    // Crates for cover along every lane.
-    box(-5, 0, -20, -2, 1.2, -17, 'crate'),
-    box(3, 0, -24, 6, 1.1, -21, 'crate'),
+    // Solid cover along every lane. Five of the old crate blocks are
+    // now breakable library crates (see propDefs); the rest stay as
+    // fixed factory clutter.
     box(-2, 0, -26, 1, 1.1, -23.5, 'crate'),
-    box(-6, 0, 17, -3, 1.15, 20, 'crate'),
-    box(2, 0, 20, 5, 1.2, 23, 'crate'),
     box(-14, 0, -20, -11.5, 1.15, -17.5, 'crate'),
     box(-15, 0, 16, -12, 1.15, 19, 'crate'),
     box(11.5, 0, -18, 14, 1.15, -15, 'crate'),
-    box(12, 0, 14, 15, 1.15, 17, 'crate'),
   ],
   spawns: [
     { x: -21, y: 4, z: -22 },
@@ -102,16 +99,50 @@ export const toyFactory = {
     { x: 26, y: 0, z: 16 },
     { x: -11.5, y: 0, z: -25 },
   ],
-  healthPacks: [
-    { x: 4, y: 3.5, z: -4 },
-    { x: -20, y: 4, z: -20 },
-    { x: 20, y: 4, z: 20 },
-    { x: -20, y: 1, z: -10 },
-  ],
-  jumpPads: [
-    { x: 0, y: 0, z: 16, yaw: 0 },
-    { x: -13, y: 0, z: -12, yaw: Math.PI / 2 },
-    { x: 26, y: 0, z: 0, yaw: Math.PI / 2 },
+  propDefs: [
+    // Overcharge on the exposed south edge of the press top; health on
+    // the two toy stacks and the west conveyor deck.
+    { type: 'pedestal', id: 'overcharge', x: 0, y: 3.5, z: 5, item: 'overcharge', respawn: 16 },
+    { type: 'pedestal', id: 'healthNw', x: -20, y: 4, z: -20, item: 'health', respawn: 12 },
+    { type: 'pedestal', id: 'healthSe', x: 20, y: 4, z: 20, item: 'health', respawn: 12 },
+    { type: 'pedestal', id: 'healthWest', x: -20, y: 1, z: -10, item: 'health', respawn: 12 },
+    // Jump pads flight onto the press top, the NW stack and the east
+    // conveyor deck.
+    {
+      type: 'jumpPad', id: 'padPress', x: 12, y: 0, z: -1, angle: Math.PI,
+      power: 6, vy: 15, land: { x: 3.5, y: 3.5, z: -1 },
+    },
+    {
+      type: 'jumpPad', id: 'padStack', x: -13, y: 0, z: -20, angle: Math.PI,
+      power: 6, vy: 13, land: { x: -20, y: 4, z: -21 },
+    },
+    {
+      type: 'jumpPad', id: 'padDeck', x: 26, y: 0, z: 0, angle: Math.PI,
+      power: 6, vy: 12, land: { x: 20, y: 1, z: 0 },
+    },
+    // Portals join the north centre lane to the south-west lane.
+    { type: 'teleporter', id: 'tpNorth', x: 0, y: 0, z: -20, link: 'factoryPair' },
+    { type: 'teleporter', id: 'tpWest', x: -14, y: 0, z: 20, link: 'factoryPair' },
+    // Barrels on the press south ramp, at the east divider gap and on
+    // the west conveyor deck.
+    { type: 'barrel', id: 'barrelPress', x: 0, y: 2.3, z: 8, blastRadius: 4.4, push: 10, respawn: 8 },
+    { type: 'barrel', id: 'barrelDivider', x: 11.5, y: 0, z: -8, blastRadius: 4.4, push: 10, respawn: 8 },
+    { type: 'barrel', id: 'barrelDeck', x: -20, y: 1, z: 10, blastRadius: 4.4, push: 10, respawn: 8 },
+    // Breakable lane crates (formerly fixed cover blocks).
+    { type: 'crate', id: 'crateNorthA', x: -3.5, y: 0, z: -18.5, w: 2.4, h: 1.15, d: 2.4, hp: 3, respawn: 8 },
+    { type: 'crate', id: 'crateNorthB', x: 4.5, y: 0, z: -22.5, w: 2.4, h: 1.15, d: 2.4, hp: 3, respawn: 8 },
+    { type: 'crate', id: 'crateSouthA', x: -4.5, y: 0, z: 18.5, w: 2.4, h: 1.15, d: 2.4, hp: 3, respawn: 8 },
+    { type: 'crate', id: 'crateSouthB', x: 3.5, y: 0, z: 21.5, w: 2.4, h: 1.15, d: 2.4, hp: 3, respawn: 8 },
+    { type: 'crate', id: 'crateEastLane', x: 13.5, y: 0, z: 15.5, w: 2.4, h: 1.15, d: 2.4, hp: 3, respawn: 8 },
+    // The NW stack switch opens the gate closing the north end of the
+    // west divider.
+    { type: 'switch', id: 'switchGate', x: -22.5, y: 4, z: -23.5, link: 'factoryGate', reset: 8 },
+    { type: 'gate', id: 'gateWestEnd', x: -9.5, y: 0, z: -27.5, angle: Math.PI / 2, w: 3.4, link: 'factoryGate' },
+    // A ferry rides from the press top corners to the NW toy stack.
+    {
+      type: 'movingBlock', id: 'ferryStack', x: -6.5, y: 2.6, z: -4,
+      x2: -18.5, y2: 3.1, z2: -19.5, w: 3, h: 0.9, d: 2.4, period: 10, phase: 0.2,
+    },
   ],
   highPoints: [
     { x: 4, y: 3.5, z: 4 },
@@ -123,15 +154,10 @@ export const toyFactory = {
     { kind: 'conveyor', x: -20, y: 1, z: 0, len: 28 },
     { kind: 'conveyor', x: 20, y: 1, z: 0, len: 28 },
     { kind: 'press', x: 0, y: 0, z: 0 },
-    { kind: 'crate', x: -3.5, y: 0, z: -18.5, w: 3, d: 3, h: 1.2 },
-    { kind: 'crate', x: 4.5, y: 0, z: -22.5, w: 3, d: 3, h: 1.1 },
     { kind: 'crate', x: -0.5, y: 0, z: -24.75, w: 3, d: 2.5, h: 1.1 },
-    { kind: 'crate', x: -4.5, y: 0, z: 18.5, w: 3, d: 3, h: 1.15 },
-    { kind: 'crate', x: 3.5, y: 0, z: 21.5, w: 3, d: 3, h: 1.2 },
     { kind: 'crate', x: -12.75, y: 0, z: -18.75, w: 2.5, d: 2.5, h: 1.15 },
     { kind: 'crate', x: -13.5, y: 0, z: 17.5, w: 3, d: 3, h: 1.15 },
     { kind: 'crate', x: 12.75, y: 0, z: -16.5, w: 2.5, d: 3, h: 1.15 },
-    { kind: 'crate', x: 13.5, y: 0, z: 15.5, w: 3, d: 3, h: 1.15 },
     { kind: 'crate', x: -4.25, y: 3.5, z: -4.75, w: 1.5, d: 1.5, h: 0.9 },
     { kind: 'pipeRack', x: -13.5, y: 0, z: -6.5, w: 3, d: 3 },
     { kind: 'pipeRack', x: 13.5, y: 0, z: 6.5, w: 3, d: 3 },

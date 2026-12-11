@@ -412,4 +412,15 @@ export function drawHud(r, view, ctx, state, dt) {
       outline: { color: r.palette.ink, width: 5 },
     });
   }
+  if (me.over) {
+    const rect = visibleRect(r);
+    r.text(`Overcharged ${Math.ceil(me.over)}`, rect.x + rect.w / 2, rect.y + rect.h / 2 + (me.prot ? 112 : 82), {
+      size: 24,
+      weight: 800,
+      align: 'center',
+      baseline: 'middle',
+      color: r.palette.accent,
+      outline: { color: r.palette.ink, width: 5 },
+    });
+  }
 }
