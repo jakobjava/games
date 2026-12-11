@@ -4,10 +4,9 @@ A fast first-person arena shooter. Players are the bean avatars with chunky
 toy-like blasters. Bolts are bright colored energy. A knockout is a cartoon
 "poof" with stars, not gore.
 
-The simulation in this task is complete (movement, blasters, health, maps,
-bots and results). The render is a placeholder: flat boxes and capsules when
-a 3D layer is available, plus a compact HUD. Full first-person art follows
-in the render task.
+The simulation is complete (movement, blasters, health, maps, bots and
+results) with a full first-person 3D render: patterned arena surfaces,
+props and decals, bean avatars, a viewmodel blaster and a compact HUD.
 
 ## Goal
 
@@ -52,10 +51,26 @@ simulation). A headshot is a hit on the head sphere.
 
 | Blaster | Fire | Damage (body / head) | Magazine, reload | Notes |
 |---|---|---|---|---|
-| Zapper | Auto, 10/s | 12 / 18 | 30, 1.8 s | Falls to 60% between 25 and 45 m; spread grows while moving or firing |
-| Boomer | 0.6 s between shots | 8 pellets × 9 / 13.5 | 2, 2.2 s | 7° spread; falls to 20% between 8 and 20 m |
-| Longshot | Charge 0-0.8 s while holding, fires on release | 40-90 / ×2 | 5, 2.4 s | Right mouse zooms (view FOV 70° to 35°) at 50% move speed; a full-charge headshot knocks out |
-| Pop pistol (sidearm) | Semi-automatic, up to 5/s | 22 / 33 | 10, 1.2 s | Q swaps main and sidearm (0.35 s) |
+| Zapper | Auto, 10/s | 12 / 18 | 30, 1.8 s | Reliable all-rounder. Falls to 60% between 25 and 45 m |
+| Boomer | 0.6 s between shots | 8 pellets × 9 / 13.5 | 2, 2.2 s | Close-range burst. Falls to 20% between 8 and 20 m |
+| Longshot | Charge 0-0.8 s while holding, fires on release | 40-90 / ×2 | 5, 2.4 s | Long-range precision. Right mouse zooms (view FOV 70° to 35°) at 50% move speed; a full-charge headshot knocks out |
+| Pop pistol (sidearm) | Semi-automatic, up to 5/s | 22 / 33 | 10, 1.2 s | Real fallback when the main blaster is empty. Q swaps (0.35 s) |
+
+There is no random spread. The first shot of a burst goes exactly where the
+crosshair points; sustained fire climbs in a fixed pattern (more while
+moving) that resets after 0.35 s without firing, and the crosshair opens up
+to show it. Boomer pellets use one fixed pattern with a centre pellet exactly
+on the crosshair, and a part-charged Longshot lands high while a full charge
+is exact. Time to kill at 100 HP: Zapper 9 body hits (0.8 s) or 6 head hits
+(0.5 s) up close; Boomer two full blasts (1.2 s), or one centred all-head
+blast; Longshot one full-charge headshot, two full-charge body shots; Pop
+pistol 5 body hits or 4 head hits at maximum click rate. Headshots always
+matter, and strafing or sliding still wins duels against a still target.
+
+Feedback: a white hitmarker for body hits, accent for headshots and a bigger
+accent one for your knockout, small damage numbers by the crosshair, a damage
+direction wedge, a kill feed line, and a respawn card naming who popped you,
+with what, and how much health they had left.
 
 Ability (E): throw a bounce pad in an arc of about 12 m. On landing it
 becomes a jump pad for 8 seconds. 12 second cooldown.
@@ -96,10 +111,15 @@ and a `nav3d` graph per map outside the state.
 
 Bots choose targets by line of sight and distance. Aiming uses a reaction
 delay plus an error that grows with target speed and distance and shrinks
-while tracking the same target. They strafe in fights at their blaster's
-ideal range, use the nav graph to roam, hunt and reach health packs when
-low, and prefer high ground on hard. Hard bots also slide along roam runs
-and favour the Longshot; easy bots wander and rarely retreat.
+while tracking the same target, turns at a human-limited rate, and pulls
+against the fixed recoil climb (hard bots compensate almost fully, easy bots
+barely). They strafe in fights at their blaster's ideal range, use the nav
+graph to roam, hunt and reach health packs when low, and prefer high ground
+on hard. Hard bots also slide along roam runs and favour the Longshot; easy
+bots wander and rarely retreat. Bots move only through the shared character
+mover on nav-verified routes; stuck detection measures real displacement, a
+player cannot stand up into a low solid (they stay crouched until clear),
+and a long-run test asserts no bot body ever overlaps a block on any map.
 
 | Difficulty | Reaction | Aim error | Tactics |
 |---|---|---|---|
@@ -107,20 +127,36 @@ and favour the Longshot; easy bots wander and rarely retreat.
 | normal | 0.28 s | Medium | Strafes, retreats to packs |
 | hard | 0.18 s | Small, good tracking | High ground, slides, flanks |
 
+## Sound and feel
+
+Every blaster has its own soft, low-to-mid shot sound with slight pitch
+variation, played quietly; distant shots are quieter and duller. Your own
+hits tick (a distinct ding for headshots, a bigger confirm for a knockout),
+damage taken thumps, and there are reload start/done clicks, an empty click,
+a subtle heartbeat under 35 HP, and quiet footsteps from nearby enemies.
+Arena surfaces use shared procedural canvas patterns (roof gravel, planks,
+panels, tiles, snow speckle) with per-block tint variation, edge trim,
+darker base shadows where blocks meet the floor, painted launch arrows and
+health rings, and wall signs. Players stay saturated and readable on top.
+
 ## Implementation notes
 
 - `movement.js`: walk, sprint, crouch, slide, jump and pads on `mover3d`,
-  shared by `step` and `predictSelf`.
-- `weapons.js`: blaster definitions, damage falloff, spread, magazines,
-  reloads, swaps, Longshot charging and thrown bounce pads.
-- `combat.js`: lag-compensated hitscan against the world and players.
+  shared by `step` and `predictSelf`. Standing up is blocked (the player
+  stays crouched) when full height would enter a low solid.
+- `weapons.js`: blaster definitions, damage falloff, the fixed recoil and
+  pellet patterns (`shotOffsetFor`), magazines, reloads, swaps, Longshot
+  charging and thrown bounce pads.
+- `combat.js`: lag-compensated hitscan against the world and players, with
+  deterministic pattern offsets instead of random spread.
 - `rules.js`: knockouts, respawns, loadout choice, regeneration, packs and
   round limits.
 - `results.js`: ranking, team ranking, bonuses and highlights.
 - `maps/`: the three arena definitions plus world/nav caches.
-- `bot.js` and `bot-nav.js`: target selection, aim tracking, navigation,
-  stuck recovery and firing.
-- `render.js`: placeholder 3D boxes and capsules plus the HUD.
+- `bot.js` and `bot-nav.js`: target selection, aim tracking with recoil
+  compensation, navigation, displacement-based stuck recovery and firing.
+- `render/`: the 3D arena (merged patterned blocks, props, decals, avatars,
+  viewmodel and effects) plus the HUD.
 - The view is flat numeric player fields (positions to 2 decimals, angles
   to 3 decimals) so snapshot interpolation works per field; sparse fields
-  (reload, charge, loadout while dead) only appear when set.
+  (reload, charge, recoil, loadout while dead) only appear when set.

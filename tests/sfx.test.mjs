@@ -210,8 +210,11 @@ test('in Node, play is a silent no-op', () => {
 
 test('the shared player exposes every sound by name', () => {
   assert.deepEqual([...sfx.names].sort(), [
-    'bigHit', 'bounce', 'cheer', 'click', 'cup', 'go', 'hit', 'hover',
-    'knockout', 'lose', 'pickup', 'putt', 'splash', 'tick', 'whoosh', 'win',
+    'bigHit', 'bounce', 'cheer', 'click', 'cup', 'emptyClick', 'footstep', 'go',
+    'headshotConfirm', 'heartbeat', 'hit', 'hitConfirm', 'hover', 'knockout',
+    'koConfirm', 'lose', 'pickup', 'putt', 'reloadDone', 'reloadStart',
+    'shootBoomer', 'shootLongshot', 'shootPop', 'shootZapper', 'splash', 'tick',
+    'whoosh', 'win',
   ]);
 });
 

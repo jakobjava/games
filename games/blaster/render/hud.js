@@ -1,5 +1,6 @@
 import { clamp } from '../../../src/engine/math.js';
 import { alpha as paletteAlpha } from '../../../src/gfx/palette.js';
+import { sfx } from '../../../src/audio/sfx.js';
 import { ABILITY_COOLDOWN, WEAPONS } from '../weapons.js';
 import { drawScoreRace, drawTimer } from './scoreboard.js';
 
@@ -32,6 +33,10 @@ export function createHudState() {
   return {
     hitmarkT: 0,
     hitmarkHead: false,
+    hitmarkKo: false,
+    dmgNumbers: [],
+    eliminated: null,
+    heartT: 0,
     damageT: 0,
     damageAngle: 0,
     hurtT: 0,
@@ -216,6 +221,8 @@ function drawCrosshair(r, me, state) {
   if (me.weapon === 'longshot' && me.charge > 0) {
     gap += clamp(me.charge / 0.8, 0, 1) * 7;
   }
+  // Sustained fire opens the crosshair up, matching the recoil pattern.
+  gap += clamp(me.recoil || 0, 0, 8) * 2;
   const length = spec.length * zoomScale;
   const color = r.palette.text;
   const tick = (x1, y1, x2, y2) => {
@@ -247,17 +254,49 @@ function drawCrosshair(r, me, state) {
   }
 
   if (state.hitmarkT > 0) {
-    const fade = clamp(state.hitmarkT / 0.2, 0, 1);
-    const inner = 22 + (1 - fade) * 10;
-    const outer = inner + 16;
-    const hitColor = state.hitmarkHead ? r.palette.danger : r.palette.text;
+    const ko = Boolean(state.hitmarkKo);
+    const fade = clamp(state.hitmarkT / (ko ? 0.45 : 0.2), 0, 1);
+    const scale = ko ? 1.55 : 1;
+    const inner = (22 + (1 - fade) * 10) * scale;
+    const outer = inner + 16 * scale;
+    const hitColor = ko || state.hitmarkHead ? r.palette.accent : r.palette.text;
     for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       r.shape.line([
         { x: cx + sx * inner * 0.72, y: cy + sy * inner * 0.72 },
         { x: cx + sx * outer * 0.72, y: cy + sy * outer * 0.72 },
-      ], { outline: hitColor, width: 6, alpha: fade });
+      ], { outline: hitColor, width: ko ? 8 : 6, alpha: fade });
     }
   }
+}
+
+/**
+ * Draw the small floating damage numbers for the local player's own hits,
+ * stacked beside the crosshair and drifting up as they fade.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} state - The HUD effect state.
+ * @returns {void}
+ */
+function drawDamageNumbers(r, state) {
+  if (!Array.isArray(state.dmgNumbers) || state.dmgNumbers.length === 0) {
+    return;
+  }
+  const rect = visibleRect(r);
+  const cx = rect.x + rect.w / 2;
+  const cy = rect.y + rect.h / 2;
+  state.dmgNumbers.forEach((entry, index) => {
+    const frac = clamp(entry.t / 0.7, 0, 1);
+    const rise = (1 - frac) * 24;
+    r.text(`${entry.value}`, cx + 66 + index * 8, cy - 58 - index * 34 - rise, {
+      font: 'display',
+      size: entry.head ? 32 : 27,
+      weight: 700,
+      align: 'center',
+      baseline: 'middle',
+      color: entry.head ? r.palette.accent : r.palette.text,
+      outline: { color: r.palette.ink, width: 4 },
+      alpha: frac,
+    });
+  });
 }
 
 /**
@@ -325,8 +364,17 @@ function drawDamageFeedback(r, state) {
 export function drawHud(r, view, ctx, state, dt) {
   const step = clamp(dt || 0, 0, 0.05);
   state.hitmarkT = Math.max(0, state.hitmarkT - step);
+  if (state.hitmarkT <= 0) {
+    state.hitmarkKo = false;
+  }
   state.damageT = Math.max(0, state.damageT - step);
   state.hurtT = Math.max(0, state.hurtT - step);
+  if (Array.isArray(state.dmgNumbers)) {
+    for (const entry of state.dmgNumbers) {
+      entry.t -= step;
+    }
+    state.dmgNumbers = state.dmgNumbers.filter((entry) => entry.t > 0);
+  }
 
   drawScoreRace(r, view, ctx);
   drawTimer(r, view);
@@ -340,7 +388,19 @@ export function drawHud(r, view, ctx, state, dt) {
   drawHealthPanel(r, me);
   drawWeaponPanel(r, me);
   drawCrosshair(r, me, state);
+  drawDamageNumbers(r, state);
   drawDamageFeedback(r, state);
+  // Subtle low-health heartbeat, faster and a touch louder as health drops.
+  state.heartT = Math.max(0, (state.heartT || 0) - step);
+  if (me.hp > 0 && me.hp <= 35) {
+    if (state.heartT <= 0) {
+      const urgency = clamp(1 - me.hp / 35, 0, 1);
+      sfx.play('heartbeat', { volume: 0.25 + urgency * 0.3 });
+      state.heartT = me.hp < 20 ? 0.75 : 0.95;
+    }
+  } else if (me.hp > 35) {
+    state.heartT = 0;
+  }
   if (me.prot) {
     const rect = visibleRect(r);
     r.text('Shielded', rect.x + rect.w / 2, rect.y + rect.h / 2 + 76, {

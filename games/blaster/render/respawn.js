@@ -17,9 +17,9 @@ function visibleRect(r) {
 }
 
 const DESCRIPTIONS = {
-  zapper: 'Rapid fire, steady pressure.',
-  boomer: 'Eight pellets up close.',
-  longshot: 'Charge up one big shot.',
+  zapper: 'All-rounder. Nine body hits pop.',
+  boomer: 'Eight pellets up close. Two blasts pop.',
+  longshot: 'Charge up. A full headshot pops.',
 };
 
 // Simple gun silhouettes in a 260 by 100 box, pointing right.
@@ -101,14 +101,16 @@ function drawKeycap(r, letter, x, y) {
 }
 
 /**
- * Draw the respawn screen: a dimming overlay, the countdown, and three
- * blaster cards with the selected one highlighted.
+ * Draw the respawn screen: a dimming overlay, who popped you, the countdown,
+ * and three blaster cards with the selected one highlighted.
  * @param {object} r - The renderer drawing kit.
  * @param {object} me - The local view entry (dead, with respawn and loadout).
  * @param {string} colorHex - The local player's color for the icons.
+ * @param {?object} [eliminated] - Killer card data {name, label, hp, headshot}
+ *   or {fall: true} when the arena itself did it.
  * @returns {void}
  */
-export function drawRespawn(r, me, colorHex) {
+export function drawRespawn(r, me, colorHex, eliminated = null) {
   const rect = visibleRect(r);
   const topY = rect.y;
   r.shape.rect(rect.x, rect.y, rect.w, rect.h, {
@@ -119,7 +121,7 @@ export function drawRespawn(r, me, colorHex) {
   });
 
   const cx = rect.x + rect.w / 2;
-  r.text('Popped!', cx, topY + 168, {
+  r.text('Popped!', cx, topY + 156, {
     font: 'display',
     size: 80,
     weight: 700,
@@ -128,13 +130,37 @@ export function drawRespawn(r, me, colorHex) {
     color: r.palette.text,
     outline: { color: r.palette.ink, width: 10 },
   });
-  r.text('Choose a blaster for your next life.', cx, topY + 232, {
+  r.text('Choose a blaster for your next life.', cx, topY + 216, {
     size: 30,
     align: 'center',
     baseline: 'middle',
     color: r.palette.textMuted,
     outline: { color: r.palette.ink, width: 6 },
   });
+
+  if (eliminated) {
+    const panelW = Math.min(800, rect.w - 80);
+    const panelY = topY + 254;
+    r.shape.roundRect(cx - panelW / 2, panelY - 23, panelW, 46, 16, {
+      fill: r.palette.surface2,
+      outline: null,
+      width: 0,
+      alpha: 0.95,
+    });
+    const line = eliminated.fall
+      ? 'You fell out of the arena.'
+      : `Popped by ${eliminated.name} with a ${eliminated.label || 'blaster'}`
+        + `${eliminated.headshot ? ' headshot' : ''}`
+        + `${typeof eliminated.hp === 'number' ? ` · ${eliminated.hp} health left.` : '.'}`;
+    r.text(line, cx, panelY, {
+      size: 25,
+      weight: 700,
+      align: 'center',
+      baseline: 'middle',
+      color: r.palette.accent,
+      maxWidth: panelW - 36,
+    });
+  }
 
   const cardWidth = 430;
   const cardHeight = 330;

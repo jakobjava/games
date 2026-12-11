@@ -1,27 +1,34 @@
 import { outline as addOutline } from '../../../src/gfx3d/outlines.js';
-import { toonMaterial } from '../../../src/gfx3d/toon.js';
+import { patternMaterial } from '../../../src/gfx3d/helpers.js';
+import { toonMaterial, toThreeColor } from '../../../src/gfx3d/toon.js';
 
 const CATEGORIES = ['floor', 'wall', 'platform', 'cover', 'ramp', 'block', 'trim'];
 const OUTLINE_BY_CATEGORY = { floor: 0, wall: 4, platform: 4, cover: 5, ramp: 4, block: 5, trim: 0 };
+// Pattern repeats per meter of world surface (UVs are world-planar).
+const UV_BY_CATEGORY = { floor: 0.5, wall: 0.4, platform: 0.5, cover: 0.5, ramp: 0.45, block: 0.4, trim: 0.5 };
 
 /**
  * Create empty merged-geometry accumulator arrays.
  * @returns {{positions: number[], normals: number[], colors: number[]}} The arrays.
  */
 function emptyArrays() {
-  return { positions: [], normals: [], colors: [] };
+  return { positions: [], normals: [], colors: [], uvs: [] };
 }
 
 /**
  * Append a box to merged arrays, tinting top faces lighter and the underside
- * darker so flat toon meshes keep a readable top-to-side step.
+ * darker so flat toon meshes keep a readable top-to-side step. UVs are
+ * world-planar per face, so painted patterns keep a consistent world scale.
  * @param {object} arrays - The accumulator arrays.
  * @param {object} three - The three.js namespace.
  * @param {object} min - Box minimum corner.
  * @param {object} max - Box maximum corner.
+ * @param {object} [opts] - Optional per-block tint and UV scale.
  * @returns {void}
  */
-function appendBox(arrays, three, min, max) {
+function appendBox(arrays, three, min, max, opts = {}) {
+  const tintValue = typeof opts.tint === 'number' ? opts.tint : 1;
+  const uvScale = typeof opts.uvScale === 'number' ? opts.uvScale : 0.5;
   const sizeX = Math.max(0.001, max.x - min.x);
   const sizeY = Math.max(0.001, max.y - min.y);
   const sizeZ = Math.max(0.001, max.z - min.z);
@@ -32,7 +39,10 @@ function appendBox(arrays, three, min, max) {
   const positions = flat.getAttribute('position');
   const normals = flat.getAttribute('normal');
   for (let index = 0; index < positions.count; index += 1) {
-    arrays.positions.push(positions.getX(index), positions.getY(index), positions.getZ(index));
+    const px = positions.getX(index);
+    const py = positions.getY(index);
+    const pz = positions.getZ(index);
+    arrays.positions.push(px, py, pz);
     const nx = normals.getX(index);
     const ny = normals.getY(index);
     const nz = normals.getZ(index);
@@ -42,7 +52,15 @@ function appendBox(arrays, three, min, max) {
     else if (ny < -0.9) shadeValue = 0.6;
     else if (Math.abs(nx) > 0.9) shadeValue = 0.84;
     else if (Math.abs(nz) > 0.9) shadeValue = 0.95;
+    shadeValue *= tintValue;
     arrays.colors.push(shadeValue, shadeValue, shadeValue);
+    if (Math.abs(ny) > 0.9) {
+      arrays.uvs.push(px * uvScale, pz * uvScale);
+    } else if (Math.abs(nx) > 0.9) {
+      arrays.uvs.push(pz * uvScale, py * uvScale);
+    } else {
+      arrays.uvs.push(px * uvScale, py * uvScale);
+    }
   }
   flat.dispose();
 }
@@ -55,9 +73,11 @@ function appendBox(arrays, three, min, max) {
  * @param {number[]} b - Second vertex.
  * @param {number[]} c - Third vertex.
  * @param {number[]} outward - Expected outward direction hint.
+ * @param {number} [tintValue=1] - Per-block tint multiplier.
+ * @param {number} [uvScale=0.5] - World-planar UV scale.
  * @returns {void}
  */
-function appendTriangle(arrays, a, b, c, outward) {
+function appendTriangle(arrays, a, b, c, outward, tintValue = 1, uvScale = 0.5) {
   const ux = b[0] - a[0];
   const uy = b[1] - a[1];
   const uz = b[2] - a[2];
@@ -83,11 +103,22 @@ function appendTriangle(arrays, a, b, c, outward) {
   let shadeValue = 0.9;
   if (ny > 0.55) shadeValue = 1.03;
   else if (ny < -0.5) shadeValue = 0.62;
+  shadeValue *= tintValue;
   arrays.positions.push(...a, ...second, ...third);
   for (let repeat = 0; repeat < 3; repeat += 1) {
     arrays.normals.push(nx, ny, nz);
     arrays.colors.push(shadeValue, shadeValue, shadeValue);
   }
+  const uvFor = (p) => {
+    if (Math.abs(ny) >= Math.abs(nx) && Math.abs(ny) >= Math.abs(nz)) {
+      return [p[0] * uvScale, p[2] * uvScale];
+    }
+    if (Math.abs(nx) >= Math.abs(nz)) {
+      return [p[2] * uvScale, p[1] * uvScale];
+    }
+    return [p[0] * uvScale, p[1] * uvScale];
+  };
+  arrays.uvs.push(...uvFor(a), ...uvFor(second), ...uvFor(third));
 }
 
 /**
@@ -110,9 +141,11 @@ function rampDirection(ramp) {
  * Append a ramp wedge (the solid below the slope plane) to merged arrays.
  * @param {object} arrays - The accumulator arrays.
  * @param {object} block - The ramp block {min, max, ramp}.
+ * @param {number} [tintValue=1] - Per-block tint multiplier.
+ * @param {number} [uvScale=0.5] - World-planar UV scale.
  * @returns {void}
  */
-function appendWedge(arrays, block) {
+function appendWedge(arrays, block, tintValue = 1, uvScale = 0.5) {
   const dir = rampDirection(block.ramp);
   const alongX = dir.x !== 0;
   const lo = alongX ? block.min.x : block.min.z;
@@ -128,14 +161,14 @@ function appendWedge(arrays, block) {
   const highMaxTop = point(hi, block.max.y, otherMax);
   const sideMinHint = alongX ? [0, 0, -1] : [-1, 0, 0];
   const sideMaxHint = alongX ? [0, 0, 1] : [1, 0, 0];
-  appendTriangle(arrays, lowMin, lowMax, highMaxTop, [-dir.x, 1.2, -dir.z]);
-  appendTriangle(arrays, lowMin, highMaxTop, highMinTop, [-dir.x, 1.2, -dir.z]);
-  appendTriangle(arrays, highMinBot, highMaxBot, highMaxTop, [dir.x, 0, dir.z]);
-  appendTriangle(arrays, highMinBot, highMaxTop, highMinTop, [dir.x, 0, dir.z]);
-  appendTriangle(arrays, lowMin, highMinBot, highMaxBot, [0, -1, 0]);
-  appendTriangle(arrays, lowMin, highMaxBot, lowMax, [0, -1, 0]);
-  appendTriangle(arrays, lowMin, highMinBot, highMinTop, sideMinHint);
-  appendTriangle(arrays, lowMax, highMaxTop, highMaxBot, sideMaxHint);
+  appendTriangle(arrays, lowMin, lowMax, highMaxTop, [-dir.x, 1.2, -dir.z], tintValue, uvScale);
+  appendTriangle(arrays, lowMin, highMaxTop, highMinTop, [-dir.x, 1.2, -dir.z], tintValue, uvScale);
+  appendTriangle(arrays, highMinBot, highMaxBot, highMaxTop, [dir.x, 0, dir.z], tintValue, uvScale);
+  appendTriangle(arrays, highMinBot, highMaxTop, highMinTop, [dir.x, 0, dir.z], tintValue, uvScale);
+  appendTriangle(arrays, lowMin, highMinBot, highMaxBot, [0, -1, 0], tintValue, uvScale);
+  appendTriangle(arrays, lowMin, highMaxBot, lowMax, [0, -1, 0], tintValue, uvScale);
+  appendTriangle(arrays, lowMin, highMinBot, highMinTop, sideMinHint, tintValue, uvScale);
+  appendTriangle(arrays, lowMax, highMaxTop, highMaxBot, sideMaxHint, tintValue, uvScale);
 }
 
 /**
@@ -146,9 +179,10 @@ function appendWedge(arrays, block) {
  * @param {string} colorHex - The material color.
  * @param {number} outlineWidth - Outline rim width, or 0 for none.
  * @param {Array} disposables - Collects owned geometries and materials.
+ * @param {?object} [material] - Owned material to use instead of a flat clone.
  * @returns {?object} The mesh, or null for empty arrays.
  */
-function mergedMesh(three, arrays, colorHex, outlineWidth, disposables) {
+function mergedMesh(three, arrays, colorHex, outlineWidth, disposables, material = null) {
   if (arrays.positions.length === 0) {
     return null;
   }
@@ -156,10 +190,13 @@ function mergedMesh(three, arrays, colorHex, outlineWidth, disposables) {
   geometry.setAttribute('position', new three.Float32BufferAttribute(arrays.positions, 3));
   geometry.setAttribute('normal', new three.Float32BufferAttribute(arrays.normals, 3));
   geometry.setAttribute('color', new three.Float32BufferAttribute(arrays.colors, 3));
+  if (arrays.uvs && arrays.uvs.length > 0) {
+    geometry.setAttribute('uv', new three.Float32BufferAttribute(arrays.uvs, 2));
+  }
   disposables.push(geometry);
-  const material = toonMeshMaterialClone(three, colorHex);
-  disposables.push(material);
-  const mesh = new three.Mesh(geometry, material);
+  const owned = material || toonMeshMaterialClone(three, colorHex);
+  disposables.push(owned);
+  const mesh = new three.Mesh(geometry, owned);
   if (outlineWidth > 0) {
     // Ink hull around the whole merged silhouette, not every block edge.
     addOutline(mesh, outlineWidth);
@@ -215,6 +252,10 @@ function appendTrim(arrays, three, block, category) {
     appendBox(arrays, three,
       { x: block.min.x - 0.08, y: top, z: block.min.z - 0.08 },
       { x: block.max.x + 0.08, y: top + 0.16, z: block.max.z + 0.08 });
+    const midY = block.min.y + (top - block.min.y) * 0.45;
+    appendBox(arrays, three,
+      { x: block.min.x - 0.05, y: midY, z: block.min.z - 0.05 },
+      { x: block.max.x + 0.05, y: midY + 0.22, z: block.max.z + 0.05 });
     return;
   }
   if (category === 'floor' || category === 'ramp') {
@@ -266,30 +307,68 @@ export function buildMapBlocks(three, map, theme, disposables) {
     return arraysByBucket.get(key).arrays;
   };
 
+  // Darker base skirts where blocks meet the surface below (a cheap
+  // ambient-occlusion strip), merged into one translucent mesh.
+  const skirtArrays = emptyArrays();
+
   map.blocks.forEach((block, index) => {
     const category = categoryOf(block, index);
+    // Deterministic per-block tint so neighbouring blocks never read flat.
+    const hash = (Math.imul(index + 1, 2654435761) >>> 0) / 4294967296;
+    const tintValue = 0.92 + hash * 0.14;
+    const uvScale = UV_BY_CATEGORY[category] || 0.5;
     if (block.ramp) {
-      appendWedge(arraysByCategory.ramp, block);
+      appendWedge(arraysByCategory.ramp, block, tintValue, uvScale);
     } else {
-      appendBox(bucketFor(category, block), three, block.min, block.max);
+      appendBox(bucketFor(category, block), three, block.min, block.max, { tint: tintValue, uvScale });
     }
     appendTrim(arraysByCategory.trim, three, block, category);
+    if (category !== 'floor' && category !== 'ramp' && block.max.y - block.min.y > 0.24) {
+      appendBox(skirtArrays, three,
+        { x: block.min.x - 0.07, y: block.min.y, z: block.min.z - 0.07 },
+        { x: block.max.x + 0.07, y: block.min.y + 0.22, z: block.max.z + 0.07 },
+        { tint: 1, uvScale: 1 });
+    }
   });
 
   // Painted lane markings on the arena floor.
   appendBox(arraysByCategory.trim, three, { x: -29, y: 0, z: -0.28 }, { x: 29, y: 0.045, z: 0.28 });
   appendBox(arraysByCategory.trim, three, { x: -0.28, y: 0, z: -29 }, { x: 0.28, y: 0.045, z: 29 });
 
+  const patternFor = (category) => (theme.patterns ? theme.patterns[category] : null);
   for (const bucket of arraysByBucket.values()) {
-    const mesh = mergedMesh(three, bucket.arrays, bucket.color, OUTLINE_BY_CATEGORY[bucket.category], disposables);
+    const kind = patternFor(bucket.category);
+    const material = kind
+      ? patternMaterial(bucket.color, kind, { vertexColors: true })
+      : null;
+    const mesh = mergedMesh(three, bucket.arrays, bucket.color, OUTLINE_BY_CATEGORY[bucket.category], disposables, material);
     if (mesh) {
       group.add(mesh);
     }
   }
   for (const category of ['ramp', 'trim']) {
-    const mesh = mergedMesh(three, arraysByCategory[category], theme[category], OUTLINE_BY_CATEGORY[category], disposables);
+    const kind = category === 'ramp' ? patternFor('ramp') : null;
+    const material = kind
+      ? patternMaterial(theme[category], kind, { vertexColors: true })
+      : null;
+    const mesh = mergedMesh(three, arraysByCategory[category], theme[category], OUTLINE_BY_CATEGORY[category], disposables, material);
     if (mesh) {
       group.add(mesh);
+    }
+  }
+
+  if (skirtArrays.positions.length > 0) {
+    const skirtMaterial = new three.MeshBasicMaterial({
+      color: toThreeColor('ink'),
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    });
+    const skirt = mergedMesh(three, skirtArrays, 'ink', 0, disposables, skirtMaterial);
+    if (skirt) {
+      skirt.name = 'base-shadows';
+      skirt.renderOrder = 1;
+      group.add(skirt);
     }
   }
 
