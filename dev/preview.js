@@ -3,8 +3,10 @@
 //   ?game=<id>&bots=8&mode=ffa&seed=1&t=0
 // All participants are bots with mixed difficulties. `t` fast-forwards the
 // simulation (without rendering) before the first frame, so a screenshot
-// can show a later moment. Extra game settings can be passed as `course`
-// and `holes` when the game defines them.
+// can show a later moment. Extra game settings can be passed as `course`,
+// `holes` and `map` when the game defines them. For 3D games the WebGL
+// layer is created like the match scene does, and `camera=first` follows
+// the first bot in first person instead of the default spectator view.
 
 import { botNames } from '../src/bots/names.js';
 import { createLoop } from '../src/engine/loop.js';
@@ -12,6 +14,7 @@ import { createSimulation } from '../src/engine/sim.js';
 import { games } from '../games/registry.js';
 import { createRenderer } from '../src/gfx/renderer.js';
 import { loadFonts } from '../src/gfx/text.js';
+import { create3dLayer, clear2dFor3d } from '../src/scenes/match-3d.js';
 
 const DIFFICULTIES = ['easy', 'normal', 'hard'];
 const STEP_SECONDS = 1 / 60;
@@ -110,17 +113,25 @@ async function main() {
 
   const settings = {};
   if (params.has('course')) settings.course = params.get('course');
+  if (params.has('map')) settings.map = params.get('map');
   if (params.has('holes')) {
     const holes = Number.parseInt(params.get('holes'), 10);
     if (Number.isFinite(holes)) settings.holes = holes;
   }
 
+  const is3d = game.dimension === '3d';
+  const layer3d = is3d ? create3dLayer(canvas) : null;
+  if (layer3d) {
+    renderer.r3d = layer3d.r3d;
+  }
+
   const { players, teams } = buildParticipants(botCount, mode);
   const simulation = createSimulation(game, { players, teams, mode, seed, settings });
+  const cameraMode = params.get('camera');
   const renderCtx = {
     time: 0,
     dt: STEP_SECONDS,
-    myId: null,
+    myId: cameraMode === 'first' && players.length > 0 ? players[0].id : null,
     mode,
     players,
     teams,
@@ -133,6 +144,9 @@ async function main() {
     simulation.step({});
   }
   simulation.drainEvents();
+  if (is3d && renderer.r3d && typeof game.setup3d === 'function') {
+    game.setup3d(renderer.r3d, renderCtx);
+  }
 
   const loop = createLoop({
     stepRate: 60,
@@ -148,7 +162,13 @@ async function main() {
       renderCtx.time = simulation.time;
       renderCtx.dt = STEP_SECONDS;
       renderer.begin();
+      if (is3d) {
+        clear2dFor3d(renderer);
+      }
       game.render(renderer, simulation.view(), renderCtx);
+      if (layer3d && layer3d.r3d) {
+        layer3d.r3d.render();
+      }
       renderer.drawEffects();
       renderer.end();
       renderer.update(frameSeconds);
