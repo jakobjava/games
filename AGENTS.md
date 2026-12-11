@@ -28,8 +28,9 @@ Read these before every task:
 
 1. Plain JavaScript ES modules, run directly by the browser. No build step, no bundler,
    no TypeScript, no npm packages, no frameworks.
-2. No new external code. The only third-party import is Trystero, and only inside
-   `src/net/`. No CDN links, no web fonts from the internet, no analytics.
+2. No new external code. The only third-party imports are Trystero (only inside
+   `src/net/`) and three.js from `assets/vendor/three/` (only inside `src/gfx3d/` and
+   the render code of 3D games). Never edit vendored files. No CDN links, no web fonts from the internet, no analytics.
 3. Target: desktop Chrome and Firefox, current versions. PC only, keyboard and mouse.
    Do not add touch or mobile code.
 4. Assets (fonts, sounds) live in `assets/` and are only added when a task says so.
