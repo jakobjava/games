@@ -12,12 +12,17 @@ A round is 3, 6 or 9 holes on the Meadow, Desert or Glacier courses
 
 ## Rules
 
-- All balls start spread out on the tee and do not collide for 1 second.
+- All balls start in a row on the tee, 96 px apart (three ball diameters
+  of clear gap). A ball that has not been shot yet on the hole is a ghost:
+  it is drawn slightly transparent, other balls pass straight through it,
+  and it becomes solid after its owner's first shot.
 - Shoot only while your ball is resting. Pull back like a slingshot and
   release; right-click while pulling cancels the shot. A pull under
   15 px counts as a cancel, not a shot.
-- A ball drops into the cup when it reaches the cup slowly enough.
-  Faster balls lip out and are deflected by the cup edge.
+- A ball drops into the cup when it is inside the cup slowly enough,
+  from any direction. Faster balls lip out on entry and are deflected
+  by the cup edge; if one then slows down while still over the hole,
+  it drops in.
 - Water or out of bounds sends the ball back to where the shot started,
   plus one penalty stroke.
 - At most 8 strokes per hole. Reaching the limit without sinking scores
@@ -44,6 +49,26 @@ A round is 3, 6 or 9 holes on the Meadow, Desert or Glacier courses
 - Teams: the team score is the average of its members' totals. Lowest wins.
 - Olympiad bonus: +5 for each hole in one, +2 for being first in on a
   hole, capped at 20.
+
+## Holes
+
+Each hole is a chain of rooms joined by gates in full-length walls, so
+the only way to the cup runs through every gate. Each room's feature
+sits on the line between its entry gate and its exit (or the cup):
+
+- Meadow: a warm-up bend with bumpers and a sand approach (par 3), a
+  bumper bank between two gates (par 4), and a windmill sweeping the
+  only corridor east (par 3).
+- Desert: sand fields filling the bottom corridor and the cup approach
+  (par 4), an oasis pond and slope in the north corridor and a pond by
+  the cup (par 3), and a portal shortcut beside a long sand crawl
+  (par 2 by portal, keeping your speed is the risk).
+- Glacier: conveyor belts carrying the ball east then north (par 3),
+  an ice lane bend around the far wall (par 3), and two movers to time
+  over ice (par 4).
+
+No wall comes within 140 px of a cup, so every cup is open to a slow
+ball from all sides.
 
 ## Bots
 

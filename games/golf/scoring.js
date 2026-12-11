@@ -139,6 +139,7 @@ export function makeView(state) {
       state: ball.sunk ? 'sunk' : ball.capped ? 'capped'
         : Math.hypot(ball.vx, ball.vy) < REST_SPEED ? 'rest' : 'rolling',
       aiming: ball.aiming,
+      ghost: Boolean(ball.ghost),
       aimX: round1(ball.aimX),
       aimY: round1(ball.aimY),
       strokes: ball.strokes,

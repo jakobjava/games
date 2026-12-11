@@ -8,7 +8,9 @@ import {
   setupRow,
 } from './dom.js';
 import { playersPanel } from './players.js';
-import { effectiveFillTo, findGame, minimumPlayers, olympiadFilters } from './state.js';
+import {
+  effectiveFillTo, findGame, minimumPlayers, olympiadFilters, visibleGames,
+} from './state.js';
 import { VERSION_MISMATCH_MESSAGE } from './version-check.js';
 
 /**
@@ -41,6 +43,9 @@ function minutesText(game) {
  */
 function appendGameBadges(parent, game) {
   if (!game) return;
+  if (game.hidden) {
+    parent.appendChild(element('span', 'badge', 'dev'));
+  }
   if (game.dimension === '2d' || game.dimension === '3d') {
     parent.appendChild(element('span', 'badge', game.dimension.toUpperCase()));
   }
@@ -60,10 +65,11 @@ function appendGameBadges(parent, game) {
  */
 function quickSetup(parent, model, callbacks) {
   const { lobby, games, isHost } = model;
+  const listedGames = visibleGames(games, { dev: model.dev });
   const editable = isHost;
   addLabel(parent, 'Game');
   const grid = element('div', 'game-grid');
-  for (const game of games) {
+  for (const game of listedGames) {
     const selected = game.id === lobby.quick.gameId;
     const card = button('', selected ? 'game-card game-card-selected' : 'game-card',
       () => callbacks.onSelectGame(game.id), !editable);
@@ -83,11 +89,11 @@ function quickSetup(parent, model, callbacks) {
     grid.appendChild(card);
   }
   parent.appendChild(grid);
-  if (games.length === 0) {
+  if (listedGames.length === 0) {
     parent.appendChild(element('p', 'setup-hint', 'No games are available yet.'));
   }
 
-  const game = findGame(games, lobby.quick.gameId);
+  const game = findGame(listedGames, lobby.quick.gameId);
   if (!game) return;
   const modeOptions = (game.modes || []).map((mode) => ({
     value: mode,
@@ -236,7 +242,9 @@ function olympiadSetup(parent, model, callbacks) {
     parent.appendChild(element('p', 'setup-hint', 'Pick at least one game.'));
   }
   const addRow = element('div', 'add-row');
-  for (const game of games) {
+  // Hidden games never enter an Olympiad, not even in dev mode.
+  for (const game of visibleGames(games, { dev: model.dev })) {
+    if (game.hidden) continue;
     const usable = Array.isArray(game.modes) && game.modes.includes(neededMode);
     const chip = button(game.title, 'btn segmented-btn',
       () => callbacks.onAddPicked(game.id), !editable || !usable);

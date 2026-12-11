@@ -15,9 +15,53 @@ export const MAX_SPEED = 1400;
 // ball quickly and ice barely slows it down at all.
 export const SURFACE_FRICTION = { grass: 560, sand: 1700, ice: 85 };
 
+// Centre distance between neighbouring tee balls: three ball diameters of
+// clear gap between ball edges, so nobody starts on top of a rival.
+export const TEE_SPACING = 96;
+
 const WALL_RESTITUTION = 0.75;
 
 const preparedCache = new Map();
+
+/**
+ * The direction along the tee row for a hole: the hole's `teeDir` when it
+ * has one, otherwise across the tee-to-cup line.
+ * @param {object} hole - The hole definition.
+ * @returns {{x: number, y: number}} The unit direction along the row.
+ */
+export function teeDirection(hole) {
+  let dx = hole && hole.teeDir ? hole.teeDir.x : 0;
+  let dy = hole && hole.teeDir ? hole.teeDir.y : 0;
+  if (!dx && !dy && hole && hole.tee && hole.cup) {
+    const toCupX = hole.cup.x - hole.tee.x;
+    const toCupY = hole.cup.y - hole.tee.y;
+    dx = -toCupY;
+    dy = toCupX;
+  }
+  const length = Math.hypot(dx, dy) || 1;
+  return { x: dx / length, y: dy / length };
+}
+
+/**
+ * The starting positions for a hole's balls: one centred row along the tee
+ * direction, TEE_SPACING apart, so every ball starts clear of its neighbours.
+ * @param {object} hole - The hole definition.
+ * @param {number} count - The number of balls.
+ * @returns {Array<{x: number, y: number}>} The tee positions, in ball order.
+ */
+export function teePositions(hole, count) {
+  const total = Math.max(1, Math.floor(count) || 1);
+  const dir = teeDirection(hole);
+  const positions = [];
+  for (let index = 0; index < total; index += 1) {
+    const offset = (index - (total - 1) / 2) * TEE_SPACING;
+    positions.push({
+      x: hole.tee.x + dir.x * offset,
+      y: hole.tee.y + dir.y * offset,
+    });
+  }
+  return positions;
+}
 
 /**
  * Test whether a point lies inside a hole shape.

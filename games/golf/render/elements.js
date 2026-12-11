@@ -75,7 +75,7 @@ function drawGlints(ctx, glints, now) {
     if (pulse < 0.3) continue;
     const strength = (pulse - 0.3) / 0.7;
     const size = (8 + 7 * strength) * glint.size;
-    const alpha = strength * 0.85;
+    const alpha = strength * 0.55;
     paint.segment(ctx, glint.x - size, glint.y, glint.x + size, glint.y, 3, palette.text, alpha);
     paint.segment(ctx, glint.x, glint.y - size, glint.x, glint.y + size, 3, palette.text, alpha);
     paint.circle(ctx, glint.x, glint.y, 2.5, palette.text, null, 0, alpha);
@@ -111,7 +111,7 @@ function drawConveyorChevrons(ctx, chevrons, now) {
     const drift = (((now * 100 + item.phase) % 82) + 82) % 82 - 41;
     const x = item.x + item.dx * drift;
     const y = item.y + item.dy * drift;
-    chevron(ctx, x, y, item.dx, item.dy, 17, palette.accent, 8, 0.95);
+    chevron(ctx, x, y, item.dx, item.dy, 17, palette.accent, 8, 0.85);
   }
 }
 

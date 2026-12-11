@@ -1,56 +1,65 @@
 // Desert holes: sand traps, stone walls, one oasis and one portal.
+//
+// Rooms and gates again (see meadow.js): the sand fields span the whole
+// corridor they sit in, the oasis ponds fill most of theirs, and the
+// portal in hole 3 is a shortcut beside the long crawl through sand.
 
 const rect = (x, y, w, h) => ({ kind: 'rect', x, y, w, h });
 const circle = (x, y, r) => ({ kind: 'circle', x, y, r });
+
+const outline = [
+  { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
+  { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
+];
 
 export const desertHoles = [
   {
     id: 'desert-1',
     course: 'desert',
     name: 'Sandtrap slalom',
-    par: 2,
+    par: 4,
     fairway: 'sand',
     wall: 'stone',
-    tee: { x: 220, y: 580 },
-    cup: { x: 1700, y: 580 },
-    outline: [
-      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
-      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
-    ],
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1640, y: 300 },
+    outline,
     elements: [
-      { type: 'sand', shape: rect(620, 140, 260, 470) },
-      { type: 'sand', shape: rect(1020, 540, 260, 470) },
-      { type: 'sand', shape: rect(1420, 140, 180, 330) },
-      { type: 'sand', shape: circle(750, 790, 70) },
-      { type: 'sand', shape: circle(1150, 360, 70) },
-      { type: 'wall', a: { x: 950, y: 610 }, b: { x: 1020, y: 610 } },
-      { type: 'wall', a: { x: 1280, y: 540 }, b: { x: 1350, y: 540 } },
-      { type: 'sand', shape: circle(420, 350, 64) },
+      // South gate, then east: the sand field fills the whole corridor.
+      { type: 'wall', a: { x: 760, y: 140 }, b: { x: 760, y: 760 } },
+      { type: 'bumper', x: 560, y: 700, r: 28 },
+      { type: 'sand', shape: rect(880, 760, 300, 250) },
+      // North through the east gate and through the second sand field
+      // to the cup.
+      { type: 'wall', a: { x: 760, y: 540 }, b: { x: 1420, y: 540 } },
+      { type: 'sand', shape: rect(1500, 380, 260, 160) },
     ],
   },
   {
     id: 'desert-2',
     course: 'desert',
     name: 'Oasis slopes',
-    par: 2,
+    par: 3,
     fairway: 'sand',
     wall: 'stone',
-    tee: { x: 230, y: 300 },
-    cup: { x: 1680, y: 760 },
-    outline: [
-      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
-      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
-    ],
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1660, y: 830 },
+    outline,
     elements: [
-      { type: 'water', shape: circle(1020, 610, 150) },
-      { type: 'water', shape: circle(1180, 500, 70) },
-      { type: 'slope', shape: rect(650, 250, 600, 200), angle: 1.95, strength: 360 },
-      { type: 'slope', shape: rect(650, 760, 600, 200), angle: -1.9, strength: 360 },
-      { type: 'wall', a: { x: 700, y: 430 }, b: { x: 1050, y: 430 } },
-      { type: 'wall', a: { x: 1050, y: 790 }, b: { x: 1400, y: 790 } },
-      { type: 'sand', shape: rect(140, 760, 510, 250) },
-      { type: 'bumper', x: 1450, y: 210, r: 28 },
-      { type: 'sand', shape: circle(1550, 890, 70) },
+      // North gate, then east: the slope pushes the ball toward the pond.
+      { type: 'wall', a: { x: 820, y: 410 }, b: { x: 820, y: 1010 } },
+      { type: 'slope', shape: rect(840, 150, 240, 220), angle: 0.7, strength: 260 },
+      // The oasis pond sits toward the top of the north corridor; the
+      // slope shepherds the ball past its south edge, then the bumper
+      // line east.
+      { type: 'water', shape: circle(1150, 235, 60) },
+      { type: 'bumper', x: 1400, y: 275, r: 28 },
+      // South through the east gate: over the sand, east of the pond,
+      // into the cup.
+      { type: 'wall', a: { x: 820, y: 650 }, b: { x: 1500, y: 650 } },
+      { type: 'sand', shape: rect(1430, 660, 180, 120) },
+      { type: 'water', shape: circle(1440, 835, 78) },
     ],
   },
   {
@@ -60,25 +69,26 @@ export const desertHoles = [
     par: 2,
     fairway: 'sand',
     wall: 'stone',
-    tee: { x: 220, y: 760 },
-    cup: { x: 1740, y: 330 },
-    outline: [
-      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
-      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
-    ],
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1660, y: 300 },
+    outline,
     elements: [
-      { type: 'sand', shape: rect(820, 140, 500, 870) },
-      { type: 'wall', a: { x: 820, y: 760 }, b: { x: 820, y: 1010 } },
-      { type: 'wall', a: { x: 1320, y: 140 }, b: { x: 1320, y: 360 } },
+      // South gate into the bottom corridor. Straight east along it sits
+      // the portal: a shortcut to near the cup, keeping your speed, so a
+      // greedy shot exits fast. The safe way runs through the sand field
+      // that fills the corridor (bumper and all) and north through the
+      // east gate over the second sand patch.
+      { type: 'wall', a: { x: 760, y: 140 }, b: { x: 760, y: 760 } },
       {
         type: 'teleporter',
-        a: { x: 560, y: 760, r: 34, angle: -0.5 },
-        b: { x: 1470, y: 430, r: 34, angle: 0.45 },
+        a: { x: 600, y: 880, r: 34, angle: -0.55 },
+        b: { x: 1630, y: 430, r: 34, angle: -0.9 },
       },
-      { type: 'sand', shape: circle(500, 430, 80) },
-      { type: 'sand', shape: circle(1550, 760, 90) },
-      { type: 'bumper', x: 1010, y: 380, r: 30 },
-      { type: 'bumper', x: 1150, y: 640, r: 30 },
+      { type: 'sand', shape: rect(880, 760, 620, 250) },
+      { type: 'bumper', x: 1050, y: 850, r: 28 },
+      { type: 'wall', a: { x: 760, y: 500 }, b: { x: 1380, y: 500 } },
+      { type: 'sand', shape: rect(1460, 520, 300, 170) },
     ],
   },
 ];

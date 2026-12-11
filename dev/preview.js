@@ -1,12 +1,15 @@
 // Bots-only preview page for any game, used for screenshots and quick
 // visual checks. URL parameters:
-//   ?game=<id>&bots=8&mode=ffa&seed=1&t=0
+//   ?game=<id>&bots=8&mode=ffa&seed=1&t=0&me=0
 // All participants are bots with mixed difficulties. `t` fast-forwards the
 // simulation (without rendering) before the first frame, so a screenshot
-// can show a later moment. Extra game settings can be passed as `course`,
-// `holes` and `map` when the game defines them. For 3D games the WebGL
-// layer is created like the match scene does, and `camera=first` follows
-// the first bot in first person instead of the default spectator view.
+// can show a later moment. `me` (a slot number) treats that participant as
+// the local player for rendering only, so local-only marks such as the
+// shared "you" marker show up. Extra game settings can be passed as
+// `course`, `holes` and `map` when the game defines them. For 3D games the
+// WebGL layer is created like the match scene does, and `camera=first`
+// follows the first bot (or the `me` slot) in first person instead of the
+// default spectator view.
 
 import { botNames } from '../src/bots/names.js';
 import { createLoop } from '../src/engine/loop.js';
@@ -128,10 +131,16 @@ async function main() {
   const { players, teams } = buildParticipants(botCount, mode);
   const simulation = createSimulation(game, { players, teams, mode, seed, settings });
   const cameraMode = params.get('camera');
+  // `me` names a slot to treat as the local player for rendering. The
+  // participant still plays as a bot; only `myId` changes.
+  const meSlot = intParam(params, 'me', -1, -1, botCount - 1);
+  let myId = null;
+  if (meSlot >= 0 && players[meSlot]) myId = players[meSlot].id;
+  else if (cameraMode === 'first' && players.length > 0) myId = players[0].id;
   const renderCtx = {
     time: 0,
     dt: STEP_SECONDS,
-    myId: cameraMode === 'first' && players.length > 0 ? players[0].id : null,
+    myId,
     mode,
     players,
     teams,

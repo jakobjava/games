@@ -135,8 +135,8 @@ function buildLayout() {
     }
 
     const tufts = [];
-    if (rng.next() < 0.55) {
-      const count = rng.next() < 0.25 ? 3 : rng.int(1, 2);
+    if (rng.next() < 0.3) {
+      const count = rng.next() < 0.18 ? 2 : 1;
       for (let i = 0; i < count; i += 1) {
         const angle = rng.range(0, Math.PI * 2);
         const dist = rng.range(8, 27);
@@ -182,7 +182,6 @@ function buildLayout() {
       pebbles,
       flower,
       cracks,
-      isCenter: tile.q === 0 && tile.r === 0,
     };
   });
 }
@@ -309,18 +308,6 @@ export function drawIsland(r, view, time) {
     fillPolygon(ctx, tile.points, topColor);
     if (stateChar !== 'f') {
       fillPolygon(ctx, tile.innerPoints, alpha(palette.text, 0.09));
-    }
-
-    if (tile.isCenter && stateChar !== 'f') {
-      ctx.beginPath();
-      ctx.arc(tile.cx, tile.cy, 25, 0, Math.PI * 2);
-      ctx.strokeStyle = alpha(palette.accent, 0.5);
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(tile.cx, tile.cy, 4, 0, Math.PI * 2);
-      ctx.fillStyle = alpha(palette.accent, 0.65);
-      ctx.fill();
     }
 
     if (stateChar !== 'f' || fall < 0.4) {
