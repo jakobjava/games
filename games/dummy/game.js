@@ -31,6 +31,24 @@ function createCoin(ctx, number) {
 }
 
 /**
+ * Move one player entity by one tick, clamped to the arena.
+ * Shared by `step` and `predictSelf` so prediction matches the host.
+ * @param {object} player - The player entity to move.
+ * @param {object} input - The tick input for this tick.
+ * @param {number} dt - Tick length in seconds.
+ * @returns {void}
+ */
+function movePlayer(player, input, dt) {
+  const move = input && input.move ? input.move : { x: 0, y: 0 };
+  const moveX = typeof move.x === 'number' && Number.isFinite(move.x) ? move.x : 0;
+  const moveY = typeof move.y === 'number' && Number.isFinite(move.y) ? move.y : 0;
+  player.x += moveX * PLAYER_SPEED * dt;
+  player.y += moveY * PLAYER_SPEED * dt;
+  player.x = Math.min(WIDTH - PLAYER_RADIUS, Math.max(PLAYER_RADIUS, player.x));
+  player.y = Math.min(HEIGHT - PLAYER_RADIUS, Math.max(PLAYER_RADIUS, player.y));
+}
+
+/**
  * Group ids by descending score, best first.
  * @param {Array<{id: string, score: number}>} entries - Ids with scores, in participant order.
  * @returns {Array<Array<string>>} Ranking groups with ties together.
@@ -96,12 +114,7 @@ export default {
    */
   step(state, inputs, ctx) {
     for (const player of state.players) {
-      const input = inputs[player.id];
-      const move = input && input.move ? input.move : { x: 0, y: 0 };
-      player.x += move.x * PLAYER_SPEED * ctx.dt;
-      player.y += move.y * PLAYER_SPEED * ctx.dt;
-      player.x = Math.min(WIDTH - PLAYER_RADIUS, Math.max(PLAYER_RADIUS, player.x));
-      player.y = Math.min(HEIGHT - PLAYER_RADIUS, Math.max(PLAYER_RADIUS, player.y));
+      movePlayer(player, inputs[player.id], ctx.dt);
     }
 
     const pickedIds = new Set();
@@ -232,6 +245,22 @@ export default {
         y: round1(coin.y),
       })),
     };
+  },
+
+  /**
+   * Predict one tick of the local player's movement from its view entity.
+   * @param {object} me - The local player's entity from the view.
+   * @param {object} input - The pending input for this tick.
+   * @param {number} dt - Tick length in seconds.
+   * @param {object} view - The latest snapshot (unused; coin pickups are
+   *   left to the host so prediction never invents a score).
+   * @returns {void}
+   */
+  predictSelf(me, input, dt, view) {
+    if (!me) {
+      return;
+    }
+    movePlayer(me, input, dt);
   },
 
   /**
