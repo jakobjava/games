@@ -6,7 +6,7 @@ import { optimumForTrack } from './bot-optimum.js';
 
 export const SETTINGS = {
   easy: {
-    delayTicks: 26, speedUse: 0.9, cornerScale: 1.18, brakeDecel: 600, accel: 470,
+    delayTicks: 26, speedUse: 0.82, cornerScale: 1.0, brakeDecel: 600, accel: 470,
     lineBias: 64, lookaheadScale: 0.84,
     driftChance: 0.45, driftLevelCap: 1, driftMinBend: 0.55, kappaThresh: 0.0016,
     driftMinSpeed: 300, driftStartScale: 0.6, driftDurationScale: 1, driftCooldownTicks: 72,
@@ -14,6 +14,7 @@ export const SETTINGS = {
     padAimDist: 220, padAimRange: 230,
     overtakeRange: 320, overtakeOffset: 110,
     shortcutMaxRatio: 0, shortcutSpeedScale: 0.9,
+    teleportMaxRatio: 0, hazardRange: 240, hazardSlow: 0.8,
   },
   normal: {
     delayTicks: 14, speedUse: 0.94, cornerScale: 1.45, brakeDecel: 860, accel: 560,
@@ -24,6 +25,7 @@ export const SETTINGS = {
     padAimDist: 300, padAimRange: 300,
     overtakeRange: 380, overtakeOffset: 125,
     shortcutMaxRatio: 0.86, shortcutSpeedScale: 0.94,
+    teleportMaxRatio: 0.9, hazardRange: 330, hazardSlow: 0.68,
   },
   hard: {
     delayTicks: 4, speedUse: 1, cornerScale: 1.75, brakeDecel: 1100, accel: 640,
@@ -34,6 +36,7 @@ export const SETTINGS = {
     padAimDist: 340, padAimRange: 330,
     overtakeRange: 430, overtakeOffset: 140,
     shortcutMaxRatio: 0.97, shortcutSpeedScale: 1,
+    teleportMaxRatio: 0.98, hazardRange: 420, hazardSlow: 0.55,
   },
   perfect: {
     delayTicks: 3, speedUse: 1, cornerScale: 1.75, brakeDecel: 1100, accel: 640,
@@ -44,6 +47,7 @@ export const SETTINGS = {
     padAimDist: 340, padAimRange: 330,
     overtakeRange: 430, overtakeOffset: 140,
     shortcutMaxRatio: 0.97, shortcutSpeedScale: 1,
+    teleportMaxRatio: 0.98, hazardRange: 420, hazardSlow: 0.55,
   },
 };
 

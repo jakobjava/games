@@ -1,5 +1,5 @@
-// Drift Derby: top-down kart racing with drift boosts, three spline
-// tracks, checkpoints, boost pads, shortcuts and a follow camera.
+// Drift Derby: top-down kart racing with drift boosts, six long
+// creative tracks, checkpoints, boost pads, props and a follow camera.
 
 import { botInput } from './bot.js';
 import { collideWalls, surfaceAt } from './track-query.js';
@@ -16,12 +16,12 @@ const SETTINGS = [
     default: 'random',
     options: [
       { value: 'random', label: 'Random' },
-      { value: 'meadow-loop', label: 'Meadow Loop' },
-      { value: 'dune-run', label: 'Dune Run' },
-      { value: 'ice-rink', label: 'Ice Rink' },
-      { value: 'magma-canyon', label: 'Magma Canyon' },
-      { value: 'city-night', label: 'City Night GP' },
-      { value: 'frozen-summit', label: 'Frozen Summit' },
+      { value: 'backyard-rally', label: 'Backyard Rally' },
+      { value: 'construction-site', label: 'Construction Site' },
+      { value: 'neon-city', label: 'Neon City' },
+      { value: 'glacier-pass', label: 'Glacier Pass' },
+      { value: 'lava-foundry', label: 'Lava Foundry' },
+      { value: 'pinball-park', label: 'Pinball Park' },
     ],
   },
   {
@@ -43,7 +43,7 @@ export default {
   modes: ['ffa', 'teams'],
   players: { min: 1, max: 8 },
   teams: { min: 2, max: 4 },
-  roundSeconds: 150,
+  roundSeconds: 200,
   kind: 'skill',
   dimension: '2d',
   camera: 'follow',
