@@ -21,8 +21,9 @@ Checks: commands to run and what they must show.
 We want a mix of quick, simple games that anyone can play at once (one or two
 buttons, short rounds, chaos), and games that reward real skill (aim, movement,
 tactics, mastery over many rounds). Every new game is labeled **simple** or
-**skill** in its design doc, and the Olympiad's random draw alternates between the
-two where it can.
+**skill** in its design doc. We also want a good mix of **2D** and **3D** games.
+The Olympiad's random draw alternates kinds and dimensions where it can, and the
+host can filter by both (see `olympiad.md`).
 
 ## Phase 1: Foundation
 
@@ -53,6 +54,7 @@ two where it can.
 |---|---|
 | 014 | `olympiad/olympiad.js`: rounds, scoring, multipliers, showdown (with Node tests) |
 | 015 | Voting and the standings screen with podium |
+| 017 | Game filters: `kind` and `dimension` metadata, Olympiad filters and alternation, lobby UI |
 
 ## Phase 4: More games
 

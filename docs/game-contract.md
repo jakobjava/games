@@ -16,6 +16,8 @@ export default {
   players: { min: 2, max: 8 },       // counts bots; the lobby fills up to min with bots
   teams: { min: 2, max: 4 },         // only if modes includes 'teams'
   roundSeconds: 90,                  // expected length, shown in the lobby
+  kind: 'skill',                     // 'simple' (quick, chaotic) or 'skill' (rewards mastery)
+  dimension: '2d',                   // '2d' or '3d'
   camera: 'fixed',                   // 'fixed' (whole arena visible) or 'follow'
   controls: [                        // shown as keycaps on the intro card
     { input: 'move', label: 'Move' },

@@ -11,12 +11,17 @@ showdown decides the champion. It works with 1 to 8 humans, plus bots to fill.
 | Teams | 2, 3 or 4 (Teams only); auto-balanced, host can swap players | 2 |
 | Game choice | Pick, Random or Vote | Random |
 | Length | Short (5 rounds), Standard (8), Long (12); Random and Vote only | Standard |
+| Game filter: dimension | 2D only, 3D only, Both (Random and Vote) | Both |
+| Game filter: kind | Simple only, Skill only, Both (Random and Vote) | Both |
 | Final showdown | On or off | On |
 | Bots | fill up to 2-8 participants, difficulty easy/normal/hard | fill to 4, normal |
 
 - A **Solo Olympiad** only uses games with `ffa` mode. A **Teams Olympiad** only uses
   games with `teams` mode.
 - No game repeats before every eligible game has been played once.
+- The Random draw prefers alternating: when Both is set, it avoids playing two games
+  of the same kind (simple or skill) or the same dimension (2D or 3D) in a row, if an
+  eligible game of the other kind or dimension is available.
 - Games whose `players.min` is higher than the participant count are skipped.
   `players.min` counts bots.
 
