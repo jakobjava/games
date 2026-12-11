@@ -30,7 +30,7 @@ function buildBodyPath(ctx) {
  * @param {number} width - The stroke width for the ring symbol.
  * @returns {void}
  */
-function drawSymbol(ctx, symbol, color, cx, cy, width) {
+function drawSymbolShape(ctx, symbol, color, cx, cy, width) {
   switch (symbol) {
     case 'triangle':
       ctx.beginPath();
@@ -119,6 +119,38 @@ function drawSymbol(ctx, symbol, color, cx, cy, width) {
       ctx.fillStyle = color;
       ctx.fill();
       break;
+  }
+}
+
+/**
+ * Draw a slot symbol centred on a point at the requested size.
+ * The internal shapes span about 22 px, so size is their overall width.
+ * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
+ * @param {string} symbol - The symbol name.
+ * @param {number} x - The centre x.
+ * @param {number} y - The centre y.
+ * @param {number} size - The overall symbol size in pixels.
+ * @param {string} color - The symbol color.
+ * @returns {void}
+ */
+export function drawSymbol(ctx, symbol, x, y, size, color) {
+  if (!ctx) {
+    return;
+  }
+  const scaleFactor = typeof size === 'number' && size > 0 ? size / 22 : 1;
+  if (
+    typeof ctx.save === 'function'
+    && typeof ctx.translate === 'function'
+    && typeof ctx.scale === 'function'
+    && typeof ctx.restore === 'function'
+  ) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scaleFactor, scaleFactor);
+    drawSymbolShape(ctx, symbol, color, 0, 0, 3.5);
+    ctx.restore();
+  } else {
+    drawSymbolShape(ctx, symbol, color, x, y, 3.5);
   }
 }
 
@@ -283,7 +315,7 @@ export function avatar(ctx, x, y, opts = {}) {
   ctx.stroke();
 
   const symbol = SLOT_SYMBOLS[player.slot] ?? 'circle';
-  drawSymbol(ctx, symbol, shade(bodyColor, 0.25), 0, BELLY_Y, faceWidth);
+  drawSymbolShape(ctx, symbol, shade(bodyColor, 0.25), 0, BELLY_Y, faceWidth);
 
   if (expression === 'happy') {
     ctx.beginPath();
