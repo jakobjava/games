@@ -242,7 +242,6 @@ export const games = [
     kind: 'simple',
     dimension: '2d',
     settings: [],
-    hidden: true,
     load: () => import('./fuse/game.js'),
   },
 ];
