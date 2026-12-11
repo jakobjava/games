@@ -228,6 +228,23 @@ export const games = [
     load: () => import('./tower/game.js'),
   },
   {
+    id: 'fuse',
+    title: 'Hot Fuse',
+    tagline: 'Pass the bomb before the fuse runs out.',
+    modes: [
+      'ffa'
+    ],
+    players: {
+      min: 2,
+      max: 8
+    },
+    roundSeconds: 120,
+    kind: 'simple',
+    dimension: '2d',
+    settings: [],
+    load: () => import('./fuse/game.js'),
+  },
+  {
     id: 'tanks',
     title: 'Ricochet Tanks',
     tagline: 'Bounce shells around a maze and do not shoot yourself.',
@@ -248,7 +265,6 @@ export const games = [
     dimension: '2d',
     ownTimer: true,
     settings: [],
-    hidden: true,
     load: () => import('./tanks/game.js'),
   },
 ];
