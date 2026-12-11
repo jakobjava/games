@@ -8,17 +8,21 @@ prop that is in the library.
 
 ## Rules
 
-1. **Look**: every prop has one fixed look and one fixed color code (below), in 2D and
+1. **2D and 3D, always both**: every prop exists in a 2D and a 3D version with the
+   same behavior, the same parameters and the same look (a 3D prop is the 2D prop
+   given depth: same colors, pattern and animation). A prop is only done when both
+   versions are done. New props are always added in both.
+2. **Look**: every prop has one fixed look and one fixed color code (below), in 2D and
    in 3D. A game may scale a prop, never restyle it.
-2. **Behavior**: the numbers (strength, timing, radius) are parameters with library
+3. **Behavior**: the numbers (strength, timing, radius) are parameters with library
    defaults. Games may tune them, but the behavior stays recognizable (a teleporter
    always keeps your speed, a crate always breaks after the same kind of hits).
-3. **Simulation code is pure** (the AGENTS.md simulation rules): plain JSON state, no
+4. **Simulation code is pure** (the AGENTS.md simulation rules): plain JSON state, no
    DOM, `ctx.rng` and `ctx.time` only. Moving props are pure functions of time.
-4. **Small views**: a static prop is sent once (in the map or the first snapshot); only
+5. **Small views**: a static prop is sent once (in the map or the first snapshot); only
    changing props (crate health, switch state, cooldowns) appear in snapshots, as
    compact arrays.
-5. **Bots know props**: each prop exposes what a bot needs (is it passable, where it
+6. **Bots know props**: each prop exposes what a bot needs (is it passable, where it
    leads, is it dangerous), and the library gives shared bot helpers.
 
 ## Color code
@@ -53,7 +57,7 @@ they read without color too.
 | Pressure plate | active while something stands on it; drives gates | yes | yes |
 | Gate | a wall segment that opens or closes, driven by a switch, a plate or a timer | yes | yes |
 | Bumper | round; strong elastic push-back | yes | yes |
-| Mirror wall | reflects projectiles (and balls) perfectly | yes | no |
+| Mirror wall | reflects projectiles (and balls) perfectly | yes | yes |
 | Spinner | a rotating bar that pushes | yes | yes |
 | Moving block | moves on a path, pure function of time; carries what stands on it in 3D | yes | yes |
 | Ice, mud, water | surface zones: less grip, slower, or slow plus no firing | yes | yes |

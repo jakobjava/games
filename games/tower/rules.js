@@ -5,9 +5,12 @@
 // are mirrored into each lane's objects array every tick.
 
 import { round1, round2, wrapAngle } from '../../src/engine/math.js';
-import { objectById, objectTopOffset, pickObjectId } from './objects.js';
 import {
-  DROP_HEIGHT, KILL_Y, REST_ANGULAR_SPEED, REST_LINEAR_SPEED,
+  CRANE_CLEARANCE_METRES, CRANE_MIN_CLEARANCE_METRES, objectBottomOffset, objectById,
+  objectTopOffset, pickObjectId,
+} from './objects.js';
+import {
+  CRANE_DESCEND_SPEED, CRANE_RISE_SPEED, KILL_Y, REST_ANGULAR_SPEED, REST_LINEAR_SPEED,
   cleanupPhysics, craneXAt, createPhysics, destroyObject, placeObject, stepPhysics,
 } from './physics.js';
 
@@ -16,6 +19,11 @@ export const SETTLE_SECONDS = 3;
 export const SPAWN_DELAY_TICKS = 36;
 
 const SEQUENCE_LENGTH = 240;
+// Bottom reach assumed for the empty claw while the next object is on
+// its way, roughly the middle of the catalog's flat-side reaches. It
+// keeps the empty crane near the height the next held object needs
+// without chasing each drop up and down.
+const EMPTY_CRANE_BOTTOM_EXTENT = 0.85;
 const REST_SECONDS = 1;
 const TOPPLE_SPEED = 1.1;
 const LAND_MIN_STRENGTH = 1.2;
@@ -72,6 +80,49 @@ function lowerFirst(text) {
 }
 
 /**
+ * How far below the crane centre the held object (or empty claw)
+ * reaches in its current rotation.
+ * @param {object} lane - The lane state.
+ * @returns {number} The bottom extent in metres.
+ */
+function craneBottomExtent(lane) {
+  if (!lane.heldType) return EMPTY_CRANE_BOTTOM_EXTENT;
+  const def = objectById(lane.heldType);
+  return objectBottomOffset(def, (lane.heldSteps * Math.PI) / 4);
+}
+
+/**
+ * The lowest crane centre that keeps the held object's bottom a clear
+ * margin above a given top point.
+ * @param {object} lane - The lane state.
+ * @param {number} topY - The highest point to stay clear of.
+ * @returns {number} The crane centre height in metres.
+ */
+function requiredCraneY(lane, topY) {
+  const top = Math.max(0, Number.isFinite(topY) ? topY : 0);
+  return top + CRANE_CLEARANCE_METRES + craneBottomExtent(lane);
+}
+
+/**
+ * Lift the crane at once to the hard floor above every object in the
+ * lane: the held object's bottom never ends a tick closer than the
+ * minimum clearance to any body. Used before a drop and after the
+ * physics step, so the held object can never overlap a body in the
+ * state a client or test observes, even if something bounced up
+ * into it this tick. The crane still reels up smoothly to the full
+ * clearance target in moveCrane; this floor only catches the tick
+ * or two where a rotation or a bounce would otherwise cross a body.
+ * @param {object} lane - The lane state.
+ * @returns {void}
+ */
+function raiseCraneAboveObjects(lane) {
+  if (!lane.heldType) return;
+  const required = Math.max(0, lane.topY || 0) + CRANE_MIN_CLEARANCE_METRES
+    + craneBottomExtent(lane);
+  if (lane.craneY < required) lane.craneY = round4(required);
+}
+
+/**
  * Spawn the next held object into a lane.
  * @param {object} state - The game state.
  * @param {object} lane - The lane state.
@@ -93,6 +144,7 @@ function spawnNext(state, lane) {
 function dropHeld(state, lane, ctx) {
   const angle = wrapAngle((lane.heldSteps * Math.PI) / 4);
   const dropped = placeObject(state, lane, lane.heldType, lane.craneX, lane.craneY, angle);
+  lane.lastDropId = dropped.id;
   lane.drops += 1;
   emitEvent(ctx, 'drop', {
     playerId: lane.playerId,
@@ -127,9 +179,13 @@ export function setupRound(ctx) {
       slot,
       cranePhase: phase,
       craneX: round4(craneXAt(phase, 0)),
-      craneY: DROP_HEIGHT,
+      craneY: round4(
+        CRANE_CLEARANCE_METRES + objectBottomOffset(objectById(order[0] || 'crate'), 0),
+      ),
       height: 0,
       topY: 0,
+      clearTopY: 0,
+      lastDropId: 0,
       drops: 0,
       lost: 0,
       topples: 0,
@@ -160,51 +216,53 @@ export function setupRound(ctx) {
 }
 
 /**
- * Move a crane toward its target height above the tower.
+ * Move a crane smoothly toward its target height. The target keeps
+ * the held object's bottom a clear margin above the stack top (every
+ * object that has landed, resting or not), never mind the official
+ * resting height used for scoring. Rising is brisk; descending is a
+ * slow ease, so the crane never bobs down when objects topple away.
  * @param {object} lane - The lane state.
  * @param {number} dt - The tick duration in seconds.
  * @returns {void}
  */
 function moveCrane(lane, dt) {
-  // Base the crane on the resting tower only, so a falling object
-  // does not lift the crane and give the next drop a long fall.
-  const target = lane.height + DROP_HEIGHT;
-  const maxStep = 5 * dt;
+  const target = requiredCraneY(lane, lane.clearTopY);
   if (lane.craneY < target) {
-    lane.craneY = Math.min(target, lane.craneY + maxStep);
+    lane.craneY = Math.min(target, lane.craneY + CRANE_RISE_SPEED * dt);
   } else if (lane.craneY > target) {
-    lane.craneY = Math.max(target, lane.craneY - maxStep);
+    lane.craneY = Math.max(target, lane.craneY - CRANE_DESCEND_SPEED * dt);
   }
   lane.craneX = round4(lane.craneX);
   lane.craneY = round4(lane.craneY);
 }
 
 /**
- * Handle rotations, drops and respawns for one lane.
- * @param {object} state - The game state.
+ * Apply this tick's rotations to the held object.
  * @param {object} lane - The lane state.
  * @param {?object} input - The player input.
- * @param {object} ctx - The simulation context.
  * @returns {void}
  */
-function processLaneInput(state, lane, input, ctx) {
-  if (lane.heldType) {
-    let rotations = 0;
-    if (pressed(input, 'secondary')) rotations += 1;
-    if (pressed(input, 'alt')) rotations += 1;
-    if (pressed(input, 'ability')) rotations += 1;
-    if (rotations > 0) {
-      lane.heldSteps = (lane.heldSteps + rotations) % 8;
-    }
-    if (pressed(input, 'primary') || pressed(input, 'jump')) {
-      dropHeld(state, lane, ctx);
-    }
-    return;
+function rotateHeld(lane, input) {
+  if (!lane.heldType) return;
+  let rotations = 0;
+  if (pressed(input, 'secondary')) rotations += 1;
+  if (pressed(input, 'alt')) rotations += 1;
+  if (pressed(input, 'ability')) rotations += 1;
+  if (rotations > 0) {
+    lane.heldSteps = (lane.heldSteps + rotations) % 8;
   }
-  if (lane.spawnIn > 0) {
-    lane.spawnIn -= 1;
-    if (lane.spawnIn <= 0) spawnNext(state, lane);
-  }
+}
+
+/**
+ * Count down the spawn delay and bring in the next held object.
+ * @param {object} state - The game state.
+ * @param {object} lane - The lane state.
+ * @returns {void}
+ */
+function advanceSpawn(state, lane) {
+  if (lane.heldType || lane.spawnIn <= 0) return;
+  lane.spawnIn -= 1;
+  if (lane.spawnIn <= 0) spawnNext(state, lane);
 }
 
 /**
@@ -298,6 +356,14 @@ function refreshLane(state, lane, dt, names, ctx) {
     });
   }
   lane.topY = round4(lane.objects.reduce((top, entry) => Math.max(top, entry.topY), 0));
+  // The crane steers by the stack top: every object except the one
+  // just dropped from the crane, which is still falling through the
+  // air on its way to the stack (or past it into the void). Chasing
+  // that fall would bounce the crane up after every drop.
+  lane.clearTopY = round4(lane.objects.reduce((top, entry) => {
+    if (entry.id === lane.lastDropId && !entry.touched) return top;
+    return Math.max(top, entry.topY);
+  }, 0));
   lane.height = round2(
     lane.objects.reduce((top, entry) => (entry.resting ? Math.max(top, entry.topY) : top), 0),
   );
@@ -328,13 +394,34 @@ export function stepRound(state, inputs, ctx) {
   }
 
   const names = new Map((ctx.players || []).map((player) => [player.id, player.name]));
+  // Lanes whose crane already moved this tick before a drop, so the
+  // empty crane is not moved twice in one tick afterwards.
+  const droppedThisTick = new Set();
   for (const lane of state.lanes) {
-    moveCrane(lane, dt);
+    const input = inputs ? inputs[lane.playerId] : null;
+    let dropQueued = false;
     if (state.phase === 'build') {
       lane.craneX = round4(craneXAt(lane.cranePhase, now));
+      rotateHeld(lane, input);
+      // A drop queued on the tick an object spawns stays queued for
+      // the next tick, as before: the spawn alone uses this tick.
+      dropQueued = Boolean(
+        lane.heldType && (pressed(input, 'primary') || pressed(input, 'jump')),
+      );
+      advanceSpawn(state, lane);
     }
-    if (state.phase === 'build') {
-      processLaneInput(state, lane, inputs ? inputs[lane.playerId] : null, ctx);
+    // Steady crane motion happens against last tick's stack top, then
+    // the hard floor (against every object's top) catches anything
+    // a rotation or a spawn has brought too close. Only a carrying
+    // crane moves before the drop, so a drop always leaves from a
+    // clear height; an empty crane moves after the physics.
+    if (lane.heldType) {
+      moveCrane(lane, dt);
+      raiseCraneAboveObjects(lane);
+    }
+    if (dropQueued && lane.heldType) {
+      dropHeld(state, lane, ctx);
+      droppedThisTick.add(lane.playerId);
     }
   }
 
@@ -342,6 +429,15 @@ export function stepRound(state, inputs, ctx) {
   emitLandEvents(state, impacts, ctx);
   for (const lane of state.lanes) {
     refreshLane(state, lane, dt, names, ctx);
+  }
+  for (const lane of state.lanes) {
+    if (lane.heldType) {
+      // Bodies moved this tick: keep the held object clear of all of
+      // them in the state this tick leaves behind.
+      raiseCraneAboveObjects(lane);
+    } else if (!droppedThisTick.has(lane.playerId)) {
+      moveCrane(lane, dt);
+    }
   }
 
   for (const lane of state.lanes) {
