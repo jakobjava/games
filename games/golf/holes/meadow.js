@@ -13,13 +13,16 @@ export const meadowHoles = [
     tee: { x: 230, y: 580 },
     cup: { x: 1690, y: 430 },
     outline: [
-      { x: 70, y: 140 }, { x: 1850, y: 140 },
-      { x: 1850, y: 1010 }, { x: 70, y: 1010 },
+      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
+      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
     ],
     elements: [
       { type: 'wall', a: { x: 980, y: 140 }, b: { x: 980, y: 820 } },
       { type: 'wall', a: { x: 980, y: 820 }, b: { x: 1320, y: 820 } },
       { type: 'bumper', x: 1150, y: 920, r: 30 },
+      { type: 'bumper', x: 620, y: 330, r: 30 },
+      { type: 'bumper', x: 1740, y: 250, r: 28 },
+      { type: 'sand', shape: rect(140, 880, 240, 110) },
     ],
   },
   {
@@ -32,8 +35,8 @@ export const meadowHoles = [
     tee: { x: 230, y: 860 },
     cup: { x: 1700, y: 260 },
     outline: [
-      { x: 70, y: 140 }, { x: 1850, y: 140 },
-      { x: 1850, y: 1010 }, { x: 70, y: 1010 },
+      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
+      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
     ],
     elements: [
       { type: 'wall', a: { x: 700, y: 140 }, b: { x: 700, y: 680 } },
@@ -46,6 +49,9 @@ export const meadowHoles = [
         type: 'wall',
         arc: { x: 1700, y: 260, r: 95, start: -1.1, end: 1.25 },
       },
+      { type: 'sand', shape: rect(340, 540, 260, 140) },
+      { type: 'sand', shape: rect(1420, 720, 300, 170) },
+      { type: 'bumper', x: 1520, y: 520, r: 30 },
     ],
   },
   {
@@ -58,8 +64,8 @@ export const meadowHoles = [
     tee: { x: 230, y: 580 },
     cup: { x: 1740, y: 300 },
     outline: [
-      { x: 70, y: 140 }, { x: 1850, y: 140 },
-      { x: 1850, y: 1010 }, { x: 70, y: 1010 },
+      { x: 70, y: 190 }, { x: 380, y: 190 }, { x: 380, y: 140 },
+      { x: 1850, y: 140 }, { x: 1850, y: 1010 }, { x: 70, y: 1010 },
     ],
     elements: [
       { type: 'wall', a: { x: 1120, y: 430 }, b: { x: 1850, y: 430 } },
@@ -69,6 +75,7 @@ export const meadowHoles = [
       { type: 'bumper', x: 760, y: 760, r: 30 },
       { type: 'bumper', x: 760, y: 400, r: 30 },
       { type: 'sand', shape: rect(430, 820, 300, 120) },
+      { type: 'bumper', x: 1500, y: 880, r: 32 },
     ],
   },
 ];

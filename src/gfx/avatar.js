@@ -236,49 +236,111 @@ function drawLine(ctx, x1, y1, x2, y2, width) {
   ctx.stroke();
 }
 
+let alphaLayer = null;
+let alphaLayerCtx = null;
+
 /**
- * Draw the shared player character with its feet at (x, y).
+ * Get the reused offscreen layer for translucent avatars, sized as asked.
+ * The layer is cached at module level so translucent frames do not allocate
+ * a new canvas. Its previous contents are cleared.
+ * @param {CanvasRenderingContext2D} ctx - The target context (for its document).
+ * @param {number} width - The layer width in pixels.
+ * @param {number} height - The layer height in pixels.
+ * @returns {?{canvas: object, ctx: object}} The layer and its context, or null.
+ */
+function alphaLayerFor(ctx, width, height) {
+  if (!alphaLayer) {
+    const doc = (ctx.canvas && ctx.canvas.ownerDocument)
+      || (typeof document !== 'undefined' ? document : null);
+    if (doc && typeof doc.createElement === 'function') {
+      alphaLayer = doc.createElement('canvas');
+    } else if (typeof OffscreenCanvas !== 'undefined') {
+      alphaLayer = new OffscreenCanvas(width, height);
+    } else {
+      return null;
+    }
+    alphaLayerCtx = null;
+  }
+  if (alphaLayer.width !== width || alphaLayer.height !== height) {
+    alphaLayer.width = width;
+    alphaLayer.height = height;
+  }
+  if (!alphaLayerCtx && typeof alphaLayer.getContext === 'function') {
+    alphaLayerCtx = alphaLayer.getContext('2d');
+  }
+  if (!alphaLayerCtx || typeof alphaLayerCtx.clearRect !== 'function') {
+    alphaLayer = null;
+    alphaLayerCtx = null;
+    return null;
+  }
+  if (typeof alphaLayerCtx.setTransform === 'function') {
+    alphaLayerCtx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  alphaLayerCtx.clearRect(0, 0, width, height);
+  alphaLayerCtx.globalAlpha = 1;
+  return { canvas: alphaLayer, ctx: alphaLayerCtx };
+}
+
+/**
+ * Measure the current transform scale, for sizing the translucent layer.
+ * @param {CanvasRenderingContext2D} ctx - The target context.
+ * @returns {number} The scale, clamped to the 1 to 2 range.
+ */
+function transformScaleOf(ctx) {
+  if (!ctx || typeof ctx.getTransform !== 'function') {
+    return 1;
+  }
+  const transform = ctx.getTransform();
+  const scale = Math.hypot(transform.a || 0, transform.b || 0);
+  return Number.isFinite(scale) && scale > 0 ? Math.min(2, Math.max(1, scale)) : 1;
+}
+
+/**
+ * Find the bounds of the avatar artwork in its local (feet at origin) space.
+ * @param {number} scaleValue - The avatar scale.
+ * @param {number} widthFactor - The squash width factor.
+ * @param {number} heightFactor - The squash height factor.
+ * @param {number} tilt - The rotation in radians.
+ * @returns {{minX: number, minY: number, width: number, height: number}} The bounds.
+ */
+function avatarLayerBounds(scaleValue, widthFactor, heightFactor, tilt) {
+  const cos = Math.cos(tilt);
+  const sin = Math.sin(tilt);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const corners = [[-42, -96], [42, -96], [-42, 8], [42, 8]];
+  for (const [cornerX, cornerY] of corners) {
+    const localX = cornerX * scaleValue * widthFactor;
+    const localY = cornerY * scaleValue * heightFactor;
+    const worldX = localX * cos - localY * sin;
+    const worldY = localX * sin + localY * cos;
+    minX = Math.min(minX, worldX);
+    minY = Math.min(minY, worldY);
+    maxX = Math.max(maxX, worldX);
+    maxY = Math.max(maxY, worldY);
+  }
+  return { minX: minX - 3, minY: minY - 3, width: maxX - minX + 6, height: maxY - minY + 6 };
+}
+
+/**
+ * Draw the avatar artwork with its feet at (x, y), at full opacity.
+ * The caller sets any global alpha; translucent calls draw to a layer first.
  * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
  * @param {number} x - The ground contact x, between the feet.
  * @param {number} y - The ground contact y.
- * @param {object} opts - Player, mode, facing, expression, scale, squash, tilt, alpha, time and blink options.
+ * @param {object} pose - The computed colours, widths, expression and pose.
  * @returns {void}
  */
-export function avatar(ctx, x, y, opts = {}) {
-  const player = opts.player;
-  if (!ctx || !player || typeof player.slot !== 'number') {
-    return;
-  }
-  const scaleValue = typeof opts.scale === 'number' && opts.scale > 0 ? opts.scale : 1;
-  const squash = Math.max(-1, Math.min(1, typeof opts.squash === 'number' ? opts.squash : 0));
-  const tilt = typeof opts.tilt === 'number' ? opts.tilt : 0;
-  const alphaValue = Math.max(0, Math.min(1, typeof opts.alpha === 'number' ? opts.alpha : 1));
-  const time = typeof opts.time === 'number' ? opts.time : 0;
-  const expression = typeof opts.expression === 'string' ? opts.expression : 'normal';
-  const facing = typeof opts.facing === 'number' ? opts.facing : null;
-
-  const baseColor = colorFor(player, opts.mode ?? 'ffa');
-  const bodyColor = expression === 'ko' ? mix(baseColor, palette.stone, 0.4) : baseColor;
-  const minimumWidth = 2 / scaleValue;
-  const bodyWidth = Math.max(5, minimumWidth);
-  const smallWidth = Math.max(3, minimumWidth);
-  const faceWidth = Math.max(3.5, minimumWidth);
-  const browWidth = Math.max(4, minimumWidth);
-  const spiralWidth = Math.max(2.2, minimumWidth);
-
-  const widthFactor = 1 + squash * 0.35;
-  const heightFactor = 1 - squash * 0.35;
-
-  const blinkPeriod = 3 + (((player.slot + 1) * 0.61803398875) % 1) * 2;
-  const blinkPhase = ((time + (player.slot + 1) * 0.83) % blinkPeriod + blinkPeriod) % blinkPeriod;
-  const canBlink = expression !== 'ko' && expression !== 'happy' && expression !== 'hurt';
-  const isBlinking = (opts.blink ?? true) && canBlink && blinkPhase < 0.12;
-
-  const pupilX = facing === null ? 0 : Math.cos(facing) * 4;
-  const pupilY = facing === null ? 0 : Math.sin(facing) * 4;
+function drawAvatarArt(ctx, x, y, pose) {
+  const {
+    player, bodyColor, bodyWidth, smallWidth, faceWidth, browWidth, spiralWidth,
+    widthFactor, heightFactor, scaleValue, tilt, expression, time, isBlinking,
+    pupilX, pupilY,
+  } = pose;
 
   ctx.save();
-  ctx.globalAlpha = alphaValue;
   ctx.translate(x, y);
   ctx.rotate(tilt);
   ctx.scale(scaleValue * widthFactor, scaleValue * heightFactor);
@@ -425,6 +487,94 @@ export function avatar(ctx, x, y, opts = {}) {
     ctx.stroke();
   }
 
+  ctx.restore();
+}
+
+/**
+ * Draw the shared player character with its feet at (x, y).
+ * At alpha below 1 the artwork is drawn to a cached offscreen layer first
+ * and composited with alpha, so overlapping parts (highlight, eyes, feet)
+ * do not show through each other. Alpha 1 keeps the direct fast path.
+ * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
+ * @param {number} x - The ground contact x, between the feet.
+ * @param {number} y - The ground contact y.
+ * @param {object} opts - Player, mode, facing, expression, scale, squash, tilt, alpha, time and blink options.
+ * @returns {void}
+ */
+export function avatar(ctx, x, y, opts = {}) {
+  const player = opts.player;
+  if (!ctx || !player || typeof player.slot !== 'number') {
+    return;
+  }
+  const scaleValue = typeof opts.scale === 'number' && opts.scale > 0 ? opts.scale : 1;
+  const squash = Math.max(-1, Math.min(1, typeof opts.squash === 'number' ? opts.squash : 0));
+  const tilt = typeof opts.tilt === 'number' ? opts.tilt : 0;
+  const alphaValue = Math.max(0, Math.min(1, typeof opts.alpha === 'number' ? opts.alpha : 1));
+  const time = typeof opts.time === 'number' ? opts.time : 0;
+  const expression = typeof opts.expression === 'string' ? opts.expression : 'normal';
+  const facing = typeof opts.facing === 'number' ? opts.facing : null;
+
+  const baseColor = colorFor(player, opts.mode ?? 'ffa');
+  const bodyColor = expression === 'ko' ? mix(baseColor, palette.stone, 0.4) : baseColor;
+  const minimumWidth = 2 / scaleValue;
+  const bodyWidth = Math.max(5, minimumWidth);
+  const smallWidth = Math.max(3, minimumWidth);
+  const faceWidth = Math.max(3.5, minimumWidth);
+  const browWidth = Math.max(4, minimumWidth);
+  const spiralWidth = Math.max(2.2, minimumWidth);
+
+  const widthFactor = 1 + squash * 0.35;
+  const heightFactor = 1 - squash * 0.35;
+
+  const blinkPeriod = 3 + (((player.slot + 1) * 0.61803398875) % 1) * 2;
+  const blinkPhase = ((time + (player.slot + 1) * 0.83) % blinkPeriod + blinkPeriod) % blinkPeriod;
+  const canBlink = expression !== 'ko' && expression !== 'happy' && expression !== 'hurt';
+  const isBlinking = (opts.blink ?? true) && canBlink && blinkPhase < 0.12;
+
+  const pupilX = facing === null ? 0 : Math.cos(facing) * 4;
+  const pupilY = facing === null ? 0 : Math.sin(facing) * 4;
+
+  const pose = {
+    player, bodyColor, bodyWidth, smallWidth, faceWidth, browWidth, spiralWidth,
+    widthFactor, heightFactor, scaleValue, tilt, expression, time, isBlinking,
+    pupilX, pupilY,
+  };
+
+  if (alphaValue <= 0) {
+    return;
+  }
+  if (alphaValue >= 1) {
+    ctx.save();
+    ctx.globalAlpha = 1;
+    drawAvatarArt(ctx, x, y, pose);
+    ctx.restore();
+    return;
+  }
+
+  const bounds = avatarLayerBounds(scaleValue, widthFactor, heightFactor, tilt);
+  const resolution = transformScaleOf(ctx);
+  const layerWidth = Math.max(1, Math.ceil(bounds.width * resolution));
+  const layerHeight = Math.max(1, Math.ceil(bounds.height * resolution));
+  const layer = alphaLayerFor(ctx, layerWidth, layerHeight);
+  if (layer && typeof ctx.drawImage === 'function' && typeof ctx.translate === 'function'
+    && typeof layer.ctx.translate === 'function' && typeof layer.ctx.scale === 'function') {
+    layer.ctx.save();
+    layer.ctx.translate(-bounds.minX * resolution, -bounds.minY * resolution);
+    layer.ctx.scale(resolution, resolution);
+    drawAvatarArt(layer.ctx, 0, 0, pose);
+    layer.ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = alphaValue;
+    ctx.translate(x, y);
+    ctx.drawImage(layer.canvas, bounds.minX, bounds.minY, bounds.width, bounds.height);
+    ctx.restore();
+    return;
+  }
+
+  // No layer available (for example a test double): keep the old behaviour.
+  ctx.save();
+  ctx.globalAlpha = alphaValue;
+  drawAvatarArt(ctx, x, y, pose);
   ctx.restore();
 }
 

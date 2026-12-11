@@ -128,12 +128,15 @@ function drawStrokes(r, view, ctx) {
   const mode = ctx.mode || 'ffa';
   const columns = 2;
   const rows = Math.ceil(players.length / columns);
+  // Compact panel: with 8 players it ends at y=172, and every hole outline
+  // cuts away its top-left corner (see holes/index.js), so the panel sits
+  // over the backdrop instead of covering the course.
   const panelX = 16;
   const panelY = 14;
-  const panelW = 372;
-  const headerH = 34;
-  const rowH = 37;
-  const panelH = headerH + rows * rowH + 14;
+  const panelW = 336;
+  const headerH = 28;
+  const rowH = 30;
+  const panelH = headerH + rows * rowH + 10;
 
   r.shape.roundRect(panelX + 4, panelY + 6, panelW, panelH, 16, {
     fill: paletteRef.ink, outline: null, width: 0, alpha: 0.3,
@@ -141,8 +144,8 @@ function drawStrokes(r, view, ctx) {
   r.shape.roundRect(panelX, panelY, panelW, panelH, 16, {
     fill: paletteRef.surface, outline: null, width: 0, alpha: 0.96,
   });
-  r.text('Strokes', panelX + 22, panelY + 26, {
-    size: 22, weight: 800, align: 'left', baseline: 'middle', color: paletteRef.textMuted,
+  r.text('Strokes', panelX + 20, panelY + 22, {
+    size: 20, weight: 800, align: 'left', baseline: 'middle', color: paletteRef.textMuted,
   });
 
   const colW = panelW / columns;
@@ -150,7 +153,7 @@ function drawStrokes(r, view, ctx) {
     const column = index % columns;
     const row = Math.floor(index / columns);
     const cellX = panelX + column * colW;
-    const centreY = panelY + headerH + row * rowH + rowH / 2 + 2;
+    const centreY = panelY + headerH + row * rowH + rowH / 2 + 1;
     const ball = ballOf(view, player.id);
     const strokes = ball ? ball.strokes : 0;
     const sunk = ball && ball.state === 'sunk';
@@ -158,20 +161,20 @@ function drawStrokes(r, view, ctx) {
     const isMe = ctx.myId === player.id;
 
     const symbol = SLOT_SYMBOLS[player.slot] || 'circle';
-    drawSymbol(r.ctx, symbol, cellX + 30, centreY, 19, colorFor(player, mode));
-    r.text(player.name, cellX + 48, centreY + 1, {
-      size: 22, weight: 800, align: 'left', baseline: 'middle',
-      color: isMe ? paletteRef.accent : paletteRef.text, maxWidth: 86,
+    drawSymbol(r.ctx, symbol, cellX + 26, centreY, 17, colorFor(player, mode));
+    r.text(player.name, cellX + 42, centreY + 1, {
+      size: 20, weight: 800, align: 'left', baseline: 'middle',
+      color: isMe ? paletteRef.accent : paletteRef.text, maxWidth: 70,
     });
     if (sunk) {
-      drawCheck(r, cellX + colW - 58, centreY);
-      r.text(`${strokes}`, cellX + colW - 18, centreY + 1, {
-        size: 26, font: 'display', weight: 700, align: 'center', baseline: 'middle',
+      drawCheck(r, cellX + colW - 52, centreY);
+      r.text(`${strokes}`, cellX + colW - 16, centreY + 1, {
+        size: 24, font: 'display', weight: 700, align: 'center', baseline: 'middle',
         color: paletteRef.success,
       });
     } else {
-      r.text(`${strokes}`, cellX + colW - 22, centreY + 1, {
-        size: 26, font: 'display', weight: 700, align: 'center', baseline: 'middle',
+      r.text(`${strokes}`, cellX + colW - 20, centreY + 1, {
+        size: 24, font: 'display', weight: 700, align: 'center', baseline: 'middle',
         color: capped ? paletteRef.danger : paletteRef.text,
       });
     }

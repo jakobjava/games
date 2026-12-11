@@ -1,7 +1,9 @@
 // Chaos Golf hole definitions.
 //
 // Data format (all coordinates are logical 1920x1080 pixels, and the top
-// 110 px are left free for the HUD, so outlines start at y >= 140):
+// 110 px are left free for the HUD, so outlines start at y >= 140. The
+// top-left corner is cut away (x < 380, y < 190) so the strokes panel for
+// 8 players, which ends at y=172, sits over the backdrop, not the course):
 //
 // {
 //   id, course: 'meadow' | 'desert' | 'glacier', name, par,
