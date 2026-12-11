@@ -4,7 +4,8 @@ import { createSimulation } from '../src/engine/sim.js';
 import { groundHeightAt } from '../src/engine/world3d.js';
 import blaster from '../games/blaster/game.js';
 import { damageForShot } from '../games/blaster/weapons.js';
-import { MAPS, getMapWorld } from '../games/blaster/maps/index.js';
+import { MAPS, getMapWorld, getMapNav } from '../games/blaster/maps/index.js';
+import { findPath } from '../src/engine/nav3d.js';
 
 const DT = 1 / 60;
 
@@ -167,6 +168,32 @@ test('maps have 12 spawns, 4 packs, jump pads and standable points', () => {
     for (const pack of map.healthPacks) {
       const ground = groundHeightAt(world, pack.x, pack.z, pack.y + 0.01);
       assert.ok(Math.abs(ground - pack.y) < 1e-6, `${map.id} pack ${pack.x},${pack.z}`);
+    }
+  }
+});
+
+test('maps have lane structure, ramps, theme props and bot paths', () => {
+  const expectedProps = {
+    rooftops: ['vent', 'ac', 'tank', 'railing'],
+    'toy-factory': ['conveyor', 'press', 'crate', 'pipeRack', 'toyBlock', 'pipeRun', 'gear'],
+    'frost-yard': ['fountain', 'snowdrift', 'hedgeCap', 'iceWall', 'pine', 'pond'],
+  };
+  for (const map of MAPS) {
+    assert.ok(map.blocks.length >= 36, `${map.id} block count ${map.blocks.length}`);
+    assert.ok(map.blocks.filter((block) => block.ramp).length >= 5, `${map.id} ramps`);
+    const kinds = new Set((map.props || []).map((prop) => prop.kind));
+    for (const kind of expectedProps[map.id]) {
+      assert.ok(kinds.has(kind), `${map.id} missing prop kind ${kind}`);
+    }
+    // Bots navigate by the graph: every spawn must reach every health
+    // pack and the first spawn, or packs and spawns sit off the lanes.
+    const graph = getMapNav(map);
+    assert.ok(graph.nodes.length >= 300, `${map.id} nav nodes ${graph.nodes.length}`);
+    for (const spawn of map.spawns) {
+      assert.ok(findPath(graph, spawn, map.spawns[0]), `${map.id} spawn path ${spawn.x},${spawn.z}`);
+      for (const pack of map.healthPacks) {
+        assert.ok(findPath(graph, spawn, pack), `${map.id} pack path ${spawn.x},${spawn.z} -> ${pack.x},${pack.z}`);
+      }
     }
   }
 });
