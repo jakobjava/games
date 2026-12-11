@@ -362,6 +362,30 @@ export const games = [
     load: () => import('./marble/game.js'),
   },
   {
+    id: 'thruster',
+    title: 'Thruster Rush',
+    tagline: 'Tap to thrust through the asteroid field. Do not fall off the left edge.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 1,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 150,
+    kind: 'simple',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [],
+    load: () => import('./thruster/game.js'),
+    thumb: () => import('./thruster/thumb.js'),
+  },
+  {
     id: 'football',
     title: 'Bean Football',
     tagline: 'Dribble, pass and bend shots into the corner.',
@@ -407,7 +431,6 @@ export const games = [
     ],
     load: () => import('./football/game.js'),
     thumb: () => import('./football/thumb.js'),
-    hidden: true,
   },
   {
     id: 'beat',
