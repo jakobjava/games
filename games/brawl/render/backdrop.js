@@ -75,7 +75,7 @@ export function drawBackdrop(r, time) {
   r.shape.rect(0, 0, WIDTH, HEIGHT, { fill: palette.void, outline: null, width: 0 });
 
   ctx.save();
-  ctx.fillStyle = alpha(palette.text, 0.4);
+  ctx.fillStyle = alpha(palette.text, 0.28);
   for (const star of BACKDROP.stars) {
     ctx.beginPath();
     ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
@@ -94,7 +94,7 @@ export function drawBackdrop(r, time) {
   }
 
   ctx.save();
-  ctx.fillStyle = alpha(palette.stone, 0.15);
+  ctx.fillStyle = alpha(palette.stone, 0.09);
   for (const cloud of BACKDROP.clouds) {
     const x = wrapX(cloud.x + time * cloud.speed, -280, WIDTH + 280);
     for (const puff of cloud.puffs) {
