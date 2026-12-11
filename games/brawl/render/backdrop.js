@@ -8,6 +8,20 @@ const WIDTH = 1920;
 const HEIGHT = 1080;
 
 /**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: WIDTH, h: HEIGHT };
+}
+
+/**
  * Build the slow cloud blobs and the faint stars in the void.
  * @returns {{clouds: Array<object>, stars: Array<object>}} The backdrop.
  */
@@ -72,7 +86,8 @@ function wrapX(value, min, max) {
  */
 export function drawBackdrop(r, time) {
   const ctx = r.ctx;
-  r.shape.rect(0, 0, WIDTH, HEIGHT, { fill: palette.void, outline: null, width: 0 });
+  const rect = visibleRect(r);
+  r.shape.rect(rect.x, rect.y, rect.w, rect.h, { fill: palette.void, outline: null, width: 0 });
 
   ctx.save();
   ctx.fillStyle = alpha(palette.text, 0.28);
@@ -96,7 +111,7 @@ export function drawBackdrop(r, time) {
   ctx.save();
   ctx.fillStyle = alpha(palette.stone, 0.09);
   for (const cloud of BACKDROP.clouds) {
-    const x = wrapX(cloud.x + time * cloud.speed, -280, WIDTH + 280);
+    const x = wrapX(cloud.x + time * cloud.speed, rect.x - 280, rect.x + rect.w + 280);
     for (const puff of cloud.puffs) {
       ctx.beginPath();
       ctx.ellipse(x + puff.x, cloud.y + puff.y, puff.rx, puff.ry, 0, 0, Math.PI * 2);

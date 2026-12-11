@@ -7,6 +7,20 @@ const FEED_LIFE_SECONDS = 4;
 const FEED_FADE_START_SECONDS = 3;
 
 /**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: (r && r.width) || 1920, h: (r && r.height) || 1080 };
+}
+
+/**
  * Format a time-left value for the HUD timer: m:ss at a minute or more,
  * plain seconds below that.
  * @param {number} seconds - Seconds left.
@@ -74,13 +88,14 @@ function drawScoreboard(r, view, players, mode, myId) {
   }));
   entries.sort((a, b) => (b.score - a.score) || (a.index - b.index));
 
+  const rect = visibleRect(r);
   const panelWidth = 740;
-  const panelX = (r.width - panelWidth) / 2;
+  const panelX = rect.x + rect.w / 2 - panelWidth / 2;
   const headerHeight = 58;
   const rowHeight = 54;
   const paddingY = 28;
   const panelHeight = paddingY * 2 + headerHeight + entries.length * rowHeight;
-  const panelY = Math.max(24, (r.height - panelHeight) / 2);
+  const panelY = Math.max(rect.y + 24, rect.y + rect.h / 2 - panelHeight / 2);
   const padX = 32;
 
   r.shape.roundRect(panelX, panelY, panelWidth, panelHeight, 16, {
@@ -200,8 +215,10 @@ export function createHud(options = {}) {
       || Boolean(opts.game && opts.game.ownTimer === true)
       || Boolean(opts.ctx && opts.ctx.ownTimer === true);
 
+    const rect = visibleRect(r);
+
     if (!ownTimer && view && typeof view.timeLeft === 'number' && Number.isFinite(view.timeLeft)) {
-      r.text(formatTimeLeft(view.timeLeft), r.width / 2, 26, {
+      r.text(formatTimeLeft(view.timeLeft), rect.x + rect.w / 2, rect.y + 26, {
         font: 'display',
         size: 56,
         weight: 700,
@@ -221,7 +238,7 @@ export function createHud(options = {}) {
       if (fade <= 0) {
         return;
       }
-      r.text(line.text, r.width - 28, 34 + index * 38, {
+      r.text(line.text, rect.x + rect.w - 28, rect.y + 34 + index * 38, {
         size: 24,
         weight: 700,
         align: 'right',

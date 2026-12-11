@@ -9,9 +9,22 @@ import { surfaceColor, themeForTrack } from './track.js';
 
 const PANEL_W = 336;
 const PANEL_H = 210;
-const PANEL_X = 1920 - 336 - 24;
 const PANEL_Y = 198;
 const PANEL_PAD = 18;
+
+/**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: 1920, h: 1080 };
+}
 
 /**
  * Participant info for a kart id, with a slot 0 fallback.
@@ -38,10 +51,13 @@ export function drawMinimap(r, view, ctx, track, extras, now) {
   if (!r || !view || !track || !extras) return;
   const draw = () => {
     const theme = themeForTrack(track);
-    r.shape.roundRect(PANEL_X + 4, PANEL_Y + 6, PANEL_W, PANEL_H, 16, {
+    const rect = visibleRect(r);
+    const panelX = rect.x + rect.w - PANEL_W - 24;
+    const panelY = rect.y + PANEL_Y;
+    r.shape.roundRect(panelX + 4, panelY + 6, PANEL_W, PANEL_H, 16, {
       fill: palette.ink, outline: null, width: 0, alpha: 0.3,
     });
-    r.shape.roundRect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, 16, {
+    r.shape.roundRect(panelX, panelY, PANEL_W, PANEL_H, 16, {
       fill: alpha(palette.surface, 0.94), outline: null, width: 0,
     });
 
@@ -50,8 +66,8 @@ export function drawMinimap(r, view, ctx, track, extras, now) {
     const scale = Math.min(innerW / track.bounds.width, innerH / track.bounds.height);
     const mapW = track.bounds.width * scale;
     const mapH = track.bounds.height * scale;
-    const mapX = PANEL_X + PANEL_PAD + (innerW - mapW) / 2;
-    const mapY = PANEL_Y + PANEL_PAD + (innerH - mapH) / 2;
+    const mapX = panelX + PANEL_PAD + (innerW - mapW) / 2;
+    const mapY = panelY + PANEL_PAD + (innerH - mapH) / 2;
     const toMapX = (x) => mapX + (x - track.bounds.minX) * scale;
     const toMapY = (y) => mapY + (y - track.bounds.minY) * scale;
 

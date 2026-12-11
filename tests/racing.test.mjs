@@ -10,6 +10,8 @@ import {
 } from '../games/racing/track.js';
 import { collideWalls, surfaceAt } from '../games/racing/track-query.js';
 import { getTrack, tracks } from '../games/racing/tracks/index.js';
+import { getLinePack } from '../games/racing/bot-line.js';
+import { getSpeedProfile } from '../games/racing/bot-plan.js';
 
 const DT = 1 / 60;
 
@@ -430,7 +432,7 @@ test('predictSelf matches step movement for the same inputs', () => {
 });
 
 test('tracks are long loops with gates outside shortcut spans', () => {
-  assert.equal(tracks.length, 3);
+  assert.equal(tracks.length, 6);
   for (const track of tracks) {
     assert.ok(track.length > 6000, `${track.id} length ${track.length}`);
     assert.ok(track.checkpoints.length >= 8, `${track.id} needs gates`);
@@ -460,6 +462,90 @@ test('view stays compact with 8 karts and carries live positions', () => {
   for (const kart of view.karts) {
     for (const field of ['id', 'x', 'y', 'vx', 'vy', 'a', 'drift', 'd', 'b', 'h', 'surf', 'lap', 'cp', 'pos', 'prog', 'fin']) {
       assert.ok(field in kart, `missing ${field}`);
+    }
+  }
+});
+
+test('new tracks are much longer than the warm-up tracks', () => {
+  const warmup = getTrack('meadow-loop').length;
+  for (const id of ['magma-canyon', 'city-night', 'frozen-summit']) {
+    const track = getTrack(id);
+    assert.ok(track.length > warmup * 1.4, `${id} length ${track.length} vs ${warmup}`);
+    assert.ok(track.checkpoints.length >= 10, `${id} needs gates`);
+    assert.ok(track.pads.length >= 3, `${id} needs boost pads`);
+    assert.ok(track.shortcuts.length >= 1, `${id} needs a shortcut`);
+  }
+});
+
+/**
+ * Run one bot solo until it finishes or the tick cap hits.
+ * @param {string} trackId - The track to race.
+ * @param {string} difficulty - Bot difficulty, including 'perfect'.
+ * @param {number} laps - Laps to race.
+ * @returns {{kart: object, boostEvents: Array<object>}} Final kart and boosts.
+ */
+function runSoloBot(trackId, difficulty, laps) {
+  const sim = createSimulation(racing, {
+    players: [{
+      id: 'p1', name: 'Bot', slot: 0, team: null, isBot: true, difficulty,
+    }],
+    teams: [],
+    mode: 'ffa',
+    seed: 42,
+    settings: { track: trackId, laps },
+  });
+  const boostEvents = [];
+  while (!sim.isOver() && sim.tick < 60 * 240) {
+    sim.step({});
+    for (const event of sim.drainEvents()) {
+      if (event.type === 'boost') boostEvents.push(event.data);
+    }
+  }
+  return { kart: sim.state.karts[0], boostEvents };
+}
+
+test('perfect bot completes a lap on every new track', () => {
+  for (const id of ['magma-canyon', 'city-night', 'frozen-summit']) {
+    const { kart } = runSoloBot(id, 'perfect', 1);
+    assert.equal(kart.finished, true, `${id}: perfect bot did not finish`);
+    assert.ok(kart.bestLapTime > 15, `${id}: lap suspiciously fast ${kart.bestLapTime}`);
+    assert.ok(kart.bestLapTime < 45, `${id}: lap suspiciously slow ${kart.bestLapTime}`);
+  }
+});
+
+test('difficulty ordering on meadow-loop: easy slowest, hard near perfect', () => {
+  const times = {};
+  for (const difficulty of ['easy', 'normal', 'hard', 'perfect']) {
+    const { kart } = runSoloBot('meadow-loop', difficulty, 2);
+    assert.equal(kart.finished, true, `${difficulty} did not finish`);
+    times[difficulty] = kart.bestLapTime;
+  }
+  assert.ok(times.easy > times.normal, `easy ${times.easy} vs normal ${times.normal}`);
+  assert.ok(times.normal > times.hard, `normal ${times.normal} vs hard ${times.hard}`);
+  assert.ok(times.hard < times.perfect * 1.06, `hard ${times.hard} vs perfect ${times.perfect}`);
+  assert.ok(times.easy > times.perfect * 1.12, `easy should be beatable: ${times.easy} vs ${times.perfect}`);
+});
+
+test('perfect bot earns level 2 or 3 drift boosts on meadow-loop', () => {
+  const { boostEvents } = runSoloBot('meadow-loop', 'perfect', 2);
+  const driftBoosts = boostEvents.filter((data) => !data.padId && data.level >= 2);
+  assert.ok(driftBoosts.length >= 1, `expected a big drift boost, got ${JSON.stringify(boostEvents)}`);
+});
+
+test('racing line stays on the road and profiles stay in range', () => {
+  for (const track of tracks) {
+    const pack = getLinePack(track);
+    track.samples.forEach((sample, index) => {
+      assert.ok(
+        Math.abs(pack.offsets[index]) <= sample.w * 0.75 + 1,
+        `${track.id} offset ${pack.offsets[index]} at sample ${index}`,
+      );
+    });
+    const profile = getSpeedProfile(track, pack, 'test-hard', {
+      cornerScale: 1.75, topSpeed: 650, brakeDecel: 1100, accel: 640,
+    });
+    for (const speed of profile) {
+      assert.ok(speed >= 119 && speed <= 651, `${track.id} profile speed ${speed}`);
     }
   }
 });

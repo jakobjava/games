@@ -180,6 +180,18 @@ export const games = [
           {
             value: 'ice-rink',
             label: 'Ice Rink'
+          },
+          {
+            value: 'magma-canyon',
+            label: 'Magma Canyon'
+          },
+          {
+            value: 'city-night',
+            label: 'City Night GP'
+          },
+          {
+            value: 'frozen-summit',
+            label: 'Frozen Summit'
           }
         ]
       },
@@ -226,6 +238,46 @@ export const games = [
     dimension: '2d',
     settings: [],
     load: () => import('./tower/game.js'),
+  },
+  {
+    id: 'fuse',
+    title: 'Hot Fuse',
+    tagline: 'Pass the bomb before the fuse runs out.',
+    modes: [
+      'ffa'
+    ],
+    players: {
+      min: 2,
+      max: 8
+    },
+    roundSeconds: 120,
+    kind: 'simple',
+    dimension: '2d',
+    settings: [],
+    load: () => import('./fuse/game.js'),
+  },
+  {
+    id: 'tanks',
+    title: 'Ricochet Tanks',
+    tagline: 'Bounce shells around a maze and do not shoot yourself.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 2,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 180,
+    kind: 'skill',
+    dimension: '2d',
+    ownTimer: true,
+    settings: [],
+    load: () => import('./tanks/game.js'),
   },
   {
     id: 'marble',

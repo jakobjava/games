@@ -5,7 +5,7 @@
 
 import { createRng } from '../../../src/engine/rng.js';
 import { palette, shade, tint, mix } from '../../../src/gfx/palette.js';
-import { nearestOnTrack } from '../track.js';
+import { nearestOnTrack, sampleAtDistance } from '../track.js';
 
 const CURB_WIDTH = 36;
 const extrasCache = new Map();
@@ -82,6 +82,56 @@ export function themeForTrack(track) {
       wallDark: shade(palette.stone, 0.28),
       wallLight: tint(palette.ice, 0.4),
       curbA: palette.water,
+      curbB: palette.text,
+    };
+  }
+  if (track.theme === 'canyon') {
+    const rock = mix(palette.sand, palette.lava, 0.22);
+    const basalt = mix(palette.stone, palette.night, 0.35);
+    const asphalt = shade(palette.stone, 0.22);
+    return {
+      ground: rock,
+      groundLight: tint(rock, 0.1),
+      groundDark: shade(rock, 0.12),
+      outside: basalt,
+      outsideDark: shade(basalt, 0.18),
+      outsideLight: tint(basalt, 0.12),
+      road: asphalt,
+      roadDark: shade(palette.stone, 0.34),
+      roadLight: tint(asphalt, 0.18),
+      center: tint(palette.sand, 0.1),
+      centerAlpha: 0.55,
+      edgeLine: palette.lava,
+      edgeAlpha: 0.7,
+      wall: mix(palette.stone, palette.sand, 0.25),
+      wallDark: shade(palette.stone, 0.3),
+      wallLight: tint(palette.stone, 0.24),
+      curbA: palette.lava,
+      curbB: palette.text,
+    };
+  }
+  if (track.theme === 'city') {
+    const blocks = mix(palette.night, palette.surface, 0.5);
+    const pavement = shade(palette.surface2, 0.18);
+    const asphalt = shade(palette.stone, 0.3);
+    return {
+      ground: pavement,
+      groundLight: tint(pavement, 0.12),
+      groundDark: shade(pavement, 0.16),
+      outside: blocks,
+      outsideDark: shade(blocks, 0.2),
+      outsideLight: tint(blocks, 0.14),
+      road: asphalt,
+      roadDark: shade(palette.stone, 0.42),
+      roadLight: tint(asphalt, 0.2),
+      center: palette.accent,
+      centerAlpha: 0.5,
+      edgeLine: palette.text,
+      edgeAlpha: 0.5,
+      wall: palette.stone,
+      wallDark: shade(palette.stone, 0.3),
+      wallLight: tint(palette.stone, 0.3),
+      curbA: palette.accent,
       curbB: palette.text,
     };
   }
@@ -192,6 +242,31 @@ function makePatches(track, suffix, count) {
 }
 
 /**
+ * Raised road segments (bridges, flyovers, crests) as point ribbons,
+ * sampled from the centerline around each declared fraction.
+ * @param {object} track - The runtime track.
+ * @returns {Array<object>} Segment point lists with edge offsets.
+ */
+function elevatedSegmentsFor(track) {
+  return (track.elevated || []).map((section) => {
+    const center = section.at * track.length;
+    const span = section.span || 950;
+    const steps = 14;
+    const points = [];
+    for (let step = 0; step <= steps; step += 1) {
+      const dist = center - span / 2 + (span * step) / steps;
+      const at = sampleAtDistance(track, dist);
+      points.push({ x: at.x, y: at.y, nx: at.nx, ny: at.ny, w: at.w });
+    }
+    return {
+      points,
+      midX: points[Math.floor(steps / 2)].x,
+      midY: points[Math.floor(steps / 2)].y,
+    };
+  });
+}
+
+/**
  * Precomputed ribbon and pad data for a track, built once and reused.
  * @param {object} track - The runtime track.
  * @returns {object} The extras for the renderer.
@@ -275,9 +350,10 @@ export function getTrackExtras(track) {
       const nearest = nearestOnTrack(track, jump.x, jump.y);
       return { ...jump, angle: Math.atan2(nearest.ty, nearest.tx) };
     }),
+    elevatedSegments: elevatedSegmentsFor(track),
   };
   extrasCache.set(track.id, extras);
-  while (extrasCache.size > 3) {
+  while (extrasCache.size > 8) {
     extrasCache.delete(extrasCache.keys().next().value);
   }
   return extras;
@@ -293,11 +369,15 @@ export function getTrackExtras(track) {
  */
 export function cameraViewRect(r, track, margin) {
   if (r && r.camera && typeof r.camera.x === 'number' && typeof r.camera.y === 'number') {
+    // The camera shows the renderer's whole view, so wider or taller
+    // windows cull (and paint) more of the world.
+    const viewW = r.view && Number.isFinite(r.view.w) ? r.view.w : 1920;
+    const viewH = r.view && Number.isFinite(r.view.h) ? r.view.h : 1080;
     return {
       x: r.camera.x - margin,
       y: r.camera.y - margin,
-      w: 1920 + margin * 2,
-      h: 1080 + margin * 2,
+      w: viewW + margin * 2,
+      h: viewH + margin * 2,
     };
   }
   return { x: -margin, y: -margin, w: track.bounds.width + margin * 2, h: track.bounds.height + margin * 2 };

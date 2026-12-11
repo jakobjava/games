@@ -6,6 +6,9 @@ import blaster from '../games/blaster/game.js';
 import { damageForShot } from '../games/blaster/weapons.js';
 import { MAPS, getMapWorld, getMapNav } from '../games/blaster/maps/index.js';
 import { findPath } from '../src/engine/nav3d.js';
+import { palette } from '../src/gfx/palette.js';
+import { handleBlasterEvent } from '../games/blaster/render/events.js';
+import { processGameEvents } from '../src/scenes/match-helpers.js';
 
 const DT = 1 / 60;
 
@@ -548,6 +551,162 @@ test('predictSelf follows step movement for the same inputs', () => {
       assert.ok(Math.abs(clone.z - player.pos.z) < 0.3, `z ${clone.z} vs ${player.pos.z}`);
     }
   }
+});
+
+/**
+ * Build a fake 3D rig that records effect calls, for event handler tests.
+ * @returns {object} The rig plus the recorded calls and avatar record.
+ */
+function fakeRig() {
+  const calls = { tracers: [], bursts: 0, rings: 0, triggers: [], swaps: 0 };
+  const record = { hurtUntil: -1, recoil: 0 };
+  const rig = {
+    time: 10,
+    shake: 0,
+    camX: 0,
+    camZ: 0,
+    localX: 0,
+    localZ: 0,
+    localYaw: 0,
+    hasLocalPose: true,
+    hasMuzzle: true,
+    muzzleVector: { x: 1, y: 2, z: 3 },
+    lastPlayers: new Map([
+      ['p1', { id: 'p1', x: 0, y: 0, z: 0, yawAngle: 0, alive: true }],
+      ['p2', { id: 'p2', x: 5, y: 0, z: -5, yawAngle: 0, alive: true }],
+    ]),
+    avatars: new Map([['p2', record]]),
+    effects: {
+      spawnTracer(from, to) {
+        calls.tracers.push({ from, to });
+      },
+      spawnBurst() {
+        calls.bursts += 1;
+      },
+      spawnRing() {
+        calls.rings += 1;
+      },
+    },
+    viewmodel: {
+      trigger(weapon) {
+        calls.triggers.push(weapon);
+      },
+      triggerSwap() {
+        calls.swaps += 1;
+      },
+    },
+  };
+  return { rig, calls, record };
+}
+
+test('shot events spawn tracers and kick the shooter blaster (freeze regression)', () => {
+  const { rig, calls, record } = fakeRig();
+  const hudState = { hitmarkT: 0, hitmarkHead: false, damageT: 0, damageAngle: 0, hurtT: 0 };
+  const r = { palette };
+  const ctx = {
+    myId: 'p1',
+    mode: 'ffa',
+    players: [
+      { id: 'p1', slot: 0, team: null },
+      { id: 'p2', slot: 1, team: null },
+    ],
+  };
+  // Another player shooting: tracer from their pose, avatar recoil kick.
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'shot',
+    data: {
+      playerId: 'p2', weapon: 'zapper', from: { x: 5, y: 1, z: -5 }, to: { x: 0, y: 1, z: 0 },
+    },
+  }, ctx);
+  assert.equal(calls.tracers.length, 1);
+  assert.ok(record.recoil > 0, 'shooter avatar blaster kicked');
+  assert.deepEqual(calls.triggers, []);
+  // The local player shooting: tracer starts at the viewmodel muzzle and
+  // the viewmodel recoils.
+  handleBlasterEvent(rig, hudState, r, {
+    type: 'shot',
+    data: {
+      playerId: 'p1', weapon: 'boomer', from: { x: 0, y: 1, z: 0 }, to: { x: 0, y: 1, z: -9 },
+    },
+  }, ctx);
+  assert.equal(calls.tracers.length, 2);
+  assert.deepEqual(calls.tracers[1].from, { x: 1, y: 2, z: 3 });
+  assert.deepEqual(calls.triggers, ['boomer']);
+});
+
+test('every blaster event type is handled with and without a rig', () => {
+  const { rig, calls, record } = fakeRig();
+  const hudState = { hitmarkT: 0, hitmarkHead: false, damageT: 0, damageAngle: 0, hurtT: 0 };
+  const r = { palette };
+  const ctx = {
+    myId: 'p1',
+    mode: 'ffa',
+    players: [
+      { id: 'p1', slot: 0, team: null },
+      { id: 'p2', slot: 1, team: null },
+    ],
+  };
+  const events = [
+    { type: 'hit', data: { playerId: 'p2', byId: 'p1', damage: 12, x: 5, y: 1, z: -5 } },
+    { type: 'headshot', data: { playerId: 'p1', byId: 'p2', damage: 18, x: 0, y: 1, z: 0 } },
+    { type: 'ko', data: { playerId: 'p2', byId: 'p1', weapon: 'zapper', x: 5, y: 0, z: -5 } },
+    { type: 'pickup', data: { playerId: 'p1', x: 1, y: 0, z: 1 } },
+    { type: 'respawn', data: { playerId: 'p1', x: 0, y: 0, z: 0 } },
+    { type: 'reload', data: { playerId: 'p1', weapon: 'zapper', done: true } },
+    { type: 'swap', data: { playerId: 'p1', weapon: 'boomer' } },
+    { type: 'throwPad', data: { playerId: 'p1', x: 0, y: 1, z: 0 } },
+    { type: 'padLaunch', data: { playerId: 'p1', x: 0, y: 0, z: 0, yaw: 0 } },
+  ];
+  for (const event of events) {
+    handleBlasterEvent(rig, hudState, r, event, ctx);
+    handleBlasterEvent(null, hudState, r, event, ctx);
+  }
+  assert.ok(hudState.hitmarkT > 0, 'my hit shows a hitmarker');
+  assert.ok(hudState.damageT > 0, 'damage I take is recorded');
+  assert.ok(record.hurtUntil > rig.time, 'victim avatar flashes hurt');
+  assert.ok(calls.bursts > 0 && calls.rings > 0, 'bursts and rings spawned');
+  assert.equal(calls.swaps, 1, 'my swap animates the viewmodel');
+});
+
+test('a throwing onEvent handler cannot break the match loop', () => {
+  const session = {
+    game: {
+      onEvent(renderer, event) {
+        if (event.type === 'shot') {
+          throw new Error('boom');
+        }
+      },
+    },
+    simulation: { time: 0, tick: 0 },
+    participants: [],
+    teams: [],
+    mode: 'ffa',
+    myId: 'p1',
+    isParticipant: false,
+    currentInput: null,
+    lastFrameSeconds: 0,
+    hud: {
+      lines: [],
+      push(text) {
+        this.lines.push(text);
+      },
+    },
+  };
+  const originalWarn = console.warn;
+  let warnings = 0;
+  console.warn = () => {
+    warnings += 1;
+  };
+  try {
+    processGameEvents(session, {}, [
+      { type: 'shot', data: {} },
+      { type: 'feed', data: { text: 'Hello.' } },
+    ]);
+  } finally {
+    console.warn = originalWarn;
+  }
+  assert.equal(warnings, 1);
+  assert.deepEqual(session.hud.lines, ['Hello.']);
 });
 
 test('the view for 8 players stays inside the size budget', () => {

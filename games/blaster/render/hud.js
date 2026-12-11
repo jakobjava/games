@@ -11,6 +11,20 @@ const CROSSHAIRS = {
 };
 
 /**
+ * The visible logical rectangle (`r.view`), falling back to the safe area
+ * for renderer fakes that have no view.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {{x: number, y: number, w: number, h: number}} The visible rectangle.
+ */
+function visibleRect(r) {
+  if (r && r.view && Number.isFinite(r.view.x) && Number.isFinite(r.view.y)
+    && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)) {
+    return r.view;
+  }
+  return { x: 0, y: 0, w: (r && r.width) || 1920, h: (r && r.height) || 1080 };
+}
+
+/**
  * Create the HUD effect state carried between frames.
  * @returns {object} The HUD state.
  */
@@ -56,8 +70,9 @@ function drawBar(r, x, y, w, h, frac, fillColor) {
  * @returns {void}
  */
 function drawHealthPanel(r, me) {
-  const x = 32;
-  const y = r.height - 116;
+  const rect = visibleRect(r);
+  const x = rect.x + 32;
+  const y = rect.y + rect.h - 116;
   const w = 368;
   const h = 100;
   r.shape.roundRect(x, y, w, h, 16, {
@@ -112,8 +127,9 @@ function drawHealthPanel(r, me) {
  * @returns {void}
  */
 function drawWeaponPanel(r, me) {
-  const x = r.width - 400;
-  const y = r.height - 116;
+  const rect = visibleRect(r);
+  const x = rect.x + rect.w - 400;
+  const y = rect.y + rect.h - 116;
   const w = 368;
   const h = 100;
   r.shape.roundRect(x, y, w, h, 16, {
@@ -191,8 +207,9 @@ function drawWeaponPanel(r, me) {
  * @returns {void}
  */
 function drawCrosshair(r, me, state) {
-  const cx = r.width / 2;
-  const cy = r.height / 2;
+  const rect = visibleRect(r);
+  const cx = rect.x + rect.w / 2;
+  const cy = rect.y + rect.h / 2;
   const spec = CROSSHAIRS[me.weapon] || CROSSHAIRS.zapper;
   const zoomScale = me.zoom ? 0.6 : 1;
   let gap = spec.gap * zoomScale;
@@ -250,15 +267,16 @@ function drawCrosshair(r, me, state) {
  * @returns {void}
  */
 function drawDamageFeedback(r, state) {
+  const rect = visibleRect(r);
   if (state.hurtT > 0) {
     const fade = clamp(state.hurtT / 0.55, 0, 1);
-    r.shape.roundRect(8, 8, r.width - 16, r.height - 16, 26, {
+    r.shape.roundRect(rect.x + 8, rect.y + 8, rect.w - 16, rect.h - 16, 26, {
       fill: null,
       outline: r.palette.danger,
       width: 12,
       alpha: fade * 0.55,
     });
-    r.shape.roundRect(30, 30, r.width - 60, r.height - 60, 22, {
+    r.shape.roundRect(rect.x + 30, rect.y + 30, rect.w - 60, rect.h - 60, 22, {
       fill: null,
       outline: r.palette.danger,
       width: 26,
@@ -269,11 +287,11 @@ function drawDamageFeedback(r, state) {
     return;
   }
   const fade = clamp(state.damageT / 0.9, 0, 1);
-  const cx = r.width / 2;
-  const cy = r.height / 2;
+  const cx = rect.x + rect.w / 2;
+  const cy = rect.y + rect.h / 2;
   const angle = state.damageAngle;
-  const edgeX = cx + Math.sin(angle) * (r.width / 2 - 46);
-  const edgeY = cy - Math.cos(angle) * (r.height / 2 - 46);
+  const edgeX = cx + Math.sin(angle) * (rect.w / 2 - 46);
+  const edgeY = cy - Math.cos(angle) * (rect.h / 2 - 46);
   const inwardX = -Math.sin(angle);
   const inwardY = Math.cos(angle);
   const perpX = Math.cos(angle);
@@ -324,7 +342,8 @@ export function drawHud(r, view, ctx, state, dt) {
   drawCrosshair(r, me, state);
   drawDamageFeedback(r, state);
   if (me.prot) {
-    r.text('Shielded', r.width / 2, r.height / 2 + 76, {
+    const rect = visibleRect(r);
+    r.text('Shielded', rect.x + rect.w / 2, rect.y + rect.h / 2 + 76, {
       size: 24,
       weight: 800,
       align: 'center',
