@@ -64,13 +64,18 @@ Reach the finish arch before everyone else:
 
 ## Courses
 
-Four ribbon courses, each roughly 430-530 m long, dropping 78-82 m with
-at least three steep plunges apiece (20 m windows falling 5.5 m or more),
-seven checkpoint sections and a 55-85 second run for a good player:
+Four ribbon courses, each roughly 530-610 m long, dropping 83-95 m, wound
+down a mountain/tower in switchbacks: 5-7 banked 150-degree hairpins and
+a spiral or funnel finale per course, at least three jump gaps into the
+void and a beam split route (safe long way versus risky shortcut) each,
+seven checkpoint sections, difficulty rising to a hard final third, and
+a 55-95 second run for a good player:
 
-- Candy Cliffs (candy swirls): wide and friendly. Gentle banked curves,
-  small hops, a half-pipe, a slow disc and spinner, a bumper slalom, an
-  ice patch, a seesaw bridge and ferry, then a narrow spiral finale.
+- Candy Cliffs (candy stripes): wide and friendly first, tight and hard
+  last. Plunge, S-bend, bumper boost run, half-pipe and seesaw, then
+  hairpin traverses with a disc, a spinner/ice split route with a beam
+  shortcut, a conveyor ferry traverse, and a tight hairpin, jump-pad
+  leap and spiral finale.
 - Clockwork Tower (metal plates): spinners guard the lanes, gear discs
   turn under you, a piston ferry crosses the gap, a beam interlude
   leads to a fast spinner, and the finish spirals down a guarded tower

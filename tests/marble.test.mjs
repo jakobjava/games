@@ -11,7 +11,7 @@ import { RADIUS, moveMarble, applyMarbleInput } from '../games/marble/movement.j
 import { querySupport, nearestTrackPoint, profileHeight } from '../games/marble/track.js';
 import { platformSupport, moverCenterAt } from '../games/marble/elements.js';
 import { respawnPoint } from '../games/marble/race.js';
-import { createChaseState, chasePose } from '../games/marble/render/camera.js';
+import { createChaseState, chasePose, screenFadeFactor } from '../games/marble/render/camera.js';
 
 const DT = 1 / 60;
 
@@ -195,7 +195,23 @@ test('four downhill courses mix curves, gaps, props, platforms and shortcuts', (
       finalTurn += Math.abs(Math.atan2(a.hx * b.hz - a.hz * b.hx, a.hx * b.hx + a.hz * b.hz));
     }
     assert.ok(finalTurn > 1.6, `${course.id} final turn ${finalTurn}`);
-    assert.ok(course.gaps.length >= 2, `${course.id} gaps`);
+    assert.ok(course.gaps.length >= 4, `${course.id} gaps ${course.gaps.length}`);
+    // At least three real jump gaps (hop-sized, not platform-covered spans).
+    const jumpGaps = course.gaps.filter((gap) => gap.len >= 2.5 && gap.len <= 6.5);
+    assert.ok(jumpGaps.length >= 3, `${course.id} jump gaps ${jumpGaps.length}`);
+    // At least four sharp hairpins (heading flips ~150 degrees within 24 m).
+    let hairpins = 0;
+    let lastHairpin = -99;
+    for (let i = 0; i + 12 < course.samples.length; i += 1) {
+      const a = course.samples[i];
+      const b = course.samples[i + 12];
+      const turn = Math.abs(Math.atan2(a.hx * b.hz - a.hz * b.hx, a.hx * b.hx + a.hz * b.hz));
+      if (turn > 2.2 && i - lastHairpin > 16) {
+        hairpins += 1;
+        lastHairpin = i;
+      }
+    }
+    assert.ok(hairpins >= 4, `${course.id} hairpins ${hairpins}`);
     assert.ok(course.discs.length >= 1, `${course.id} discs`);
     assert.ok(course.seesaws.length >= 1, `${course.id} seesaws`);
     assert.ok(course.altTracks.length >= 1, `${course.id} shortcuts`);
@@ -720,6 +736,19 @@ test('the chase camera is smooth and frame-rate independent at 60 and 144 Hz', (
     assert.ok(pose.yaw >= -0.01 && pose.yaw <= 0.31, `no overshoot yaw=${pose.yaw}`);
   }
   assert.ok(yaw < 0.29 && yaw > 0.05, `gentle align moved yaw to ${yaw}`);
+});
+
+test('a marble between camera and local marble fades, even below the sight line', () => {
+  const local = { x: 0, y: 0.55 };
+  // Directly in front of the local marble on screen, nearer the camera.
+  assert.ok(screenFadeFactor(local, { x: 0.02, y: 0.4 }, 3, 8) < 0.55, 'centre blocker fades');
+  // Below the sight line (bottom of frame, as in the plunge screenshot)
+  // but still looming in the foreground cone.
+  assert.ok(screenFadeFactor({ x: 0, y: 0.1 }, { x: 0.05, y: -0.8 }, 2.5, 8) < 0.85, 'below-line blocker fades');
+  // Off to the side: no fade.
+  assert.equal(screenFadeFactor(local, { x: 0.9, y: 0.5 }, 3, 8), 1);
+  // Behind or level with the local marble: no fade.
+  assert.equal(screenFadeFactor(local, { x: 0, y: 0.5 }, 8.5, 8), 1);
 });
 
 test('hard bots finish every course and no bot gets stuck anywhere', () => {

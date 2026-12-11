@@ -219,6 +219,7 @@ function updateScene(view, ctx, dt) {
       time: rig.time,
       course: rig.courseData,
       cameraPos,
+      camera,
       isLocal: entry.id === ctx.myId,
       localPos: fadeFocusPos,
     });

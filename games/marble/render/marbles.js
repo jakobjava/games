@@ -9,6 +9,7 @@ import { toThreeColor } from '../../../src/gfx3d/toon.js';
 import { createAvatar3d } from '../../../src/gfx3d/avatar3d.js';
 import { makeCanvas } from '../../../src/gfx3d/avatar3dFace.js';
 import { RADIUS } from '../movement.js';
+import { screenFadeFactor } from './camera.js';
 
 // One marble rig per player: a glossy toon sphere that rolls with the
 // interpolated position, its pattern texture turning with the roll so
@@ -282,14 +283,18 @@ export function updateMarbleRecord(record, entry, opts) {
   const z = entry.z || 0;
   record.holder.position.set(x, y, z);
 
-  // Fade marbles sitting between the camera and the local marble (close
-  // to the camera, near the camera-to-local line) so the view stays open.
+  // Fade marbles sitting between the camera and the local marble so the
+  // view stays open. Two tests, take the stronger: the old lateral-line
+  // test, and a screen-space cone test (projected near the local marble
+  // on screen) which also catches marbles below the camera-to-local line
+  // that loom large in the foreground.
   let targetFade = 1;
   if (!opts.isLocal && opts.localPos && cameraPos) {
     const dx = opts.localPos.x - cameraPos.x;
     const dy = opts.localPos.y - cameraPos.y;
     const dz = opts.localPos.z - cameraPos.z;
     const distLocal = Math.hypot(dx, dy, dz);
+    const distMarble = Math.hypot(x - cameraPos.x, y - cameraPos.y, z - cameraPos.z);
     if (distLocal > 0.5) {
       const ux = dx / distLocal;
       const uy = dy / distLocal;
@@ -303,9 +308,25 @@ export function updateMarbleRecord(record, entry, opts) {
         y - (cameraPos.y + uy * along * distLocal),
         z - (cameraPos.z + uz * along * distLocal),
       );
-      const distMarble = Math.hypot(x - cameraPos.x, y - cameraPos.y, z - cameraPos.z);
       if (lateral < 1.35 && distMarble < distLocal - 0.4 && distMarble < 5.5) {
         targetFade = 1 - clamp((5.5 - distMarble) / 3.5, 0, 1) * 0.65;
+      }
+      if (opts.camera && distMarble < distLocal - 0.3) {
+        const localNdc = record.scratch.set(
+          opts.localPos.x, opts.localPos.y, opts.localPos.z,
+        ).project(opts.camera);
+        const marbleNdc = record.scratchTarget.set(x, y, z).project(opts.camera);
+        if (localNdc.z < 1 && marbleNdc.z < 1) {
+          const localX = record.scratch.x;
+          const localY = record.scratch.y;
+          const screenFade = screenFadeFactor(
+            { x: localX, y: localY },
+            { x: record.scratchTarget.x, y: record.scratchTarget.y },
+            distMarble,
+            distLocal,
+          );
+          targetFade = Math.min(targetFade, screenFade);
+        }
       }
     }
   }

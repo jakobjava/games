@@ -56,6 +56,35 @@ export function dampVec(current, target, dt, rate) {
 }
 
 /**
+ * Fade factor (1 = solid) for a marble that sits between the camera and
+ * the local marble. Screen-space cone test: the marble must project near
+ * the local marble on screen (within the cone below/above/around it) and
+ * be nearer the camera. Pure numbers in, so it is unit-testable.
+ * @param {object} localNdc - Local marble projected {x, y} in NDC (-1..1).
+ * @param {object} marbleNdc - Other marble projected {x, y} in NDC.
+ * @param {number} distMarble - Other marble distance from the camera.
+ * @param {number} distLocal - Local marble distance from the camera.
+ * @returns {number} Opacity factor 0.3..1.
+ */
+export function screenFadeFactor(localNdc, marbleNdc, distMarble, distLocal) {
+  if (!localNdc || !marbleNdc) return 1;
+  if (!(distLocal > 0.5) || !(distMarble > 0)) return 1;
+  if (distMarble >= distLocal - 0.3) return 1;
+  const dx = (marbleNdc.x - localNdc.x) * 1.6;
+  // Below the local marble on screen, foreground marbles loom large even
+  // when their centre is well under the sight line: compress that axis.
+  const rawDy = marbleNdc.y - localNdc.y;
+  const dy = rawDy < 0 ? rawDy * 0.55 : rawDy;
+  const ndcDist = Math.hypot(dx, dy);
+  const cone = 0.7;
+  if (ndcDist >= cone) return 1;
+  const angleFade = 1 - ndcDist / cone;
+  const nearFade = clamp((distLocal - distMarble) / 3, 0, 1);
+  const closeFade = clamp((9 - distMarble) / 6, 0, 1);
+  return 1 - 0.75 * angleFade * nearFade * closeFade;
+}
+
+/**
  * Create the chase camera state.
  * @returns {object} Camera state {pos, target, yaw, speed, ready}.
  */
