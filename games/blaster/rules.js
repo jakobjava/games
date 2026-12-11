@@ -132,6 +132,8 @@ export function knockOut(state, victim, attacker, ctx, weaponId, isHead = false)
   ctx.emit('ko', {
     playerId: victim.id,
     byId: credited ? credited.id : null,
+    byName: credited ? playerName(ctx, credited.id) : null,
+    remainingHp: credited ? Math.round(credited.hp) : 0,
     weapon: weaponId,
     headshot: Boolean(isHead),
     x: victim.pos.x,

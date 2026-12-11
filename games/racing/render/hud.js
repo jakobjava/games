@@ -5,6 +5,7 @@
 
 import { clamp, ease } from '../../../src/engine/math.js';
 import { alpha, palette } from '../../../src/gfx/palette.js';
+import { sfx } from '../../../src/audio/sfx.js';
 import { BOOST_DURATIONS, DRIFT_BOOST_THRESHOLDS, driftBoostLevel } from '../kart.js';
 import { focusKart } from './karts.js';
 import { activeBanner, ordinal, showBanner } from './effects.js';
@@ -47,6 +48,19 @@ function formatTime(seconds) {
 }
 
 /**
+ * Format a lap time as m:ss.t, the way racing games show it.
+ * @param {number} seconds - Seconds, or null for no time yet.
+ * @returns {string} The formatted lap time, or a dash.
+ */
+export function formatLapTime(seconds) {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return '--:--.-';
+  const tenths = Math.round(seconds * 10);
+  const minutes = Math.floor(tenths / 600);
+  const secs = Math.floor((tenths % 600) / 10);
+  return `${minutes}:${String(secs).padStart(2, '0')}.${tenths % 10}`;
+}
+
+/**
  * A dark HUD panel with its soft shadow.
  * @param {object} r - The renderer drawing kit.
  * @param {number} x - The panel x.
@@ -82,6 +96,7 @@ function noteFinalLap(focus, view, now) {
   const laps = view.laps || 3;
   if (!focus.fin && laps > 1 && (focus.lap || 0) >= laps && lapMemory.lap < laps) {
     showBanner('Final lap', `Lap ${laps} of ${laps}`, palette.accent, now);
+    sfx.play('go', { volume: 0.5, pitch: 1.05 });
   }
   lapMemory.lap = focus.lap || 0;
 }
@@ -114,7 +129,7 @@ function drawPositionPanel(r, view, focus) {
   const panelX = rect.x + 24;
   const panelY = rect.y + 24;
   const panelW = 380;
-  const panelH = 98;
+  const panelH = 152;
   drawPanel(r, panelX, panelY, panelW, panelH);
   if (!focus) return;
   const place = clamp(Math.round(focus.pos || 1), 1, 8);
@@ -155,6 +170,27 @@ function drawPositionPanel(r, view, focus) {
   if (subText) {
     r.text(subText, dividerX + 22, panelY + 70, {
       size: 21, weight: 800, align: 'left', baseline: 'middle', color: subColor,
+      maxWidth: panelW - 218,
+    });
+  }
+
+  // Current and best lap times, so a driver can chase the bots' pace.
+  r.shape.line([
+    { x: dividerX + 22, y: panelY + 88 },
+    { x: panelX + panelW - 22, y: panelY + 88 },
+  ], { outline: palette.surface2, width: 3 });
+  if (focus.fin) {
+    r.text(`Best lap ${formatLapTime(focus.best)}`, dividerX + 22, panelY + 118, {
+      size: 23, weight: 800, align: 'left', baseline: 'middle', color: palette.accent,
+      maxWidth: panelW - 218,
+    });
+  } else {
+    r.text(`Lap ${formatLapTime(focus.lt)}`, dividerX + 22, panelY + 108, {
+      size: 23, weight: 800, align: 'left', baseline: 'middle', color: palette.text,
+      maxWidth: panelW - 218,
+    });
+    r.text(`Best ${formatLapTime(focus.best)}`, dividerX + 22, panelY + 134, {
+      size: 21, weight: 800, align: 'left', baseline: 'middle', color: palette.textMuted,
       maxWidth: panelW - 218,
     });
   }

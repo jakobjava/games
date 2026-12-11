@@ -41,6 +41,12 @@ const DRAWERS = {
   switch: drawSwitch,
 };
 
+/**
+ * The 2D drawer registry: prop type to draw function. Mirrored by the 3D
+ * builder registry in src/gfx3d/props (parity is tested).
+ */
+export const PROP_DRAWERS_2D = DRAWERS;
+
 // Draw order: floors, floor triggers, rings, walls, objects.
 const LAYERS = [
   'ice', 'mud', 'water', 'pit', 'spikes',

@@ -3,8 +3,9 @@
 import * as THREE from '../../../assets/vendor/three/three.module.js';
 import { palette, shade, tint } from '../../gfx/palette.js';
 import { toonMesh } from '../helpers.js';
+import { toonMaterial } from '../toon.js';
 import { boxMesh, propGroup, syncGroup, topPlane } from './helpers3d.js';
-import { rippleTexture } from './textures.js';
+import { iceTexture, rippleTexture } from './textures.js';
 
 /**
  * Build a surface slab (ice, mud or water) with its family look.
@@ -35,17 +36,23 @@ function buildSurface3d(prop, kind) {
   }
   group.add(slab);
   let ripples = null;
+  if (kind === 'ice') {
+    // Same streaks and sparkle as the 2D ice, as a top texture.
+    const top = topPlane(prop.w * 0.98, prop.d * 0.98, iceTexture(), 1.5, 1.5, { y: height + 0.015 });
+    group.add(top);
+  }
   if (kind === 'water') {
     const texture = rippleTexture();
-    ripples = topPlane(prop.w * 0.95, prop.d * 0.95, texture, 1, 1, { y: height + 0.02, opacity: 0.8 });
+    ripples = topPlane(prop.w * 0.95, prop.d * 0.95, texture, 2, 2, { y: height + 0.02, opacity: 0.9 });
     ripples.userData.texture = texture;
     group.add(ripples);
   }
   if (kind === 'mud') {
-    for (let i = 0; i < 5; i++) {
+    const blotchMaterial = toonMaterial(shade(palette.wood, 0.58));
+    for (let i = 0; i < 6; i++) {
       const blotch = new THREE.Mesh(
-        new THREE.CircleGeometry(0.3 + (i % 3) * 0.12, 20),
-        slab.material,
+        new THREE.CircleGeometry(0.3 + (i % 3) * 0.13, 20),
+        blotchMaterial,
       );
       blotch.rotation.x = -Math.PI / 2;
       blotch.position.set(
@@ -103,15 +110,15 @@ export function buildWater3d(prop) {
 export function buildSpikes3d(prop) {
   const group = propGroup(prop);
   group.add(boxMesh(prop.w, 0.18, prop.d, shade(palette.props.danger, 0.5), { y: 0.09 }));
-  const cols = Math.max(2, Math.floor(prop.w / 0.55));
-  const rows = Math.max(1, Math.floor(prop.d / 0.55));
-  const coneGeometry = new THREE.ConeGeometry(0.17, 0.42, 12);
+  const cols = Math.max(2, Math.floor(prop.w / 0.68));
+  const rows = Math.max(1, Math.floor(prop.d / 0.68));
+  const coneGeometry = new THREE.ConeGeometry(0.24, 0.62, 14);
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
       const spike = toonMesh(coneGeometry, tint(palette.stone, 0.25), { outline: 3 });
       spike.position.set(
         -prop.w / 2 + ((col + 0.5) * prop.w) / cols,
-        0.18 + 0.21,
+        0.18 + 0.31,
         -prop.d / 2 + ((row + 0.5) * prop.d) / rows,
       );
       group.add(spike);
@@ -145,10 +152,16 @@ export function buildPit3d(prop) {
   rim.position.y = 0.05;
   rim.scale.set(1, 1, 0.55);
   group.add(rim);
+  // Warning ring on the rim, with hazard dashes seated on it (as in 2D).
+  const ring = toonMesh(new THREE.TorusGeometry(radius + 0.2, 0.09, 10, 48), palette.props.danger, { outline: 3 });
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 0.06;
+  ring.scale.set(1, 1, 0.5);
+  group.add(ring);
   for (let i = 0; i < 8; i++) {
     const angle = (i * Math.PI) / 4;
-    const dash = boxMesh(0.42, 0.07, 0.16, palette.props.danger, { y: 0.1, outline: false });
-    dash.position.set(Math.cos(angle) * (radius + 0.22), 0, Math.sin(angle) * (radius + 0.22));
+    const dash = boxMesh(0.58, 0.08, 0.2, shade(palette.props.danger, 0.35), { y: 0.09, outline: false });
+    dash.position.set(Math.cos(angle) * (radius + 0.2), 0, Math.sin(angle) * (radius + 0.2));
     dash.rotation.y = -angle;
     group.add(dash);
   }

@@ -26,7 +26,16 @@ is there (report them).
    it (marble and camera screen positions per frame at 60 and 144 Hz, solo and as a
    client), fix it, and add a test. The camera is smooth, turns only with the mouse
    (plus a gentle auto-align that never wobbles), and never shakes on flat ground.
-2. **Courses that demand skill**: replace all courses with at least 4 new ones, 60 to
+2. **Downhill, driven by gravity**: this is a marble run. Every course starts high and
+   ends far below; gravity provides the speed, and the slopes vary (steep drops, gentle
+   runs, short uphill ramps that need momentum, jumps off ledges, spirals down).
+   The player's input steers, brakes and gives only a small push (the "roll" force is
+   modest, so on flat ground you are slow and on slopes you are fast). Controlling
+   speed on the way down is the skill: too fast and you fly off a curve, too slow and
+   you miss a jump. The marble's physics needs real slopes and ramps (not only flat
+   blocks): sloped and banked surfaces, curved half-pipe sections, with continuous
+   contact (no bumps at seams) and correct rolling.
+3. **Courses that demand skill**: replace all courses with at least 4 new ones, 60 to
    90 seconds for a good player. Rolling must need control: braking (S) and steering
    matter, speed is a risk, and the course punishes careless pressing of W. Every
    course mixes:
@@ -41,15 +50,15 @@ is there (report them).
    gaps, teaches hops), **Clockwork Tower** (spinners, rotating gears as platforms,
    moving pistons), **Sky Rails** (narrow beams high above clouds, see-saws, wind-like
    conveyors), **Pinball Plunge** (bumpers, flippers as spinners, a funnel finale).
-3. **Falling has a cost but is not frustrating**: respawn at the last checkpoint after
+4. **Falling has a cost but is not frustrating**: respawn at the last checkpoint after
    about 1 second, with a short fade; checkpoints before each hard section.
-4. **A rich, colorful look**: each course has its own theme with textured surfaces
+5. **A rich, colorful look**: each course has its own theme with textured surfaces
    (stripes, tiles, candy swirls, metal plates, wood planks), side decorations,
    distant scenery at several depths, colored edge trims, and props in the library's
    look. Surfaces are never flat single colors. Players' marbles always pop out.
-5. **Bots** follow each course well at three difficulties (hard uses shortcuts and
+6. **Bots** follow each course well at three difficulties (hard uses shortcuts and
    rarely falls; easy falls sometimes), and never get stuck.
-6. **Feel**: rolling and landing sounds (quiet, per the "Sound" rules), a squash on
+7. **Feel**: rolling and landing sounds (quiet, per the "Sound" rules), a squash on
    landing, speed lines at high speed, and confetti at the finish. Report against
    the "Fun and game feel" checklist.
 

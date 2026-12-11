@@ -1,6 +1,7 @@
 # Marble Run
 
-A 3D race of marbles down a long obstacle course in the sky. You roll your marble;
+A 3D race of marbles down a long, steep obstacle course in the sky: gravity provides
+the speed, the player steers and brakes. You roll your marble;
 others can bump you off. Fall off and you respawn at the last checkpoint. Kind:
 **skill**. Dimension: **3d**.
 

@@ -77,6 +77,57 @@ const DEFINITIONS = {
     noise({ dur: 0.04, gain: 0.2, filterType: 'highpass', filterFreq: 1800, attack: 0.001 });
     tone({ type: 'triangle', freq: 210, freqEnd: 120, dur: 0.09, gain: 0.26, attack: 0.002 }); return 0.11;
   },
+  shootZapper({ tone, noise }) {
+    noise({ dur: 0.09, gain: 0.1, filterFreq: 900, filterFreqEnd: 250, attack: 0.003 });
+    tone({ freq: 190, freqEnd: 85, dur: 0.1, gain: 0.15, attack: 0.003 }); return 0.11;
+  },
+  shootBoomer({ tone, noise }) {
+    noise({ dur: 0.2, gain: 0.15, filterFreq: 650, filterFreqEnd: 180, attack: 0.005 });
+    tone({ freq: 130, freqEnd: 48, dur: 0.22, gain: 0.19, attack: 0.004 }); return 0.23;
+  },
+  shootLongshot({ tone, noise }) {
+    noise({ dur: 0.22, gain: 0.12, filterFreq: 1400, filterFreqEnd: 300, attack: 0.004 });
+    tone({ freq: 240, freqEnd: 65, dur: 0.24, gain: 0.16, attack: 0.004 });
+    tone({ type: 'triangle', freq: 480, freqEnd: 180, at: 0.01, dur: 0.12, gain: 0.05, attack: 0.004 }); return 0.25;
+  },
+  shootPop({ tone, noise }) {
+    tone({ type: 'triangle', freq: 320, freqEnd: 150, dur: 0.07, gain: 0.12, attack: 0.003 });
+    noise({ dur: 0.05, gain: 0.07, filterFreq: 1100, filterFreqEnd: 400, attack: 0.003 }); return 0.08;
+  },
+  hitConfirm({ tone, noise }) {
+    tone({ type: 'triangle', freq: 660, freqEnd: 520, dur: 0.06, gain: 0.12, attack: 0.002 });
+    noise({ dur: 0.03, gain: 0.04, filterFreq: 1200, attack: 0.002 }); return 0.07;
+  },
+  headshotConfirm({ tone }) {
+    tone({ type: 'triangle', freq: 740, dur: 0.07, gain: 0.11, attack: 0.002 });
+    tone({ type: 'triangle', freq: 1108, at: 0.045, dur: 0.09, gain: 0.09, attack: 0.002 }); return 0.14;
+  },
+  koConfirm({ tone, noise }) {
+    tone({ freq: 170, freqEnd: 55, dur: 0.25, gain: 0.2, attack: 0.004 });
+    tone({ type: 'triangle', freq: 520, freqEnd: 240, at: 0.02, dur: 0.18, gain: 0.11, attack: 0.003 });
+    noise({ dur: 0.16, gain: 0.09, filterFreq: 900, filterFreqEnd: 250, attack: 0.004 }); return 0.26;
+  },
+  heartbeat({ tone }) {
+    tone({ freq: 68, freqEnd: 50, dur: 0.13, gain: 0.2, attack: 0.006 });
+    tone({ freq: 62, freqEnd: 48, at: 0.19, dur: 0.11, gain: 0.13, attack: 0.006 }); return 0.31;
+  },
+  reloadStart({ tone, noise }) {
+    noise({ dur: 0.04, gain: 0.1, filterFreq: 900, attack: 0.002 });
+    noise({ at: 0.07, dur: 0.04, gain: 0.11, filterFreq: 700, attack: 0.002 });
+    tone({ type: 'triangle', freq: 240, freqEnd: 180, at: 0.07, dur: 0.05, gain: 0.06, attack: 0.002 }); return 0.13;
+  },
+  reloadDone({ tone, noise }) {
+    noise({ dur: 0.04, gain: 0.11, filterFreq: 1100, attack: 0.002 });
+    tone({ type: 'triangle', freq: 380, freqEnd: 260, at: 0.03, dur: 0.06, gain: 0.09, attack: 0.002 }); return 0.1;
+  },
+  emptyClick({ tone, noise }) {
+    tone({ type: 'triangle', freq: 340, freqEnd: 260, dur: 0.045, gain: 0.09, attack: 0.001 });
+    noise({ dur: 0.025, gain: 0.05, filterFreq: 1600, attack: 0.001 }); return 0.05;
+  },
+  footstep({ tone, noise }) {
+    noise({ dur: 0.06, gain: 0.11, filterFreq: 420, filterFreqEnd: 180, attack: 0.004 });
+    tone({ freq: 95, freqEnd: 65, dur: 0.07, gain: 0.045, attack: 0.004 }); return 0.08;
+  },
   cup({ tone, noise }) {
     // A little metal rattle, then a hollow plop as the ball drops in.
     for (const at of [0, 0.045, 0.09]) {
@@ -101,6 +152,26 @@ const DEFINITIONS = {
   lose({ tone }) {
     tone({ type: 'triangle', freq: 392, freqEnd: 370, dur: 0.16, gain: 0.17 });
     tone({ type: 'triangle', freq: 329.63, freqEnd: 300, at: 0.14, dur: 0.2, gain: 0.17 }); return 0.34;
+  },
+  drumroll({ tone, noise }) {
+    // A building roll for the finale reveal: soft taps that quicken and
+    // grow over just over a second, over a low drum bed. Kept low and
+    // mellow so it builds tension without drilling.
+    for (let step = 0; step < 14; step += 1) {
+      const at = (step / 14) * 0.95 + (step * step) * 0.002;
+      const gain = 0.05 + (step / 14) * 0.13;
+      noise({ at, dur: 0.05, gain, filterType: 'bandpass', filterFreq: 900, q: 1.1, attack: 0.002 });
+    }
+    tone({ type: 'triangle', freq: 120, freqEnd: 85, dur: 1.15, gain: 0.1, attack: 0.25 });
+    return 1.2;
+  },
+  revealHit({ tone, noise }) {
+    // The winner-lands hit: a deep thump under a bright, short clang.
+    tone({ freq: 150, freqEnd: 45, dur: 0.32, gain: 0.3, attack: 0.003 });
+    tone({ type: 'triangle', freq: 660, freqEnd: 520, dur: 0.16, gain: 0.14, attack: 0.002 });
+    tone({ type: 'triangle', freq: 990, at: 0.03, dur: 0.12, gain: 0.08, attack: 0.002 });
+    noise({ dur: 0.12, gain: 0.1, filterType: 'bandpass', filterFreq: 2400, q: 1.4, attack: 0.002 });
+    return 0.36;
   },
   // Prop sounds (see src/props/README.md). Short and soft like the rest;
   // the repeating ones stay low, quiet and pitch-varied by the detune.

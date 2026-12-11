@@ -11,6 +11,7 @@
 import { clamp, wrapAngle } from '../../src/engine/math.js';
 import { TOP_SPEED } from './kart.js';
 import { SURFACES, distanceToPolyline } from './track.js';
+import { optimumForTrack } from './bot-optimum.js';
 
 const LINE_LIMIT = 0.74;
 const CORNER_SPEED_K = 450;
@@ -101,12 +102,43 @@ function lineSurfaceFactor(track, x, y) {
 }
 
 /**
+ * Resolve racing-line parameters for a track: an explicit override
+ * (the offline optimizer evaluating a candidate), else the generated
+ * optimum for the track, else the hand-tuned defaults.
+ * @param {object} track - The runtime track.
+ * @param {object} [override] - {limit, cornerK} candidate parameters.
+ * @returns {{limit: number, cornerK: number}} The line parameters.
+ */
+function lineParamsFor(track, override) {
+  const entry = override || (optimumForTrack(track.id) || {}).line || {};
+  const limit = typeof entry.limit === 'number' ? entry.limit : LINE_LIMIT;
+  const cornerK = typeof entry.cornerK === 'number' ? entry.cornerK : CORNER_SPEED_K;
+  return {
+    limit: clamp(limit, 0.3, 0.95),
+    cornerK: clamp(cornerK, 100, 1400),
+  };
+}
+
+/**
+ * Cache key for a line pack built with particular parameters.
+ * @param {object} track - The runtime track.
+ * @param {object} params - The resolved line parameters.
+ * @returns {string} The cache key.
+ */
+function packKeyFor(track, params) {
+  return `${track.id}:${Math.round(params.limit * 1000)}:${Math.round(params.cornerK)}`;
+}
+
+/**
  * Build the cached line pack for a track: optimized offsets, line
  * curvature, corner speeds, pad positions and shortcut plans.
  * @param {object} track - The runtime track.
+ * @param {object} [params] - The resolved line parameters.
  * @returns {object} The line pack.
  */
-function buildPack(track) {
+function buildPack(track, params) {
+  const lineLimit = params ? params.limit : LINE_LIMIT;
+  const cornerSpeedK = params ? params.cornerK : CORNER_SPEED_K;
   const samples = track.samples;
   const count = samples.length;
 
@@ -125,26 +157,26 @@ function buildPack(track) {
 
   // Ideal offsets saturate inside tight corners, then spread wide.
   let offsets = samples.map((sample) => clamp(
-    sample.curvature * 70000, -sample.w * LINE_LIMIT, sample.w * LINE_LIMIT,
+    sample.curvature * 70000, -sample.w * lineLimit, sample.w * lineLimit,
   ));
-  offsets = smoothValues(samples, offsets, 10, 2, LINE_LIMIT);
+  offsets = smoothValues(samples, offsets, 10, 2, lineLimit);
   // One refinement round against the line's own curvature: where the
   // line still bends hard, lean further in; where it bends the wrong
   // way (overshoot), come back toward the center.
   let points = samples.map((sample, i) => linePoint(i, offsets[i]));
   const lineKappaRound = polylineCurvature(points, 5);
   offsets = offsets.map((offset, i) => {
-    const limit = samples[i].w * LINE_LIMIT;
+    const limit = samples[i].w * lineLimit;
     const want = clamp(lineKappaRound[i] * 90000, -limit, limit);
     return clamp(offset * 0.55 + want * 0.45, -limit, limit);
   });
-  offsets = smoothValues(samples, offsets, 10, 1, LINE_LIMIT);
+  offsets = smoothValues(samples, offsets, 10, 1, lineLimit);
   points = samples.map((sample, i) => linePoint(i, offsets[i]));
 
   let kappa = polylineCurvature(points, 3);
   kappa = smoothValues(samples, kappa, 2, 1, 10);
   const cornerSpeed = samples.map((sample, i) => {
-    const base = TOP_SPEED / (1 + Math.abs(kappa[i]) * CORNER_SPEED_K);
+    const base = TOP_SPEED / (1 + Math.abs(kappa[i]) * cornerSpeedK);
     return base * lineSurfaceFactor(track, points[i].x, points[i].y);
   });
 
@@ -237,6 +269,7 @@ function buildPack(track) {
 
   return {
     trackId: track.id,
+    lineParams: params || lineParamsFor(track, null),
     length: loopLength,
     stateOffset,
     cum,
@@ -250,15 +283,23 @@ function buildPack(track) {
 }
 
 /**
- * Get the cached racing-line pack for a track, building it once.
+ * Get the cached racing-line pack for a track, building it once per
+ * parameter set. Without an override the generated optimum for the
+ * track (or the defaults before the optimizer has run) is used.
  * @param {object} track - The runtime track.
+ * @param {object} [override] - {limit, cornerK} line parameters.
  * @returns {object} The line pack.
  */
-export function getLinePack(track) {
-  let pack = packCache.get(track.id);
+export function getLinePack(track, override) {
+  const params = lineParamsFor(track, override);
+  const key = packKeyFor(track, params);
+  let pack = packCache.get(key);
   if (!pack) {
-    pack = buildPack(track);
-    packCache.set(track.id, pack);
+    pack = buildPack(track, params);
+    packCache.set(key, pack);
+    while (packCache.size > 24) {
+      packCache.delete(packCache.keys().next().value);
+    }
   }
   return pack;
 }

@@ -2,14 +2,18 @@
 // track, animated pads, skid marks, karts, then the HUD and minimap.
 
 import { getTrack } from '../tracks/index.js';
-import { drawKarts, focusKart } from './karts.js';
+import { drawKarts, drawUnderBridgeSilhouette, focusKart } from './karts.js';
 import { drawSkids, resetKartMemory, updateSkids } from './skids.js';
 import { drawHud, resetHudMemory } from './hud.js';
 import { drawMinimap } from './minimap.js';
-import { advanceEffectClock, clearBanner } from './effects.js';
+import {
+  advanceEffectClock, clearBanner, noteLocalKart, noteLocalProgress, resetSoundMemory,
+} from './effects.js';
 import { drawTrackTiles } from './track-cache.js';
 import { cameraViewRect, getTrackExtras, themeForTrack } from './track.js';
 import { drawTrackDynamics } from './pads.js';
+import { drawElevated } from './track-paint.js';
+import { updateEngineHum } from './engine-sound.js';
 
 export { onRaceEvent } from './effects.js';
 
@@ -32,6 +36,7 @@ export function renderRace(r, view, ctx) {
     resetKartMemory();
     resetHudMemory();
     clearBanner();
+    resetSoundMemory();
   }
   const track = getTrack(view.trackId);
   const extras = getTrackExtras(track);
@@ -67,10 +72,32 @@ export function renderRace(r, view, ctx) {
     });
   }
   drawTrackTiles(r, track, extras, viewRect);
-  drawTrackDynamics(r, extras, viewRect, now);
+  // Layered crossings: ground pads, skids and karts first, then the
+  // raised road over them (hiding whatever passes beneath), then the
+  // raised pads and karts on top of it.
+  drawTrackDynamics(r, extras, viewRect, now, 0);
   updateSkids(view, now);
-  drawSkids(r, now);
-  drawKarts(r, view, ctx, now);
+  drawSkids(r, now, 0);
+  drawKarts(r, view, ctx, now, 0);
+  if (r.ctx && typeof r.ctx.save === 'function') {
+    drawElevated(r.ctx, extras, themeForTrack(track), viewRect);
+  }
+  drawSkids(r, now, 1);
+  drawTrackDynamics(r, extras, viewRect, now, 1);
+  drawKarts(r, view, ctx, now, 1);
+  drawUnderBridgeSilhouette(r, view, ctx, extras, now);
+
+  const mine = ctx && ctx.myId
+    ? (view.karts || []).find((kart) => kart.id === ctx.myId) || null
+    : null;
+  noteLocalKart(mine ? mine.x : null, mine ? mine.y : 0);
+  noteLocalProgress(mine, now);
+  const mineSpeed = mine && !mine.fin
+    ? Math.hypot(typeof mine.vx === 'number' ? mine.vx : 0,
+      typeof mine.vy === 'number' ? mine.vy : 0)
+    : 0;
+  updateEngineHum(mineSpeed);
+
   drawHud(r, view, ctx, track, now);
   drawMinimap(r, view, ctx, track, extras, now);
 }

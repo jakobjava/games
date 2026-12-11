@@ -2,6 +2,7 @@ import { palette, shade, tint, mix } from '../../../src/gfx/palette.js';
 import { blobShadow, toonMesh, createSkyBackground } from '../../../src/gfx3d/helpers.js';
 import { toThreeColor } from '../../../src/gfx3d/toon.js';
 import { buildMapBlocks } from './map-geometry.js';
+import { addMapDecals } from './decals.js';
 import { buildMapProps } from './props.js';
 import { addBackdrop } from './backdrop.js';
 
@@ -21,6 +22,7 @@ const THEMES = {
     block: shade(palette.grass, 0.02),
     trim: palette.accent,
     pad: palette.accent,
+    patterns: { floor: 'gravel', wall: 'panels', platform: 'tiles', cover: 'planks', ramp: 'planks', block: 'tiles' },
     backdrop: palette.surface2,
     ground: palette.void,
   },
@@ -40,6 +42,7 @@ const THEMES = {
     pipeMetal: shade(palette.stone, 0.22),
     trim: palette.text,
     pad: palette.accent,
+    patterns: { floor: 'planks', wall: 'panels', platform: 'tiles', cover: 'planks', ramp: 'tiles', block: 'panels' },
     backdrop: palette.night,
     ground: palette.void,
   },
@@ -60,6 +63,7 @@ const THEMES = {
     iceWall: shade(palette.water, 0.18),
     trim: palette.text,
     pad: palette.accent,
+    patterns: { floor: 'snow', wall: 'tiles', platform: 'snow', cover: 'tiles', ramp: 'snow', block: 'tiles' },
     backdrop: shade(palette.stone, 0.34),
     ground: shade(palette.ice, 0.45),
   },
@@ -280,6 +284,7 @@ export function buildMap(r3d, map) {
   const disposables = [];
   group.add(buildMapBlocks(three, map, theme, disposables));
   group.add(buildMapProps(three, map, theme, disposables));
+  group.add(addMapDecals(three, map, theme, disposables));
 
   // Centre medallion and the dark ground the arena island sits on.
   const medallion = toonMesh(propGeometries(three).cylinder, theme.trim, { outline: false });

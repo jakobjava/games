@@ -16,7 +16,8 @@ import { createShowcase3d } from './props3d.js';
 
 const DT = 1 / 60;
 const params = new URLSearchParams(window.location.search);
-let mode = params.get('view') === '3d' ? '3d' : '2d';
+const viewParam = params.get('view');
+let mode = viewParam === '3d' || viewParam === 'split' ? viewParam : '2d';
 // ?at=<seconds> starts both clocks there (pure-time props pose instantly),
 // which makes still screenshots show the animated state.
 const startAt = Number.parseFloat(params.get('at') || '0');
@@ -24,12 +25,15 @@ const startTick = Number.isFinite(startAt) && startAt > 0 ? Math.round(startAt *
 
 const canvas2d = document.getElementById('game');
 const canvas3d = document.getElementById('game3d');
+const splitCanvas = document.getElementById('game3doverlay');
 const r2 = createRenderer(canvas2d);
+const rSplit = createRenderer(splitCanvas);
 const renderer3d = createRenderer3d(canvas3d);
 const { three, scene, camera } = renderer3d;
 
 const feedEl = document.getElementById('feed');
 const btn2d = document.getElementById('btn2d');
+const btnSplit = document.getElementById('btnSplit');
 const btn3d = document.getElementById('btn3d');
 const keys = new Set();
 
@@ -91,52 +95,53 @@ function describeEvent(event) {
 
 const ARENA = { x: 50, y: 140, w: 1820, h: 900 };
 const props2d = createProps([
-  { type: 'jumpPad', x: 170, y: 290, angle: -Math.PI / 2 },
-  { type: 'boost', x: 470, y: 290 },
-  { type: 'conveyor', x: 770, y: 290, w: 280 },
-  { type: 'teleporter', id: 'tpA', x: 1070, y: 290, link: 'pair' },
-  { type: 'teleporter', id: 'tpB', x: 1370, y: 290, link: 'pair' },
-  { type: 'bumper', x: 1670, y: 290 },
-  { type: 'crate', id: 'crateA', x: 140, y: 505 },
-  { type: 'crate', id: 'crateB', x: 240, y: 505 },
-  { type: 'barrel', id: 'barrelA', x: 430, y: 505 },
-  { type: 'barrel', id: 'barrelB', x: 605, y: 505 },
-  { type: 'spinner', x: 770, y: 505 },
-  { type: 'mirror', x: 1070, y: 482, angle: Math.PI / 2, w: 230 },
-  { type: 'switch', id: 'sw1', x: 1310, y: 505, link: 'gateA' },
-  { type: 'gate', id: 'gateA', x: 1470, y: 505, angle: Math.PI / 2, w: 200, link: 'gateA' },
-  { type: 'plate', id: 'plate1', x: 1635, y: 505, link: 'gateB' },
-  { type: 'gate', id: 'gateB', x: 1790, y: 505, angle: Math.PI / 2, w: 190, link: 'gateB' },
-  { type: 'movingBlock', x: 170, y: 720, x2: 340, y2: 720, period: 5, w: 170, h: 170 },
-  { type: 'pedestal', id: 'pedestal1', x: 470, y: 720, item: 'health' },
-  { type: 'capture', id: 'cap1', x: 770, y: 720, r: 118 },
-  { type: 'glass', x: 1070, y: 720, angle: Math.PI / 2, w: 190 },
-  { type: 'ice', x: 1370, y: 720, w: 260, h: 165 },
-  { type: 'mud', x: 1670, y: 720, w: 260, h: 165 },
-  { type: 'water', x: 200, y: 935, w: 260, h: 165 },
-  { type: 'spikes', x: 500, y: 935, w: 260, h: 140 },
-  { type: 'pit', x: 800, y: 935, r: 85 },
+  { type: 'jumpPad', x: 170, y: 285, angle: -Math.PI / 2 },
+  { type: 'boost', x: 470, y: 285 },
+  { type: 'conveyor', x: 770, y: 285, w: 280 },
+  { type: 'teleporter', id: 'tpA', x: 1070, y: 285, link: 'pair' },
+  { type: 'teleporter', id: 'tpB', x: 1370, y: 285, link: 'pair' },
+  { type: 'bumper', x: 1670, y: 285 },
+  { type: 'crate', id: 'crateA', x: 140, y: 498 },
+  { type: 'crate', id: 'crateB', x: 240, y: 498 },
+  { type: 'barrel', id: 'barrelA', x: 430, y: 498, respawn: 2.5, blastRadius: 140 },
+  { type: 'barrel', id: 'barrelB', x: 585, y: 498, respawn: 2.5, blastRadius: 140 },
+  { type: 'spinner', x: 770, y: 498, w: 240 },
+  { type: 'mirror', x: 1070, y: 498, angle: Math.PI / 2, w: 200 },
+  { type: 'switch', id: 'sw1', x: 1310, y: 498, link: 'gateA' },
+  { type: 'gate', id: 'gateA', x: 1470, y: 498, angle: Math.PI / 2, w: 200, link: 'gateA' },
+  { type: 'plate', id: 'plate1', x: 1635, y: 498, link: 'gateB' },
+  { type: 'gate', id: 'gateB', x: 1790, y: 498, angle: Math.PI / 2, w: 190, link: 'gateB' },
+  { type: 'movingBlock', x: 170, y: 711, x2: 340, y2: 711, period: 5, w: 170, h: 170 },
+  { type: 'pedestal', id: 'pedestal1', x: 470, y: 711, item: 'health' },
+  { type: 'capture', id: 'cap1', x: 770, y: 711, r: 95 },
+  { type: 'glass', x: 1070, y: 711, angle: Math.PI / 2, w: 170 },
+  { type: 'ice', x: 1370, y: 711, w: 260, h: 165 },
+  { type: 'mud', x: 1670, y: 711, w: 260, h: 165 },
+  { type: 'water', x: 200, y: 924, w: 260, h: 165 },
+  { type: 'spikes', x: 500, y: 924, w: 260, h: 140 },
+  { type: 'pit', x: 800, y: 924, r: 85 },
 ]);
 props2d.find((p) => p.id === 'crateB').hp = 1;
 const ctx2 = makeCtx();
 ctx2.tick = startTick;
-const body2d = { id: 'tester', x: 1370, y: 935, vx: 0, vy: 0, r: 34 };
+const body2d = { id: 'tester', x: 1370, y: 924, vx: 0, vy: 0, r: 34 };
 let facing2d = -Math.PI / 2;
 const shells2d = [];
 let shellSeq = 0;
-let nextBoomAt2d = 0;
+let nextBoomAt2d = 4.5;
 
+// One label per cell, below its prop.
 const LABELS_2D = [
-  ['Jump pad', 170, 392], ['Boost strip', 470, 392], ['Conveyor', 770, 392],
-  ['Teleporter pair', 1220, 392], ['Bumper', 1670, 392],
-  ['Crates — shoot them', 190, 612], ['Explosive barrels', 520, 612],
-  ['Spinner', 770, 612], ['Mirror wall', 1070, 612],
-  ['Switch + gate', 1390, 612], ['Plate + gate', 1710, 612],
-  ['Moving block', 255, 827], ['Pickup pedestal', 470, 827],
-  ['Capture zone', 770, 827], ['Glass panel', 1070, 827],
-  ['Ice', 1370, 827], ['Mud', 1670, 827],
-  ['Water', 200, 1032], ['Spike strip', 500, 1032], ['Pit', 800, 1032],
-  ['Test area — Space fires a shell', 1370, 935],
+  ['Jump pad', 170, 385], ['Boost strip', 470, 385], ['Conveyor', 770, 385],
+  ['Teleporter pair', 1220, 385], ['Bumper', 1670, 385],
+  ['Crates — shoot them', 190, 598], ['Explosive barrels', 505, 598],
+  ['Spinner', 770, 598], ['Mirror wall', 1150, 598],
+  ['Switch + gate', 1390, 598], ['Plate + gate', 1710, 598],
+  ['Moving block', 255, 811], ['Pickup pedestal', 470, 811],
+  ['Capture zone', 770, 811], ['Glass panel', 1070, 811],
+  ['Ice', 1370, 811], ['Mud', 1670, 811],
+  ['Water', 200, 1024], ['Spike strip', 500, 1024], ['Pit', 800, 1024],
+  ['Test area — Space fires a shell', 1370, 924],
 ];
 
 /**
@@ -211,9 +216,9 @@ function step2dOnce() {
     if (shell.age > 4) shells2d.splice(i, 1);
   }
   const barrel = props2d.find((p) => p.id === 'barrelA');
-  if (ctx2.time >= nextBoomAt2d && barrel && !barrel.hidden && !barrel.fusing && ctx2.tick > 30) {
+  if (ctx2.time >= nextBoomAt2d && barrel && !barrel.hidden && !barrel.fusing) {
     damageProp(props2d, ctx2, 'barrelA', 1, { kind: 'hit' });
-    nextBoomAt2d = ctx2.time + 10;
+    nextBoomAt2d = ctx2.time + 8;
   }
   stepProps(props2d, ctx2, [body2d, ...shells2d]);
   const pedestal = props2d.find((p) => p.id === 'pedestal1');
@@ -302,22 +307,53 @@ const showcase3d = createShowcase3d({
   makeCtx, describeEvent, startTick,
 });
 
+const MODE_ORDER = ['2d', 'split', '3d'];
+
 /**
- * Switch between the 2D and 3D views.
- * @param {string} next - '2d' or '3d'.
+ * Resize a canvas backing store to its CSS box (the renderers recompute
+ * their logical mapping from the backing size on the next frame). Needed
+ * on view switches, which change the CSS layout without a window resize.
+ * @param {HTMLCanvasElement} canvas - The canvas to fit.
+ * @returns {void}
+ */
+function fitCanvas(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(canvas.clientWidth * dpr);
+  const h = Math.round(canvas.clientHeight * dpr);
+  if (w > 0 && h > 0 && (canvas.width !== w || canvas.height !== h)) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+}
+
+/**
+ * Switch between the 2D view, side-by-side comparison and the 3D view.
+ * @param {string} next - '2d', 'split' or '3d'.
  * @returns {void}
  */
 function setMode(next) {
   mode = next;
-  if (mode === '3d') {
+  document.body.classList.toggle('split', mode === 'split');
+  if (mode === '3d' || mode === 'split') {
     showcase3d.ensureBuilt();
   }
+  fitCanvas(canvas2d);
+  fitCanvas(splitCanvas);
+  renderer3d.resize();
   btn2d.classList.toggle('btn-primary', mode === '2d');
+  btnSplit.classList.toggle('btn-primary', mode === 'split');
   btn3d.classList.toggle('btn-primary', mode === '3d');
-  setFeed(mode === '3d' ? '3D view — WASD drives, Space fires.' : '2D view — WASD drives, Space fires.');
+  if (mode === 'split') {
+    setFeed('Side by side — one WASD drives both testers.');
+  } else if (mode === '3d') {
+    setFeed('3D view — WASD drives, Space fires.');
+  } else {
+    setFeed('2D view — WASD drives, Space fires.');
+  }
 }
 
 btn2d.addEventListener('click', () => setMode('2d'));
+btnSplit.addEventListener('click', () => setMode('split'));
 btn3d.addEventListener('click', () => setMode('3d'));
 
 window.addEventListener('keydown', (event) => {
@@ -328,10 +364,14 @@ window.addEventListener('keydown', (event) => {
   if (event.repeat) return;
   if (event.code === 'Space') {
     if (mode === '2d') fire2d();
-    else showcase3d.fire();
+    else if (mode === 'split') {
+      fire2d();
+      showcase3d.fire();
+    } else showcase3d.fire();
   }
   if (event.code === 'KeyV') {
-    setMode(mode === '2d' ? '3d' : '2d');
+    const index = MODE_ORDER.indexOf(mode);
+    setMode(MODE_ORDER[(index + 1) % MODE_ORDER.length]);
   }
 });
 window.addEventListener('keyup', (event) => keys.delete(event.code));
@@ -351,14 +391,25 @@ function frame(timestamp) {
   accumulator += frameDt;
   let steps = 0;
   while (accumulator >= DT && steps < 5) {
-    if (mode === '2d') step2dOnce();
-    else showcase3d.stepOnce();
+    if (mode === '2d') {
+      step2dOnce();
+    } else if (mode === 'split') {
+      step2dOnce();
+      showcase3d.stepOnce();
+    } else {
+      showcase3d.stepOnce();
+    }
     accumulator -= DT;
     steps += 1;
   }
   if (mode === '2d') {
     flushEvents2d();
     render2d(frameDt);
+  } else if (mode === 'split') {
+    flushEvents2d();
+    showcase3d.flushEvents();
+    render2d(frameDt);
+    showcase3d.render(frameDt, { r: rSplit, canvas: splitCanvas });
   } else {
     showcase3d.flushEvents();
     showcase3d.render(frameDt);

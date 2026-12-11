@@ -132,7 +132,10 @@ function updateSkidTrail(kart, pose, now) {
     if (previous) {
       const dist = Math.hypot(wheel.x - previous.x, wheel.y - previous.y);
       if (dist > 4 && dist < 240) {
-        skidSegments.push({ x1: previous.x, y1: previous.y, x2: wheel.x, y2: wheel.y, born: now });
+        skidSegments.push({
+          x1: previous.x, y1: previous.y, x2: wheel.x, y2: wheel.y, born: now,
+          level: Math.round(typeof kart.lvl === 'number' ? kart.lvl : 0),
+        });
         while (skidSegments.length > MAX_SKID_SEGMENTS) skidSegments.shift();
       }
     }
@@ -177,14 +180,16 @@ export function updateSkids(view, now) {
  * Draw the fading skid marks, batched by age so the road stays cheap.
  * @param {object} r - The renderer drawing kit.
  * @param {number} now - The render time in seconds.
+ * @param {number} [level] - Driving level to draw; omitted draws all.
  * @returns {void}
  */
-export function drawSkids(r, now) {
+export function drawSkids(r, now, level) {
   if (!r || skidSegments.length === 0) return;
   const ctx = r.ctx;
   const buckets = [];
   for (let index = 0; index < 8; index += 1) buckets.push([]);
   for (const segment of skidSegments) {
+    if (level !== undefined && level !== null && (segment.level || 0) !== level) continue;
     const age = now - segment.born;
     if (age < 0 || age > SKID_LIFE) continue;
     const fraction = 1 - age / SKID_LIFE;

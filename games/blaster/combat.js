@@ -2,7 +2,7 @@ import { raycast } from '../../src/engine/ray3d.js';
 import { fromYawPitch, normalize } from '../../src/engine/vec3.js';
 import { CROUCH_HEIGHT } from './movement.js';
 import { PLAYER_HEIGHT } from '../../src/engine/mover3d.js';
-import { WEAPONS, damageForShot, spreadFor } from './weapons.js';
+import { WEAPONS, damageForShot, moveFracForPlayer, shotOffsetFor } from './weapons.js';
 import { applyDamage, isOpponent } from './rules.js';
 
 const MAX_RANGE = 160;
@@ -60,27 +60,25 @@ export function snapshotPositions(state) {
 }
 
 /**
- * Perturb a unit direction by a random cone angle, using the seeded rng.
+ * Perturb a unit direction by a fixed recoil or pellet-pattern offset.
+ * Deterministic by design: the same burst position always lands the same way.
  * @param {object} dir - Unit look direction.
  * @param {number} yaw - Shooter yaw (for the right vector).
- * @param {number} spread - Cone radius in radians.
- * @param {object} rng - The seeded simulation rng.
+ * @param {{x: number, y: number}} offset - Offset in radians (right, up).
  * @returns {object} A new unit direction.
  */
-function spreadDirection(dir, yaw, spread, rng) {
-  if (spread <= 0) return dir;
+function offsetDirection(dir, yaw, offset) {
+  if (!offset || (offset.x === 0 && offset.y === 0)) return dir;
   const right = { x: Math.cos(yaw), y: 0, z: -Math.sin(yaw) };
   const up = {
     x: right.y * dir.z - right.z * dir.y,
     y: right.z * dir.x - right.x * dir.z,
     z: right.x * dir.y - right.y * dir.x,
   };
-  const a = rng.range(-spread, spread);
-  const b = rng.range(-spread, spread);
   return normalize({
-    x: dir.x + right.x * a + up.x * b,
-    y: dir.y + right.y * a + up.y * b,
-    z: dir.z + right.z * a + up.z * b,
+    x: dir.x + right.x * offset.x + up.x * offset.y,
+    y: dir.y + right.y * offset.x + up.y * offset.y,
+    z: dir.z + right.z * offset.x + up.z * offset.y,
   });
 }
 
@@ -124,9 +122,11 @@ export function resolveShot(state, shooter, shot, input, ctx, world) {
     });
   }
 
-  const spread = spreadFor(shooter, shot.weapon, chargeFrac);
+  const recoilIndex = typeof shot.recoilIndex === 'number' ? shot.recoilIndex : 0;
+  const moveFrac = moveFracForPlayer(shooter);
   for (let pellet = 0; pellet < def.pellets; pellet += 1) {
-    const dir = spreadDirection(baseDir, shooter.yaw || 0, spread, ctx.rng);
+    const offset = shotOffsetFor(shot.weapon, recoilIndex, moveFrac, pellet, chargeFrac);
+    const dir = offsetDirection(baseDir, shooter.yaw || 0, offset);
     const hit = raycast(origin, dir, {
       world,
       targets,

@@ -69,28 +69,32 @@ export function surfaceAt(track, x, y, hint) {
 }
 
 /**
- * Boost pad under a point, if any.
+ * Boost pad under a point, if any, optionally on one driving level.
  * @param {object} track - The runtime track.
  * @param {number} x - Point x.
  * @param {number} y - Point y.
+ * @param {number} [level] - Driving level to match, when given.
  * @returns {?object} The pad, or null.
  */
-export function padAt(track, x, y) {
+export function padAt(track, x, y, level) {
   for (const pad of track.pads) {
+    if (typeof level === 'number' && (pad.trackLevel || 0) !== level) continue;
     if (Math.hypot(x - pad.x, y - pad.y) <= pad.r) return pad;
   }
   return null;
 }
 
 /**
- * Jump pad under a point, if any.
+ * Jump pad under a point, if any, optionally on one driving level.
  * @param {object} track - The runtime track.
  * @param {number} x - Point x.
  * @param {number} y - Point y.
+ * @param {number} [level] - Driving level to match, when given.
  * @returns {?object} The jump pad, or null.
  */
-export function jumpAt(track, x, y) {
+export function jumpAt(track, x, y, level) {
   for (const jump of track.jumps) {
+    if (typeof level === 'number' && (jump.trackLevel || 0) !== level) continue;
     if (Math.hypot(x - jump.x, y - jump.y) <= jump.r) return jump;
   }
   return null;
@@ -179,11 +183,15 @@ export function collideWalls(track, kart, radius = KART_RADIUS) {
  * @param {number} ay - Previous y.
  * @param {number} bx - New x.
  * @param {number} by - New y.
+ * @param {number} [kartLevel] - The kart driving level; a gate on a
+ *   different level (a bridge over the crossing) is never crossed.
  * @returns {boolean} True when the gate was crossed forward.
  */
-export function crossedGate(track, gateIndex, ax, ay, bx, by) {
+export function crossedGate(track, gateIndex, ax, ay, bx, by, kartLevel) {
   const gate = track.checkpoints[gateIndex];
   if (!gate) return false;
+  if (typeof kartLevel === 'number' && typeof gate.level === 'number'
+    && gate.level !== kartLevel) return false;
   const first = { x: gate.x - gate.nx * gate.half, y: gate.y - gate.ny * gate.half };
   const second = { x: gate.x + gate.nx * gate.half, y: gate.y + gate.ny * gate.half };
   const hit = segmentIntersect({ x: ax, y: ay }, { x: bx, y: by }, first, second);
