@@ -103,7 +103,12 @@ every game (see `docs/game-contract.md`):
    `timeout 45 firefox --headless --no-remote --profile "$(mktemp -d)" --window-size=1600,900 --screenshot out.png <url>`.
    If it times out, try once more, then continue and mention it in the report. Do not
    get stuck on screenshots.
-3. Stop every server or browser you started before you finish.
+3. Every Firefox profile directory you create must be deleted right after its
+   screenshot (`p=$(mktemp -d); timeout 45 firefox ... --profile "$p" ...; rm -rf "$p"`).
+   Reuse one profile for a series of BiDi captures instead of creating one per shot.
+   `/tmp` is small and lives in RAM: never leave screenshots or profiles behind there;
+   keep only the screenshots you name in your report, in `/tmp/opencode/`.
+4. Stop every server or browser you started before you finish.
 
 ## 8. Before you finish
 
