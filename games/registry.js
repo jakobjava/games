@@ -344,18 +344,21 @@ export const games = [
             label: 'Candy Cliffs'
           },
           {
-            value: 'clockwork',
-            label: 'Clockwork'
+            value: 'clockwork-tower',
+            label: 'Clockwork Tower'
           },
           {
             value: 'sky-rails',
             label: 'Sky Rails'
+          },
+          {
+            value: 'pinball-plunge',
+            label: 'Pinball Plunge'
           }
         ]
       }
     ],
     thumb: () => import('./marble/thumb.js'),
-    hidden: true,
     load: () => import('./marble/game.js'),
   },
   {

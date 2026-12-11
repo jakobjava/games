@@ -232,6 +232,11 @@ export function createClientSync({ room, clock = null, game = null, myId, hostId
         correction = {
           x: lastDrawnEntity.x - predicted.x,
           y: lastDrawnEntity.y - predicted.y,
+          // 3D entities also carry z (their travel axis): easing only x/y
+          // snapped z to the corrected prediction at every snapshot.
+          z: finiteNumber(predicted.z) && finiteNumber(lastDrawnEntity.z)
+            ? lastDrawnEntity.z - predicted.z
+            : 0,
           at: nowMs(),
         };
       } else {
@@ -247,9 +252,11 @@ export function createClientSync({ room, clock = null, game = null, myId, hostId
         const scale = 1 - age / EASE_MS;
         if (finiteNumber(drawn.x)) drawn.x += correction.x * scale;
         if (finiteNumber(drawn.y)) drawn.y += correction.y * scale;
+        if (finiteNumber(drawn.z)) drawn.z += correction.z * scale;
       } else {
         if (finiteNumber(drawn.x)) drawn.x += correction.x;
         if (finiteNumber(drawn.y)) drawn.y += correction.y;
+        if (finiteNumber(drawn.z)) drawn.z += correction.z;
       }
     }
     lastDrawnEntity = deepClone(drawn);
