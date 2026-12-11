@@ -58,17 +58,26 @@ export function danceEnergy(entry, elapsed) {
   return Math.max(0, Math.min(1, energy));
 }
 
-/** The eight dancer spots: back and front rows on both side stages. */
+/**
+ * The eight dancer spots: the back rows stand on the riser tops
+ * (feet exactly on the lit edge) and the front rows on the stage
+ * floor in front of the risers.
+ */
 export const STAGE_SPOTS = [
-  { x: 185, y: 712, side: 1 },
-  { x: 1735, y: 712, side: -1 },
-  { x: 405, y: 712, side: 1 },
-  { x: 1515, y: 712, side: -1 },
+  { x: 185, y: 760, side: 1 },
+  { x: 1735, y: 760, side: -1 },
+  { x: 405, y: 760, side: 1 },
+  { x: 1515, y: 760, side: -1 },
   { x: 185, y: 985, side: 1 },
   { x: 1735, y: 985, side: -1 },
   { x: 405, y: 985, side: 1 },
   { x: 1515, y: 985, side: -1 },
 ];
+
+/** Top surface of the side risers (also the back dancers' foot line). */
+export const RISER_TOP_Y = 760;
+/** Height of a riser: a low step, not a tall panel. */
+export const RISER_HEIGHT = 72;
 
 /**
  * The stage spot for the nth other player.
@@ -129,46 +138,44 @@ export function drawBackdrop(r, rect, elapsed, bpm, opts = {}) {
   ], { fill: palette.water, outline: null, width: 0, alpha: beamAlpha });
   // Glow pools behind the side stages, swelling on the beat.
   for (const spot of STAGE_SPOTS) {
-    const radius = 150 * (1 + 0.07 * pulse);
-    r.shape.circle(spot.x, spot.y - 130, radius, {
+    const radius = 172 * (1 + 0.07 * pulse);
+    r.shape.circle(spot.x, spot.y - 168, radius, {
       fill: spot.side > 0 ? palette.accent : palette.water,
       outline: null, width: 0, alpha: (0.05 + 0.05 * pulse) * (1 - dim * 0.4),
     });
   }
-  // Stage floor and the two raised side platforms.
+  // Soft spotlight cones washing each riser from above.
+  const coneAlpha = (0.055 + 0.035 * pulse) * (1 - dim * 0.4);
+  for (const riserX of [64, 1372]) {
+    const colour = riserX < 960 ? palette.p7 : palette.water;
+    r.shape.polygon([
+      { x: riserX + 202, y: 150 },
+      { x: riserX + 282, y: 150 },
+      { x: riserX + 456, y: RISER_TOP_Y },
+      { x: riserX + 28, y: RISER_TOP_Y },
+    ], { fill: colour, outline: null, width: 0, alpha: coneAlpha });
+  }
+  // Stage floor.
   r.shape.rect(rect.x, 880, rect.w, rect.h - 880 + rect.y, {
     fill: palette.surface, outline: null, width: 0, alpha: 1 - dim * 0.3,
   });
   r.shape.rect(rect.x, 880, rect.w, 7, {
     fill: palette.accent, outline: null, width: 0, alpha: (0.35 + 0.3 * pulse) * (1 - dim * 0.3),
   });
+  // Low side risers the back dancers stand on: a lit top edge, a
+  // shallow front face (their name/score sit on it), nothing more.
   const platformAlpha = 1 - dim * 0.3;
-  r.shape.roundRect(64, 700, 484, 330, 18, {
-    fill: palette.surface2, outline: null, width: 0, alpha: platformAlpha,
-  });
-  r.shape.roundRect(1372, 700, 484, 330, 18, {
-    fill: palette.surface2, outline: null, width: 0, alpha: platformAlpha,
-  });
-  r.shape.rect(64, 700, 484, 8, {
-    fill: palette.p7, outline: null, width: 0, alpha: (0.4 + 0.3 * pulse) * platformAlpha,
-  });
-  r.shape.rect(1372, 700, 484, 8, {
-    fill: palette.water, outline: null, width: 0, alpha: (0.4 + 0.3 * pulse) * platformAlpha,
-  });
-  // Speaker stacks on the platform fronts, throbbing faintly on the beat.
-  for (const platformX of [64, 1372]) {
-    for (const offset of [86, 398]) {
-      const cx = platformX + offset;
-      r.shape.circle(cx, 918, 52 * (1 + 0.03 * pulse), {
-        fill: palette.stone, outline: null, width: 0, alpha: 0.5 * platformAlpha,
-      });
-      r.shape.circle(cx, 918, 30, {
-        fill: palette.surface, outline: null, width: 0, alpha: 0.85 * platformAlpha,
-      });
-      r.shape.circle(cx, 918, 13 * (1 + 0.08 * pulse), {
-        fill: palette.accent, outline: null, width: 0, alpha: 0.35 * platformAlpha,
-      });
-    }
+  for (const riserX of [64, 1372]) {
+    r.shape.roundRect(riserX, RISER_TOP_Y, 484, RISER_HEIGHT, 10, {
+      fill: palette.surface2, outline: null, width: 0, alpha: platformAlpha,
+    });
+    r.shape.rect(riserX + 10, RISER_TOP_Y, 464, 9, {
+      fill: riserX < 960 ? palette.p7 : palette.water,
+      outline: null, width: 0, alpha: (0.5 + 0.35 * pulse) * platformAlpha,
+    });
+    r.shape.rect(riserX + 10, RISER_TOP_Y + RISER_HEIGHT - 18, 464, 12, {
+      fill: palette.ink, outline: null, width: 0, alpha: 0.22 * platformAlpha,
+    });
   }
   return pulse;
 }
@@ -188,12 +195,12 @@ export function drawDancer(r, player, entry, opts = {}) {
   const y = opts.y ?? 900;
   const elapsed = opts.elapsed ?? 0;
   const bpm = opts.bpm || 120;
-  const scale = opts.scale || 0.88;
+  const scale = opts.scale || 1.32;
   const energy = typeof opts.energy === 'number' ? opts.energy : danceEnergy(entry, elapsed);
   const phase = (player.slot || 0) * 1.7 + (opts.phaseOffset || 0);
   const beatPhase = elapsed / (60 / Math.max(30, bpm)) + phase / Math.PI;
   const hopNorm = Math.abs(Math.sin(Math.PI * beatPhase));
-  const hop = hopNorm * (3 + 13 * energy);
+  const hop = hopNorm * (3 + 13 * energy) * Math.min(1.7, Math.max(0.8, scale / 0.88));
   const tilt = Math.sin(Math.PI * 2 * beatPhase) * 0.1 * (0.4 + 0.6 * energy);
   const squash = 0.22 * energy * (1 - hopNorm) - 0.45 * energy * hopNorm;
   const recentMiss = entry && entry.lastGrade === 'miss' && elapsed - (entry.lastAt ?? -10) < 0.8;
@@ -222,27 +229,33 @@ export function drawDancer(r, player, entry, opts = {}) {
     r.youMarker.top(x, y + 10, { scale });
   }
   const name = player.name ?? player.id;
-  r.text(opts.mine ? `${name} (you)` : name, x, y + 34, {
-    size: 23, weight: 800, align: 'center', baseline: 'middle',
+  r.text(name, x, y + 24 * scale, {
+    size: 22, weight: 800, align: 'center', baseline: 'middle',
     color: opts.mine ? palette.accent : palette.text,
-    maxWidth: 210, alpha: 0.95,
+    maxWidth: 190, alpha: 0.95,
   });
   const scoreLine = entry
     ? (entry.combo >= 3 ? `${entry.score} · ${entry.combo} combo` : `${entry.score}`)
     : '';
   if (scoreLine) {
-    r.text(scoreLine, x, y + 62, {
-      size: 21, weight: 700, align: 'center', baseline: 'middle',
+    r.text(scoreLine, x, y + 48 * scale, {
+      size: 20, weight: 700, align: 'center', baseline: 'middle',
       color: entry.combo >= 3 ? palette.accent : palette.textMuted,
       alpha: 0.95,
     });
   }
   // A small grade word for a just-judged note (the local player gets
-  // the big judgment word over the highway instead).
-  if (!opts.mine && entry && entry.lastGrade && elapsed - (entry.lastAt ?? -10) < 0.55) {
+  // the big judgment word over the highway instead). Front-row
+  // dancers skip it: above their heads sits the back row's labels,
+  // and the word would land on them (their hit bursts still show).
+  if (opts.showGradeWord !== false && !opts.mine && entry && entry.lastGrade
+    && elapsed - (entry.lastAt ?? -10) < 0.55) {
     const age = Math.max(0, elapsed - (entry.lastAt ?? elapsed));
     const label = entry.lastGrade === 'hold' ? 'Hold!' : entry.lastGrade[0].toUpperCase() + entry.lastGrade.slice(1);
-    r.text(label, x, y - hop - 150 * scale, {
+    // Just above the head: for front-row dancers this lands between
+    // the riser behind them and their own head, clear of the labels
+    // of the back row standing on that riser.
+    r.text(label, x, y - hop - 96 * scale - 30, {
       size: 26, weight: 800, align: 'center', baseline: 'middle',
       color: GRADE_MINI_COLORS[entry.lastGrade] || palette.text,
       alpha: 1 - age / 0.55,

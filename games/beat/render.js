@@ -11,7 +11,7 @@ import { getChart } from './chart.js';
 import { getSong } from '../../src/audio/songs.js';
 import { comboMultiplier } from './judge.js';
 import { sfx } from '../../src/audio/sfx.js';
-import { drawBackdrop, drawDancer, stageSpot } from './stage.js';
+import { drawBackdrop, drawDancer, stageSpot, RISER_TOP_Y } from './stage.js';
 import { LANE_COLORS, HIGHWAY_X, HIT_Y, laneCenter, drawHighway } from './highway.js';
 import { drawHud } from './hud.js';
 import { drawBeatFinale } from './finale.js';
@@ -154,7 +154,9 @@ export function renderBeat(r, view, ctx) {
     otherIndex += 1;
     spotsById[player.id] = spot;
     drawDancer(r, player, entriesById.get(player.id), {
-      x: spot.x, y: spot.y, elapsed, bpm, mode: ctx.mode || 'ffa', facing: spot.side > 0 ? 0 : Math.PI,
+      x: spot.x, y: spot.y, elapsed, bpm, mode: ctx.mode || 'ffa',
+      facing: spot.side > 0 ? 0 : Math.PI,
+      showGradeWord: spot.y <= RISER_TOP_Y,
     });
   }
 
@@ -175,7 +177,7 @@ export function renderBeat(r, view, ctx) {
   if (myPlayer) {
     drawDancer(r, myPlayer, myEntry, {
       x: HIGHWAY_X, y: 988, elapsed, bpm, mode: ctx.mode || 'ffa',
-      mine: true, facing: -Math.PI / 2, scale: 1.0,
+      mine: true, facing: -Math.PI / 2, scale: 1.5,
     });
   }
 

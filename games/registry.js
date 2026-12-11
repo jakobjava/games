@@ -411,6 +411,7 @@ export const games = [
   },
   {
     id: 'beat',
+    hidden: true,
     title: 'Beat Battle',
     tagline: 'Hit the notes on the beat. Most accurate wins.',
     modes: [
@@ -479,7 +480,6 @@ export const games = [
     ],
     load: () => import('./beat/game.js'),
     thumb: () => import('./beat/thumb.js'),
-    hidden: true,
   },
 ];
 

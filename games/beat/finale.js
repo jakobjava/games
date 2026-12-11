@@ -192,7 +192,7 @@ export function drawBeatFinale(r, view, ctx, elapsed) {
       x: spot.x, y: spot.y, elapsed, bpm, mode: ctx.mode || 'ffa',
       facing: spot.side > 0 ? 0 : Math.PI,
       energy: 0.25 * (1 - settle * 0.5),
-      scale: 0.9,
+      scale: 1.32,
     });
   }
 
