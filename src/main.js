@@ -1,8 +1,12 @@
 import { games } from '../games/registry.js';
-import { soloStartGameId, startSoloDevMatch } from './app/flow.js';
+import {
+  soloOlympiadShortcut, soloStartGameId, startSoloDevMatch, startSoloDevOlympiad,
+} from './app/flow.js';
 import homeScene from './scenes/home.js';
 import lobbyScene from './scenes/lobby.js';
 import matchScene from './scenes/match.js';
+import standingsScene from './scenes/standings.js';
+import voteScene from './scenes/vote.js';
 
 const scenes = new Map();
 let currentScene = null;
@@ -44,13 +48,24 @@ export function goto(name, params = {}) {
 registerScene('home', homeScene);
 registerScene('lobby', lobbyScene);
 registerScene('match', matchScene);
+registerScene('standings', standingsScene);
+registerScene('vote', voteScene);
 
-// Dev shortcut only (not part of the normal flow): `#solo-start=golf` or
-// `#solo-start=brawl` starts a solo quick play match immediately, with
-// three bots, so screenshots can show the intro card and the game.
+// Dev shortcut only (not part of the normal flow): `#solo-olympiad`
+// starts a Short solo Olympiad with three bots and Random choices at
+// once, so screenshots can show standings and the podium. Add
+// `&autoplay=1` to resolve matches instantly with bots headless, and
+// `&stage=standings|final|vote|showdown` to hold on that screen.
 const soloStartHash = window.location.hash;
 const soloStartId = soloStartGameId(soloStartHash);
-if (soloStartId && games.some((entry) => entry && entry.id === soloStartId)) {
+if (soloOlympiadShortcut(soloStartHash)) {
+  void startSoloDevOlympiad({ hash: soloStartHash, games, goto })
+    .then((started) => {
+      if (!started) {
+        goto('home');
+      }
+    });
+} else if (soloStartId && games.some((entry) => entry && entry.id === soloStartId)) {
   void startSoloDevMatch({ hash: soloStartHash, games, goto })
     .then((started) => {
       if (!started) {
