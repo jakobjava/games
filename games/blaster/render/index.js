@@ -1,7 +1,7 @@
 import { clamp } from '../../../src/engine/math.js';
 import { PLAYER_HEIGHT } from '../../../src/engine/mover3d.js';
 import { groundHeightAt } from '../../../src/engine/world3d.js';
-import { getMapWorld, mapById } from '../maps/index.js';
+import { getMapNav, getMapWorld, mapById } from '../maps/index.js';
 import { CROUCH_HEIGHT } from '../movement.js';
 import { buildMap, makeJumpPad, padColorForMap, disposeMapGeometries } from './map.js';
 import {
@@ -151,6 +151,9 @@ function ensureMap(mapId) {
   rig.worldGroup.add(rig.mapRecord.group);
   rig.mapId = map.id;
   rig.world = getMapWorld(map);
+  // Build the per-map bot nav graph now, while the intro card loads, so
+  // the first play tick does not stall on it (it costs a few hundred ms).
+  getMapNav(map);
 }
 
 /**
