@@ -137,7 +137,6 @@ export const games = [
         ]
       }
     ],
-    hidden: true,
     load: () => import('./blaster/game.js'),
   },
   {
