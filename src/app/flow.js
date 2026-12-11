@@ -13,6 +13,10 @@ import { VERSION_MISMATCH_MESSAGE, hasVersionMismatch } from '../lobby/version-c
 import { VERSION } from '../version.js';
 
 const ONLINE_START_DELAY_MS = 6000;
+import { defaultSettings, updateOlympiad } from '../lobby/state.js';
+import { createSimulation } from '../engine/sim.js';
+import { createOlympiad } from '../olympiad/olympiad.js';
+import { createOlympiadRun } from '../olympiad/run.js';
 
 /**
  * Build the parameters handed to the match scene for quick play.
@@ -257,14 +261,203 @@ export async function startSoloDevMatch(ctx = {}) {
   });
 }
 
+/** Load one registry entry's game module. @param {object} entry - Registry entry. @returns {Promise<object>} The module. */
+async function loadEntry(entry) {
+  const loaded = await entry.load();
+  return loaded && loaded.default ? loaded.default : loaded;
+}
+
 /**
- * Placeholder for the Olympiad flow, wired up by a later integration task.
- * @param {object} [ctx={}] - Optional showMessage callback.
- * @returns {boolean} Always false for now.
+ * Load every catalog game once, merging loaded metadata (showdown,
+ * kind, dimension) that lazy registry entries do not carry.
+ * @param {Array<object>} games - Registry entries. @returns {Promise<object>} Enriched entries.
+ */
+async function enrichCatalog(games) {
+  const catalog = [];
+  const loadedById = new Map();
+  for (const entry of games || []) {
+    if (!entry || !entry.id) continue;
+    let game = null;
+    if (typeof entry.load === 'function') {
+      try {
+        game = await loadEntry(entry);
+      } catch (error) {
+        console.warn(`Could not load ${entry.id} for the Olympiad:`, error);
+      }
+    }
+    if (game) loadedById.set(entry.id, game);
+    catalog.push({
+      ...entry,
+      title: entry.title || game?.title || entry.id,
+      tagline: entry.tagline || game?.tagline || '',
+      showdown: game?.showdown ?? entry.showdown ?? false,
+      kind: game?.kind ?? entry.kind,
+      dimension: game?.dimension ?? entry.dimension,
+    });
+  }
+  return { catalog, loadedById };
+}
+
+/** Resolve a match instantly by simulating it with bots headless. @param {object} game - Game module. @param {object} step - Match step. @param {object} settings - Defaults. @returns {object} Results. */
+function headlessResults(game, step, settings) {
+  const players = step.participants.map((player) => ({
+    ...player, isBot: true, difficulty: player.difficulty || 'normal',
+  }));
+  const sim = createSimulation(game, {
+    players, teams: step.teams, mode: step.mode, seed: step.seed, settings,
+  });
+  const maxTicks = Math.ceil((game.roundSeconds || 90) * 1.5 * 60);
+  while (!sim.isOver() && sim.tick < maxTicks) sim.step({});
+  return sim.results();
+}
+
+/**
+ * Dev shortcut only: parse a `#solo-olympiad` hash, with optional
+ * `&autoplay=1` and `&stage=standings|final|vote|showdown` holds.
+ * @param {string} hash - Location hash. @returns {object|null} Flags, or null.
+ */
+export function soloOlympiadShortcut(hash) {
+  if (typeof hash !== 'string') return null;
+  const match = /^#?solo-olympiad(?:&([a-z0-9=&-]*))?$/i.exec(hash.trim());
+  if (!match) return null;
+  const pairs = {};
+  for (const part of (match[1] || '').split('&')) {
+    const [key, value] = part.split('=');
+    if (key) pairs[key.toLowerCase()] = value || '';
+  }
+  return { autoplay: pairs.autoplay === '1', stage: pairs.stage || null };
+}
+
+/**
+ * Start a Short solo Olympiad (5 rounds, 3 bots, Random) for `#solo-olympiad`.
+ * @param {object} [ctx={}] - Hash, games, goto, optional seed or name.
+ * @returns {Promise<boolean>} True when the Olympiad was opened.
+ */
+export async function startSoloDevOlympiad(ctx = {}) {
+  const hash = ctx.hash
+    ?? (typeof window !== 'undefined' ? window.location.hash : '');
+  const shortcut = soloOlympiadShortcut(hash);
+  if (!shortcut || !(ctx.games || []).length) return false;
+  const gameChoice = shortcut.stage === 'vote' ? 'vote' : 'random';
+  let lobby = updateOlympiad({ ...createLobbyState(ctx.games), view: 'olympiad' },
+    { type: 'solo', gameChoice, rounds: 5, showdown: true });
+  lobby = syncAssignments(setBotFillTo(lobby, 4), ['local-player']);
+  return startOlympiad({
+    lobby,
+    humans: [{ id: 'local-player', name: ctx.name || 'You' }],
+    games: ctx.games,
+    seed: ctx.seed ?? 7,
+    goto: ctx.goto,
+    myId: 'local-player',
+    room: null,
+    autoplay: shortcut.autoplay,
+    stage: shortcut.stage,
+    showMessage: ctx.showMessage,
+  });
+}
+
+/**
+ * Start an Olympiad and play it through with the run driver: vote or
+ * announce each round, matches, standings, showdown, podium, lobby.
+ * Offline and solo for now; several humans get a calm message until
+ * online Olympiads land. A context without a lobby (the old lobby
+ * stub call) gets the same "coming soon" message it always showed.
+ * @param {object} [ctx={}] - Lobby, humans, games, seed, goto, myId, room,
+ *   net, name, onDone, onOlympiadState, showMessage, dev autoplay/stage.
+ * @returns {Promise<boolean>|boolean} False if it cannot start, else the run.
  */
 export function startOlympiad(ctx = {}) {
-  if (ctx && typeof ctx.showMessage === 'function') {
-    ctx.showMessage('Olympiad coming soon');
+  const showMessage = typeof ctx.showMessage === 'function' ? ctx.showMessage : () => {};
+  const fail = (message) => { showMessage(message); return false; };
+  if (!ctx.lobby) return fail('Olympiad coming soon');
+  if (typeof ctx.goto !== 'function') return fail('Olympiad is not available yet.');
+  const found = (ctx.humans || []).filter((human) => human && human.id);
+  const humans = found.length > 0 ? found : [{ id: ctx.myId || 'local-player', name: ctx.name || 'You' }];
+  const games = ctx.games || [];
+  const lobby = { ...ctx.lobby, view: 'olympiad' };
+  const reason = validateStart(lobby, humans, games);
+  if (reason) return fail(reason);
+  if (isMultiplayerStart(ctx, humans)) {
+    return fail('Online Olympiad arrives with the next update');
   }
-  return false;
+  return (async () => {
+    const { catalog, loadedById } = await enrichCatalog(games);
+    const byId = new Map(catalog.map((entry) => [entry.id, entry]));
+    const participants = buildParticipants(lobby, humans, catalog);
+    const setup = lobby.olympiad || {};
+    const teams = setup.type === 'teams'
+      ? buildTeams(participants, 'teams', getActiveTeamCount(lobby))
+      : [];
+    const showScene = (name, params) => new Promise((resolve, reject) => {
+      try { ctx.goto(name, { ...params, onDone: (result) => resolve(result) }); }
+      catch (error) { reject(error); }
+    });
+    const playMatch = async (step) => {
+      const entry = byId.get(step.gameId) || step.game;
+      const game = loadedById.get(step.gameId) || (entry ? await loadEntry(entry) : null);
+      if (!game) throw new Error(`Game not available: ${step.gameId}`);
+      const settings = defaultSettings(entry);
+      if (ctx.autoplay) return headlessResults(game, step, settings);
+      return showScene('match', {
+        gameId: step.gameId, game, mode: step.mode, participants: step.participants,
+        teams: step.teams, seed: step.seed, settings,
+        myId: ctx.myId, net: ctx.net, room: ctx.room,
+      });
+    };
+    const vote = async (step) => {
+      if (ctx.autoplay && ctx.stage !== 'vote') return {};
+      return showScene('vote', {
+        options: step.games, participants: step.participants, myId: ctx.myId,
+        round: step.round, rounds: step.rounds, multiplier: step.multiplier,
+        durationSeconds: ctx.stage === 'vote' ? Infinity : undefined, onVote: ctx.onVote,
+      });
+    };
+    const showStandings = (step) => showScene('standings', {
+      kind: 'standings', state: step.state, participants: step.participants,
+      teams: step.teams, rows: step.rows, round: step.round, rounds: step.rounds,
+      highlights: step.highlights, nextLabel: step.label, nextMultiplier: step.multiplier,
+      durationSeconds: ctx.stage === 'standings' ? Infinity
+        : ctx.autoplay ? (ctx.stage === 'final' ? 0.8 : 2.5) : undefined,
+    });
+    const showShowdown = (step) => showScene('standings', {
+      kind: 'showdown', state: step.state, participants: step.participants,
+      teams: step.teams, aName: step.aName, bName: step.bName, wins: step.wins,
+      gameTitle: step.game ? step.game.title : '',
+      durationSeconds: ctx.stage === 'showdown' ? Infinity
+        : ctx.autoplay ? 1.2 : undefined,
+    });
+    const showFinal = (step) => showScene('standings', {
+      kind: 'final', state: step.state, participants: step.participants,
+      teams: step.teams, rows: step.rows, finalOrder: step.standings,
+    });
+    const initial = createOlympiad({
+      type: setup.type, rounds: setup.rounds, gameChoice: setup.gameChoice,
+      pickedGames: setup.pickedGames, showdown: setup.showdown,
+      participants, teams, seed: ctx.seed ?? 0,
+    });
+    const run = createOlympiadRun({
+      state: initial, catalog, participants, teams, playMatch, vote,
+      showStandings, showShowdown, showFinal, onOlympiadState: ctx.onOlympiadState,
+    });
+    let finalState;
+    try {
+      finalState = await run.run();
+    } catch (error) {
+      console.warn('The Olympiad could not continue:', error);
+      fail('The Olympiad could not continue. Back to the lobby.');
+      try { ctx.goto('lobby', lobbyReturnParams(ctx, humans)); } catch { /* already leaving */ }
+      return false;
+    }
+    try {
+      ctx.goto('lobby', lobbyReturnParams(ctx, humans));
+    } catch (error) {
+      if (error && typeof error.message === 'string'
+        && error.message.includes('Unknown scene')) {
+        return fail('Olympiad scenes not available yet.');
+      }
+      throw error;
+    }
+    if (typeof ctx.onDone === 'function') ctx.onDone(finalState);
+    return true;
+  })();
 }

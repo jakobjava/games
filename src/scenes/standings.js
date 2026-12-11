@@ -1,0 +1,206 @@
+import { createRenderer } from '../gfx/renderer.js';
+import { loadFonts } from '../gfx/text.js';
+import { palette } from '../gfx/palette.js';
+import { createLoop } from '../engine/loop.js';
+import { createRng } from '../engine/rng.js';
+import { sfx } from '../audio/sfx.js';
+import { buildStandings } from '../olympiad/run.js';
+import { finalStandings } from '../olympiad/olympiad.js';
+import { drawFinal, drawShowdown, drawStandings } from './standings-draw.js';
+
+const STANDINGS_SECONDS = 8;
+const SHOWDOWN_SECONDS = 3.5;
+const CONFETTI_COLORS = [
+  palette.accent, palette.p0, palette.p1, palette.p2, palette.p3,
+  palette.p4, palette.p5, palette.p6, palette.p7, palette.success, palette.water,
+];
+
+let activeSession = null;
+
+/**
+ * Destroy a session's loop, renderer and listeners. Safe to repeat.
+ * @param {object} session - The scene session.
+ * @returns {void}
+ */
+function teardownSession(session) {
+  if (!session || session.destroyed) return;
+  session.destroyed = true;
+  if (activeSession === session) activeSession = null;
+  if (session.loop) session.loop.stop();
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', session.onKey);
+  }
+  if (session.canvas && typeof session.canvas.removeEventListener === 'function') {
+    session.canvas.removeEventListener('mousedown', session.onClick);
+  }
+  session.renderer.destroy();
+}
+
+/**
+ * Finish the scene once and hand control back to the flow.
+ * @param {object} session - The scene session.
+ * @returns {void}
+ */
+function finishSession(session) {
+  if (session.destroyed || session.done) return;
+  session.done = true;
+  const onDone = session.onDone;
+  teardownSession(session);
+  if (typeof onDone === 'function') onDone();
+}
+
+/**
+ * Advance scene timers, burst confetti on the podium, and time out.
+ * @param {object} session - The scene session.
+ * @param {number} dt - Frame time in seconds.
+ * @returns {void}
+ */
+function advanceSession(session, dt) {
+  if (session.destroyed || session.done) return;
+  session.elapsed += dt;
+  if (session.kind === 'final' && session.elapsed - session.lastConfetti >= 0.55) {
+    session.lastConfetti = session.elapsed;
+    const burst = session.renderer.particles;
+    burst.burst(session.rng.range(220, 1700), 150, {
+      count: 26, colors: CONFETTI_COLORS, shape: session.rng.pick(['square', 'star', 'circle']),
+      speed: [70, 230], direction: Math.PI / 2, spread: 1.5, size: [5, 11],
+      life: [1.1, 2.1], gravity: 260, drag: 0.6, spin: 6,
+    });
+  }
+  if (Number.isFinite(session.duration) && session.elapsed >= session.duration) {
+    finishSession(session);
+  }
+}
+
+/**
+ * Resolve the showdown names and avatars from plain params.
+ * @param {object} session - The scene session.
+ * @returns {void}
+ */
+function resolveShowdown(session) {
+  const byId = (id) => session.participants.find((p) => String(p.id) === String(id)) || null;
+  const teamById = (id) => session.teams.find((t) => String(t.id) === String(id)) || null;
+  const firstMember = (id) => {
+    const team = teamById(id);
+    const member = team?.members?.[0];
+    return member ? byId(member) : null;
+  };
+  const showdown = session.state?.showdown || {};
+  session.aName = session.aName || showdown.a || '';
+  session.bName = session.bName || showdown.b || '';
+  if (session.mode === 'teams') {
+    session.aName = session.aName === showdown.a
+      ? teamById(showdown.a)?.name || session.aName : session.aName;
+    session.bName = session.bName === showdown.b
+      ? teamById(showdown.b)?.name || session.bName : session.bName;
+    session.aPlayer = byId(showdown.a) || firstMember(showdown.a);
+    session.bPlayer = byId(showdown.b) || firstMember(showdown.b);
+  } else {
+    session.aPlayer = byId(showdown.a);
+    session.bPlayer = byId(showdown.b);
+    session.aName = session.aPlayer?.name || session.aName;
+    session.bName = session.bPlayer?.name || session.bName;
+  }
+  const wins = showdown.wins || {};
+  session.winsA = Number(session.winsA ?? wins[showdown.a]) || 0;
+  session.winsB = Number(session.winsB ?? wins[showdown.b]) || 0;
+}
+
+export default {
+  /**
+   * Show standings, the showdown card, or the final podium.
+   * @param {object} params - Plain step data plus onDone and timings.
+   * @param {{canvas: HTMLElement, goto: Function}} app - The app context.
+   * @returns {void}
+   */
+  enter(params = {}, app) {
+    if (activeSession) teardownSession(activeSession);
+    const kindValue = params.kind || params.phase || 'standings';
+    const kind = kindValue === 'podium' ? 'final' : kindValue;
+    const state = params.state || {};
+    const participants = params.participants || params.players || [];
+    const teams = params.teams || [];
+    const suppliedRows = Array.isArray(params.rows) && params.rows.length > 0 ? params.rows : null;
+    const rows = suppliedRows || buildStandings(state, participants, teams);
+    const order = params.finalOrder || params.standings
+      || (kind === 'final' && state && Object.keys(state).length > 0 ? finalStandings(state) : null);
+    const byId = new Map(rows.map((row) => [String(row.id), row]));
+    const orderedRows = order
+      ? [...order.map((id) => byId.get(String(id))).filter(Boolean),
+        ...rows.filter((row) => !order.map(String).includes(String(row.id)))]
+      : rows;
+    const duration = params.durationSeconds !== undefined
+      ? params.durationSeconds
+      : kind === 'standings' ? STANDINGS_SECONDS
+        : kind === 'showdown' ? SHOWDOWN_SECONDS : Infinity;
+    const session = {
+      kind, state, participants, teams, rows, orderedRows,
+      mode: params.mode || (state.type === 'teams' ? 'teams' : 'ffa'),
+      round: params.round, rounds: params.rounds, title: params.title,
+      nextMultiplier: params.nextMultiplier ?? params.multiplierNext ?? 1,
+      nextLabel: params.nextLabel || '',
+      highlights: params.highlights
+        || (Array.isArray(state.history) ? state.history[state.history.length - 1]?.highlights || [] : []),
+      aName: params.aName, bName: params.bName,
+      aPlayer: params.aPlayer || null, bPlayer: params.bPlayer || null,
+      winsA: params.winsA, winsB: params.winsB,
+      gameTitle: params.gameTitle || params.game?.title || '',
+      duration, elapsed: 0, lastConfetti: -1,
+      onDone: params.onDone, canvas: app.canvas,
+      renderer: createRenderer(app.canvas),
+      loop: null, done: false, destroyed: false,
+      rng: createRng(params.seed ?? 99),
+      onKey: null, onClick: null, started: false,
+    };
+    if (kind === 'showdown') resolveShowdown(session);
+    activeSession = session;
+
+    const canContinue = () => kind !== 'final' || session.elapsed >= 0.8;
+    session.onKey = (event) => {
+      if (!event || event.code !== 'Space' || !canContinue()) return;
+      finishSession(session);
+    };
+    if (typeof window !== 'undefined') window.addEventListener('keydown', session.onKey);
+    session.onClick = () => {
+      if (session.elapsed >= 0.5 && canContinue()) finishSession(session);
+    };
+    if (app.canvas && typeof app.canvas.addEventListener === 'function') {
+      app.canvas.addEventListener('mousedown', session.onClick);
+    }
+
+    const renderFrame = (alpha, frameSeconds) => {
+      if (session.destroyed || session.done) return;
+      session.renderer.update(frameSeconds || 0);
+      advanceSession(session, frameSeconds || 0);
+      if (session.destroyed || session.done) return;
+      const renderer = session.renderer;
+      renderer.begin();
+      if (kind === 'final') drawFinal(renderer, session);
+      else if (kind === 'showdown') drawShowdown(renderer, session);
+      else drawStandings(renderer, session);
+      renderer.drawEffects();
+      renderer.end();
+    };
+    session.loop = createLoop({ step() {}, render: renderFrame });
+
+    const start = () => {
+      if (session.destroyed || session.done || session.started) return;
+      session.started = true;
+      if (kind === 'final') {
+        const sounds = params.sfx && typeof params.sfx.play === 'function' ? params.sfx : sfx;
+        try { sounds.play('win'); } catch { /* sound is optional feedback */ }
+      }
+      for (let frame = 0; frame < 15; frame += 1) renderFrame(0, 1 / 60);
+      if (!session.destroyed && !session.done) session.loop.start();
+    };
+    loadFonts().then(start).catch(start);
+  },
+
+  /**
+   * Tear down the active standings session, if any.
+   * @returns {void}
+   */
+  exit() {
+    if (activeSession) teardownSession(activeSession);
+  },
+};
