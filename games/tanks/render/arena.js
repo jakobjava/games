@@ -6,8 +6,8 @@
 import { alpha, palette, shade, tint } from '../../../src/gfx/palette.js';
 import { createRng } from '../../../src/engine/rng.js';
 import {
-  ARENA_X, ARENA_Y, CELL_SIZE, GRID_COLS, GRID_ROWS, MAZE_HEIGHT, MAZE_WIDTH,
-  wallsFromCode,
+  ARENA_X, ARENA_Y, CELL_HEIGHT, CELL_WIDTH, GRID_COLS, GRID_ROWS,
+  MAZE_HEIGHT, MAZE_WIDTH, wallsFromCode,
 } from '../maze.js';
 
 const FLOOR_A = palette.surface;
@@ -35,13 +35,13 @@ function buildFloorDots() {
   const dots = [];
   for (let row = 0; row < GRID_ROWS; row += 1) {
     for (let col = 0; col < GRID_COLS; col += 1) {
-      const cellX = ARENA_X + col * CELL_SIZE;
-      const cellY = ARENA_Y + row * CELL_SIZE;
+      const cellX = ARENA_X + col * CELL_WIDTH;
+      const cellY = ARENA_Y + row * CELL_HEIGHT;
       const count = rng.int(0, 2);
       for (let index = 0; index < count; index += 1) {
         dots.push({
-          x: cellX + rng.range(16, CELL_SIZE - 16),
-          y: cellY + rng.range(16, CELL_SIZE - 16),
+          x: cellX + rng.range(16, CELL_WIDTH - 16),
+          y: cellY + rng.range(14, CELL_HEIGHT - 14),
           r: rng.range(2.5, 5),
           light: rng.next() < 0.3,
         });
@@ -78,7 +78,8 @@ export function drawArena(r, view) {
   if (!r || !r.shape) {
     return;
   }
-  const panelPad = 26;
+  // The floor panel fills exactly the space between the HUD bands.
+  const panelPad = 18;
   r.shape.roundRect(
     ARENA_X - panelPad,
     ARENA_Y - panelPad,
@@ -91,10 +92,10 @@ export function drawArena(r, view) {
   for (let row = 0; row < GRID_ROWS; row += 1) {
     for (let col = 0; col < GRID_COLS; col += 1) {
       r.shape.rect(
-        ARENA_X + col * CELL_SIZE,
-        ARENA_Y + row * CELL_SIZE,
-        CELL_SIZE,
-        CELL_SIZE,
+        ARENA_X + col * CELL_WIDTH,
+        ARENA_Y + row * CELL_HEIGHT,
+        CELL_WIDTH,
+        CELL_HEIGHT,
         { fill: (col + row) % 2 === 0 ? FLOOR_A : FLOOR_B, outline: null, width: 0 },
       );
     }

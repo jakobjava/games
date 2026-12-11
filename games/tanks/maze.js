@@ -1,6 +1,7 @@
 // Maze grid, wall encoding, spawn points and cell pathfinding.
 //
-// The maze is a 13 by 7 grid of square cells. Walls sit on cell edges and
+// The maze is a 13 by 7 grid of rectangular cells fitted between the
+// top and bottom HUD bands. Walls sit on cell edges and
 // are encoded as one string per round: a '1' per present edge, '0' per open
 // edge. Vertical edges come first (14 boundaries times 7 rows), then
 // horizontal edges (8 boundaries times 13 columns), 202 characters total.
@@ -9,12 +10,18 @@
 
 export const GRID_COLS = 13;
 export const GRID_ROWS = 7;
-export const CELL_SIZE = 130;
-export const ARENA_X = 115;
-export const ARENA_Y = 140;
+export const CELL_WIDTH = 136;
+export const CELL_HEIGHT = 112;
+// The playfield sits between clear HUD bands: the top band (0 to 180)
+// holds the score panel, round pill and feed, and the bottom band
+// (1000 to 1080) holds the local status bar, so no panel covers a tank.
+export const TOP_BAND_HEIGHT = 180;
+export const BOTTOM_BAND_TOP = 1000;
+export const ARENA_X = 76;
+export const ARENA_Y = 198;
 export const WALL_THICKNESS = 18;
-export const MAZE_WIDTH = GRID_COLS * CELL_SIZE;
-export const MAZE_HEIGHT = GRID_ROWS * CELL_SIZE;
+export const MAZE_WIDTH = GRID_COLS * CELL_WIDTH;
+export const MAZE_HEIGHT = GRID_ROWS * CELL_HEIGHT;
 export const WALL_CODE_LENGTH = (GRID_COLS + 1) * GRID_ROWS + (GRID_ROWS + 1) * GRID_COLS;
 
 const LOOP_WALLS_MIN = 14;
@@ -76,8 +83,8 @@ export function spawnCells(count) {
  */
 export function cellCenter(col, row) {
   return {
-    x: ARENA_X + col * CELL_SIZE + CELL_SIZE / 2,
-    y: ARENA_Y + row * CELL_SIZE + CELL_SIZE / 2,
+    x: ARENA_X + col * CELL_WIDTH + CELL_WIDTH / 2,
+    y: ARENA_Y + row * CELL_HEIGHT + CELL_HEIGHT / 2,
   };
 }
 
@@ -88,8 +95,8 @@ export function cellCenter(col, row) {
  * @returns {{col: number, row: number}} The cell.
  */
 export function cellAt(x, y) {
-  const col = Math.max(0, Math.min(GRID_COLS - 1, Math.floor((x - ARENA_X) / CELL_SIZE)));
-  const row = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor((y - ARENA_Y) / CELL_SIZE)));
+  const col = Math.max(0, Math.min(GRID_COLS - 1, Math.floor((x - ARENA_X) / CELL_WIDTH)));
+  const row = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor((y - ARENA_Y) / CELL_HEIGHT)));
   return { col, row };
 }
 
@@ -184,29 +191,29 @@ export function wallsFromCode(code) {
   const walls = [];
   const half = WALL_THICKNESS / 2;
   for (let boundary = 0; boundary <= GRID_COLS; boundary += 1) {
-    const lineX = ARENA_X + boundary * CELL_SIZE;
+    const lineX = ARENA_X + boundary * CELL_WIDTH;
     for (let row = 0; row < GRID_ROWS; row += 1) {
       if (text[verticalEdgeIndex(boundary, row)] !== '1') {
         continue;
       }
       walls.push({
         x: lineX - half,
-        y: ARENA_Y + row * CELL_SIZE - half,
+        y: ARENA_Y + row * CELL_HEIGHT - half,
         w: WALL_THICKNESS,
-        h: CELL_SIZE + WALL_THICKNESS,
+        h: CELL_HEIGHT + WALL_THICKNESS,
       });
     }
   }
   for (let boundary = 0; boundary <= GRID_ROWS; boundary += 1) {
-    const lineY = ARENA_Y + boundary * CELL_SIZE;
+    const lineY = ARENA_Y + boundary * CELL_HEIGHT;
     for (let col = 0; col < GRID_COLS; col += 1) {
       if (text[horizontalEdgeIndex(boundary, col)] !== '1') {
         continue;
       }
       walls.push({
-        x: ARENA_X + col * CELL_SIZE - half,
+        x: ARENA_X + col * CELL_WIDTH - half,
         y: lineY - half,
-        w: CELL_SIZE + WALL_THICKNESS,
+        w: CELL_WIDTH + WALL_THICKNESS,
         h: WALL_THICKNESS,
       });
     }
@@ -229,9 +236,9 @@ export function wallSegmentsFromCode(code) {
       }
       segments.push({
         vertical: true,
-        line: ARENA_X + boundary * CELL_SIZE,
-        from: ARENA_Y + row * CELL_SIZE,
-        to: ARENA_Y + (row + 1) * CELL_SIZE,
+        line: ARENA_X + boundary * CELL_WIDTH,
+        from: ARENA_Y + row * CELL_HEIGHT,
+        to: ARENA_Y + (row + 1) * CELL_HEIGHT,
       });
     }
   }
@@ -242,9 +249,9 @@ export function wallSegmentsFromCode(code) {
       }
       segments.push({
         vertical: false,
-        line: ARENA_Y + boundary * CELL_SIZE,
-        from: ARENA_X + col * CELL_SIZE,
-        to: ARENA_X + (col + 1) * CELL_SIZE,
+        line: ARENA_Y + boundary * CELL_HEIGHT,
+        from: ARENA_X + col * CELL_WIDTH,
+        to: ARENA_X + (col + 1) * CELL_WIDTH,
       });
     }
   }

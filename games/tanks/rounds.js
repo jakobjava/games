@@ -2,7 +2,8 @@
 // round wins or most wins after seven rounds takes the match.
 
 import {
-  ARENA_X, ARENA_Y, cellCenter, generateMazeCode, spawnCells, wallsFromCode,
+  ARENA_X, ARENA_Y, cellCenter, generateMazeCode, MAZE_HEIGHT, MAZE_WIDTH,
+  spawnCells, wallsFromCode,
 } from './maze.js';
 import { playerName, statsFor } from './results.js';
 
@@ -19,7 +20,10 @@ export const WINS_TO_MATCH = 3;
  */
 function createTank(info, spawn) {
   const center = cellCenter(spawn.col, spawn.row);
-  const facing = Math.atan2(ARENA_Y + 455 - center.y, ARENA_X + 845 - center.x);
+  const facing = Math.atan2(
+    ARENA_Y + MAZE_HEIGHT / 2 - center.y,
+    ARENA_X + MAZE_WIDTH / 2 - center.x,
+  );
   return {
     id: info.id,
     team: info.team === undefined ? null : info.team,

@@ -75,8 +75,10 @@ between, so the delay is real.
 
 ## Implementation notes
 
-- `maze.js`: the 13 by 7 cell grid, wall code encoding, maze generation
-  (spanning tree plus loop walls), spawn spread and cell pathfinding.
+- `maze.js`: the 13 by 7 cell grid fitted between the clear top HUD band
+  (0 to 180) and bottom HUD band (1000 to 1080) so no panel covers the
+  playfield, wall code encoding, maze generation (spanning tree plus loop
+  walls), spawn spread and cell pathfinding.
 - `movement.js`: driving, hull and turret turning, wall and tank
   separation, shared by `step` and `predictSelf`.
 - `path.js`: shell path casting against walls and circles, shared by

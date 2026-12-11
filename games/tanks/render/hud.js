@@ -11,9 +11,9 @@ import { BETWEEN_SECONDS, ROUND_TIME_LIMIT } from '../rounds.js';
 import { roundAnnouncement } from './state.js';
 
 const PANEL_X = 20;
-const PANEL_Y = 16;
-const PANEL_PAD = 14;
-const ROW_HEIGHT = 27;
+const PANEL_Y = 12;
+const PANEL_PAD = 12;
+const ROW_HEIGHT = 26;
 
 /**
  * Measure text with the renderer's text helper, tolerating fakes.

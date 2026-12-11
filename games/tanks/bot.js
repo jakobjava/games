@@ -1,7 +1,7 @@
 import { wrapAngle } from '../../src/engine/math.js';
 import {
-  ARENA_X, ARENA_Y, cellAt, cellCenter, findCellPath, MAZE_HEIGHT, MAZE_WIDTH,
-  openNeighbourCount,
+  ARENA_X, ARENA_Y, cellAt, cellCenter, CELL_HEIGHT, CELL_WIDTH, findCellPath,
+  MAZE_HEIGHT, MAZE_WIDTH, openNeighbourCount,
 } from './maze.js';
 import { castShellPath } from './path.js';
 import { enemyTanks, findFiringSolution, scoreAngle } from './aiming.js';
@@ -146,7 +146,8 @@ function pickTarget(state, me, ctx, difficulty, memory) {
   let bestPath = [];
   for (const enemy of enemies) {
     const path = findCellPath(state.wallCode, myCell, cellAt(enemy.x, enemy.y));
-    let score = path.length * 130 + Math.hypot(enemy.x - me.x, enemy.y - me.y) * 0.2;
+    let score = path.length * ((CELL_WIDTH + CELL_HEIGHT) / 2)
+      + Math.hypot(enemy.x - me.x, enemy.y - me.y) * 0.2;
     if (memory.targetId === enemy.id) {
       score -= 60;
     }

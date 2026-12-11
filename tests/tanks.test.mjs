@@ -4,8 +4,9 @@ import { createSimulation } from '../src/engine/sim.js';
 import { createRng } from '../src/engine/rng.js';
 import tanks from '../games/tanks/game.js';
 import {
-  ARENA_X, ARENA_Y, cellCenter, findCellPath, generateMazeCode, MAZE_HEIGHT,
-  MAZE_WIDTH, openNeighbourCount, spawnCells, WALL_CODE_LENGTH, wallsFromCode,
+  ARENA_X, ARENA_Y, BOTTOM_BAND_TOP, cellCenter, findCellPath, generateMazeCode,
+  MAZE_HEIGHT, MAZE_WIDTH, openNeighbourCount, spawnCells, TOP_BAND_HEIGHT,
+  WALL_CODE_LENGTH, wallsFromCode,
 } from '../games/tanks/maze.js';
 import { castShellPath } from '../games/tanks/path.js';
 import { findFiringSolution, scoreAngle } from '../games/tanks/aiming.js';
@@ -222,6 +223,22 @@ test('maze code has border walls, loops and full connectivity', () => {
     assert.ok(openInternal > 90, `seed ${seed} open edges ${openInternal}`);
     assert.ok(wallsFromCode(code).length > 40);
   }
+});
+
+test('the maze and its spawns stay clear of the top and bottom HUD bands', () => {
+  const walls = wallsFromCode(generateMazeCode(createRng(5)));
+  for (const wall of walls) {
+    assert.ok(wall.y >= TOP_BAND_HEIGHT, `wall top ${wall.y}`);
+    assert.ok(wall.y + wall.h <= BOTTOM_BAND_TOP, `wall bottom ${wall.y + wall.h}`);
+    assert.ok(wall.x >= 0 && wall.x + wall.w <= 1920);
+  }
+  for (const cell of spawnCells(8)) {
+    const center = cellCenter(cell.col, cell.row);
+    assert.ok(center.y - 26 >= TOP_BAND_HEIGHT);
+    assert.ok(center.y + 26 <= BOTTOM_BAND_TOP);
+  }
+  assert.ok(ARENA_X + MAZE_WIDTH <= 1920);
+  assert.ok(ARENA_Y + MAZE_HEIGHT <= BOTTOM_BAND_TOP);
 });
 
 test('spawn cells spread to opposite corners first and stay unique', () => {
