@@ -1,3 +1,17 @@
+@font-face {
+  font-family: 'Fredoka';
+  src: url('../../assets/fonts/Fredoka.ttf') format('truetype');
+  font-weight: 300 700;
+  font-display: block;
+}
+
+@font-face {
+  font-family: 'Nunito';
+  src: url('../../assets/fonts/Nunito.ttf') format('truetype');
+  font-weight: 200 1000;
+  font-display: block;
+}
+
 :root {
   --ink: #1E1A2E;
   --night: #221F36;
@@ -45,6 +59,8 @@ body {
   position: fixed;
   inset: 0;
   display: block;
+  width: 100%;
+  height: 100%;
 }
 
 #ui {
