@@ -1,11 +1,14 @@
 // Host side of match sync: latest raw input per player, tick inputs, and
-// the 20 Hz snapshot broadcast. See sync.js for the full API.
+// the snapshot broadcast (20 Hz by default, 30 Hz when the game asks for
+// `netRate: 30`). See sync.js for the full API.
 
 import { emptyInput, rawToTickInput } from '../engine/input-state.js';
 import { deepClone } from './interp.js';
 
-const SNAPSHOT_EVERY_TICKS = 3;
+const DEFAULT_SNAPSHOT_EVERY_TICKS = 3;
 const IDLE_MS = 3000;
+// Remote view ticks are clamped to this many ticks behind the host tick.
+const VIEW_TICK_WINDOW = 60;
 
 function defaultNow() {
   return performance.now();
@@ -26,15 +29,22 @@ function playerIdOf(from) {
  * @param {object} options.room - A `net.js` room; listens for `in` messages.
  * @param {object} options.sim - The simulation (`view`, `drainEvents`, `tick`).
  * @param {object} [options.clock] - Clock with `hostNow()` (host clock).
- * @param {object} [options.game] - The game module (kept for symmetry).
+ * @param {object} [options.game] - The game module; its `netRate` (20 to 30)
+ *   sets the snapshot rate.
  * @param {Array<string>} [options.playerIds] - Human ids when the room does
  *   not list players; `players` (objects with `id`/`isBot`) also works.
  * @param {Function} [options.now] - Local clock in ms, overriding `clock`.
  * @returns {{getInputs: Function, tick: Function, step: Function,
  *   sendResults: Function, receiveInput: Function, destroy: Function}} Host sync.
  */
-export function createHostSync({ room, sim, clock = null, game = null, playerIds, players, now } = {}) {
+export function createHostSync({ room, sim, clock = null, game = null, playerIds, players, now, netRate } = {}) {
   const nowMs = now ?? clock?.hostNow ?? defaultNow;
+  const rate = finiteNumber(netRate) && netRate > 0
+    ? netRate
+    : (game && finiteNumber(game.netRate) && game.netRate > 0 ? game.netRate : null);
+  const snapshotEveryTicks = rate === null
+    ? DEFAULT_SNAPSHOT_EVERY_TICKS
+    : Math.max(1, Math.round(60 / rate));
   const stored = new Map(); // playerId -> { raw, seq, receivedAt, lastPresses }
   let listeners = [];
   let internalTick = 0;
@@ -44,6 +54,21 @@ export function createHostSync({ room, sim, clock = null, game = null, playerIds
 
   function simTick() {
     return sim && finiteNumber(sim.tick) ? sim.tick : internalTick;
+  }
+
+  /**
+   * Clamp a client's view tick to the last 60 ticks. Host-local inputs
+   * carry no view tick and get the current tick, like bots in the sim.
+   * @param {*} viewTick - The view tick from the raw input.
+   * @param {number} currentTick - The host's current tick.
+   * @returns {number} The clamped view tick.
+   */
+  function clampViewTick(viewTick, currentTick) {
+    if (!finiteNumber(viewTick)) {
+      return currentTick;
+    }
+    const wanted = Math.trunc(viewTick);
+    return Math.min(currentTick, Math.max(currentTick - VIEW_TICK_WINDOW, wanted));
   }
 
   function knownIds() {
@@ -109,14 +134,21 @@ export function createHostSync({ room, sim, clock = null, game = null, playerIds
     }
     const inputs = {};
     const at = nowMs();
+    const currentTick = simTick();
     for (const id of knownIds()) {
       const entry = stored.get(id);
       if (!entry || at - entry.receivedAt > IDLE_MS) {
-        inputs[id] = emptyInput();
+        const idle = emptyInput();
+        idle.viewTick = currentTick;
+        inputs[id] = idle;
         continue;
       }
+      // rawToTickInput sanitizes look (yaw wrap, pitch clamp); the view
+      // tick is clamped here so stale or future values cannot rewind or
+      // fast-forward lag compensation.
       const converted = rawToTickInput(entry.raw, entry.lastPresses);
       entry.lastPresses = converted.presses;
+      converted.input.viewTick = clampViewTick(entry.raw.viewTick, currentTick);
       inputs[id] = converted.input;
     }
     cacheTick = tickKey;
@@ -133,14 +165,15 @@ export function createHostSync({ room, sim, clock = null, game = null, playerIds
   }
 
   /**
-   * Notify the sync that one sim step has run. Every 3rd tick a `snap`
-   * message is broadcast. Returns the inputs for the next tick.
+   * Notify the sync that one sim step has run. A `snap` message is
+   * broadcast every `snapshotEveryTicks` ticks (every 3rd at 20 Hz,
+   * every 2nd at 30 Hz). Returns the inputs for the next tick.
    * @returns {object} Inputs by player id (see `getInputs`).
    */
   function tick() {
     internalTick += 1;
     const currentTick = simTick();
-    if (currentTick % SNAPSHOT_EVERY_TICKS === 0 && sim && typeof sim.view === 'function') {
+    if (currentTick % snapshotEveryTicks === 0 && sim && typeof sim.view === 'function') {
       const events = typeof sim.drainEvents === 'function' ? sim.drainEvents() : [];
       room?.send?.('snap', {
         tick: currentTick,
@@ -177,6 +210,7 @@ export function createHostSync({ room, sim, clock = null, game = null, playerIds
     step,
     sendResults,
     receiveInput,
+    snapshotEveryTicks,
     destroy() {
       if (destroyed) return;
       destroyed = true;

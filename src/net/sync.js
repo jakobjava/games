@@ -16,11 +16,15 @@
 // `getInputs()` returns tick inputs `{ [playerId]: Input }` for every human
 // in the room, built from the latest `in` message per player with
 // `rawToTickInput` (press counters tracked across ticks, so a quick tap is
-// never missed). A human with no input for 3 s gets an empty input; bots
-// are left to the sim. `tick()` sends
-// `{ tick, sentAt, ack: { playerId: seq }, view, events }` on `snap` to
-// everyone else, where `events` are those drained from the sim since the
-// last snapshot. The host's own raw input can be fed with
+// never missed, and look angles sanitized). Each tick input also carries
+// `viewTick`: the tick the player was looking at, clamped to the last 60
+// ticks; host-local inputs without one get the current tick. A human with
+// no input for 3 s gets an empty input; bots are left to the sim. `tick()`
+// sends `{ tick, sentAt, ack: { playerId: seq }, view, events }` on `snap`
+// to everyone else, where `events` are those drained from the sim since
+// the last snapshot. Snapshots go out every 3rd tick (20 Hz), or every
+// 2nd tick when the game declares `netRate: 30` (also accepted directly
+// as a `netRate` option). The host's own raw input can be fed with
 // `receiveInput(playerId, rawWithSeq)` instead of a round trip.
 //
 // Client side:
@@ -30,10 +34,13 @@
 //   for (const event of sync.drainEvents()) game.onEvent?.(r, event, ctx);
 //   sync.onResults((results) => { ... }); // the host's `results` message
 //   sync.destroy();
-// `sendInput` sends `in` `{ seq, move, aim, buttons, presses }` to the host
-// when the raw input changes and at least every 50 ms, with increasing
-// `seq`. `getView()` renders at `hostNow() - 100 ms`, interpolating the
-// buffered snapshots (last 1 s); before 2 snapshots exist it uses the
+// `sendInput` sends `in` `{ seq, move, aim, look, buttons, presses,
+// viewTick }` to the host when the raw input changes and at least every
+// 50 ms, with increasing `seq`. `viewTick` is the simulation tick at the
+// interpolation render time (also exposed as `getViewTick()`), or null
+// before the first snapshot. `getView()` renders at `hostNow() - 100 ms`,
+// interpolating the buffered snapshots (last 1 s); before 2 snapshots
+// exist it uses the
 // latest one, and if snapshots stop it holds the last view. Events are
 // delivered once, when their snapshot's time is reached. If the game
 // provides `predictSelf`, the local entity is predicted (see below).

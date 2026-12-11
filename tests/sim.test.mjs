@@ -79,7 +79,7 @@ test('every participant gets a sanitized input, humans included', () => {
   assert.ok(Math.hypot(firstInputs.p3.move.x, firstInputs.p3.move.y) <= 1);
 
   sim.step({});
-  assert.deepEqual(captured.inputsByTick[1].p1, emptyInput());
+  assert.deepEqual(captured.inputsByTick[1].p1, { ...emptyInput(), viewTick: 1 });
 });
 
 test('bots get separate persistent memory objects', () => {
