@@ -102,8 +102,11 @@ and zero movement.
 ## Rendering `render(r, view, ctx)`
 
 This runs every frame on every machine, the host included. `view` is the interpolated
-snapshot. `ctx` holds `{ time, dt, myId, mode, players, teams }`, where `players` is the
-same list as in the simulation context.
+snapshot. `ctx` holds `{ time, dt, myId, mode, players, teams, input }`, where `players`
+is the same list as in the simulation context, and `input` is the local player's
+current Input (aim in world coordinates), or null for spectators and bots-only
+previews. Use `input` only for local feedback such as aim lines, never for game
+decisions.
 
 `r` is the drawing kit from `src/gfx/renderer.js`:
 
