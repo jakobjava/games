@@ -1,9 +1,6 @@
 import homeScene from './scenes/home.js';
-<<<<<<< HEAD
 import lobbyScene from './scenes/lobby.js';
-=======
 import matchScene from './scenes/match.js';
->>>>>>> task-008
 
 const scenes = new Map();
 let currentScene = null;
@@ -43,9 +40,6 @@ export function goto(name, params = {}) {
 }
 
 registerScene('home', homeScene);
-<<<<<<< HEAD
 registerScene('lobby', lobbyScene);
-=======
 registerScene('match', matchScene);
->>>>>>> task-008
 goto('home');
