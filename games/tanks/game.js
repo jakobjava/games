@@ -6,7 +6,8 @@ import { mineCountFor, MINE_ARM_SECONDS, updateMineTouches } from './combat.js';
 import { createMatchState, ROUND_TIME_LIMIT, updateRoundPhase } from './rounds.js';
 import { buildResults } from './results.js';
 import { botInput } from './bot.js';
-import { renderTanks } from './render.js';
+import { renderTanks } from './render/draw.js';
+import { onTanksEvent } from './render/effects.js';
 
 const ROUND_SECONDS = 180;
 
@@ -203,7 +204,7 @@ export default {
   },
 
   /**
-   * Draw the placeholder arena, tanks and HUD.
+   * Draw the maze, tanks, shells, mines and HUD.
    * @param {object} r - The renderer drawing kit.
    * @param {object} view - The interpolated snapshot.
    * @param {object} ctx - The render context.
@@ -211,6 +212,18 @@ export default {
    */
   render(r, view, ctx) {
     renderTanks(r, view, ctx);
+  },
+
+  /**
+   * React to fire, bounce, knockout, mine and round events with sound,
+   * particles and camera shake.
+   * @param {object} r - The renderer drawing kit.
+   * @param {object} event - The event with type and data.
+   * @param {object} ctx - The render context.
+   * @returns {void}
+   */
+  onEvent(r, event, ctx) {
+    onTanksEvent(r, event, ctx);
   },
 
   /**

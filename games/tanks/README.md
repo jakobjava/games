@@ -88,7 +88,12 @@ between, so the delay is real.
 - `aiming.js`, `bot.js` and `bot-move.js`: shot search, target choice,
   dodging, cover, corridor mines, line of sight and steering.
 - `results.js`: match ranking, team ranking, bonuses and highlights.
-- `render.js`: placeholder drawing for part A; part B replaces it.
+- `render/`: the real look split by responsibility: `arena.js` (toy wall
+  blocks and floor), `tanks.js` (treads, hulls, turrets, drivers and
+  wrecks), `projectiles.js` (shell trails and blinking mines), `hud.js`
+  (round wins, round pill, local fire and mine status, announcements),
+  `effects.js` (event sounds, particles and shake) and `state.js`
+  (render-only trails, recoil and hit marks).
 - The view carries the 202 character wall code, per-tank position,
   velocity, hull and turret angles, cooldown and mine count, plus
   shells and mines as bare positions.

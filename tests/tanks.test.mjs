@@ -11,6 +11,7 @@ import { castShellPath } from '../games/tanks/path.js';
 import { findFiringSolution, scoreAngle } from '../games/tanks/aiming.js';
 import { layMine, MINE_ARM_SECONDS } from '../games/tanks/combat.js';
 import { SHELL_SPEED } from '../games/tanks/shells.js';
+import { palette } from '../src/gfx/palette.js';
 
 const DT = 1 / 60;
 
@@ -651,6 +652,134 @@ test('a hard bot dodges away from the side an incoming shell passes on', () => {
   };
   const input = tanks.bot(sim.state, 'p1', ctx);
   assert.ok(input.move.y < -0.3, `expected a northward dodge, got ${JSON.stringify(input.move)}`);
+});
+
+/**
+ * Build a fake renderer drawing kit that records calls without a canvas.
+ * @returns {object} The fake renderer, with a calls record attached.
+ */
+function makeFakeRenderer() {
+  const calls = {
+    bursts: 0,
+    shakes: 0,
+    avatars: 0,
+    nameTags: 0,
+    strokePaths: [],
+  };
+  let path = [];
+  const ctx = {
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    scale() {},
+    beginPath() { path = []; },
+    moveTo(x, y) { path = [{ x, y }]; },
+    lineTo(x, y) { path.push({ x, y }); },
+    arc(x, y) { path.push({ x, y }); },
+    ellipse() {},
+    fill() {},
+    fillRect() {},
+    closePath() {},
+    stroke() {
+      if (path.length > 1) {
+        calls.strokePaths.push(path.slice());
+      }
+    },
+  };
+  const text = () => {};
+  text.measure = (value) => String(value).length * 12;
+  const youMarker = () => {};
+  youMarker.ground = () => {};
+  youMarker.top = () => {};
+  return {
+    calls,
+    ctx,
+    palette,
+    shape: {
+      rect() {},
+      roundRect() {},
+      circle() {},
+      line() {},
+      polygon() {},
+    },
+    text,
+    shadow() {},
+    nameTag() { calls.nameTags += 1; },
+    avatar() { calls.avatars += 1; },
+    youMarker,
+    particles: {
+      burst() { calls.bursts += 1; },
+    },
+    camera: {
+      shake() { calls.shakes += 1; },
+    },
+    screenSpace(fn) { fn(); },
+    afterEffects(fn) { fn(); },
+  };
+}
+
+test('render and event effects run against a fake renderer', () => {
+  const sim = makeSim(2);
+  const players = [
+    { id: 'p1', name: 'Player 1', slot: 0, team: null, isBot: false, difficulty: null },
+    { id: 'p2', name: 'Player 2', slot: 1, team: null, isBot: false, difficulty: null },
+  ];
+  const ctx = {
+    time: 2,
+    dt: DT,
+    myId: 'p1',
+    mode: 'ffa',
+    players,
+    teams: [],
+    input: null,
+  };
+  addShell(sim, 'p1', 400, 500, SHELL_SPEED, 0);
+  sim.state.mines.push({
+    id: sim.state.nextMineId, ownerId: 'p2', x: 700, y: 600, bornAt: 0,
+  });
+  sim.state.nextMineId += 1;
+  sim.state.roundTime = 2;
+
+  const fake = makeFakeRenderer();
+  const view = sim.view();
+  for (let frame = 0; frame < 4; frame += 1) {
+    ctx.time = 2 + frame * DT;
+    view.shells[0].x = 400 + frame * 18;
+    tanks.render(fake, view, ctx);
+  }
+  assert.equal(fake.calls.nameTags, 0);
+  assert.ok(fake.calls.avatars >= 2);
+  const hasTrail = fake.calls.strokePaths.some((path) => {
+    return path.some((point, index) => index > 0
+      && Math.abs(point.x - path[index - 1].x) > 10);
+  });
+  assert.equal(hasTrail, true);
+
+  const between = { ...view, phase: 'between', winners: ['p1'], timeLeft: 1.2 };
+  ctx.time = 2.2;
+  tanks.render(fake, between, ctx);
+
+  const events = [
+    { type: 'fire', data: { playerId: 'p1', shellId: 9, x: 500, y: 500, angle: 0 } },
+    { type: 'bounce', data: { playerId: 'p1', shellId: 9, x: 900, y: 500, bouncesLeft: 2 } },
+    { type: 'fizzle', data: { playerId: 'p1', shellId: 9, x: 950, y: 500 } },
+    { type: 'shellClash', data: { aId: 'p1', bId: 'p2', x: 600, y: 500 } },
+    { type: 'hit', data: { playerId: 'p2', byId: 'p1', x: 800, y: 500, cause: 'shell' } },
+    { type: 'ko', data: { playerId: 'p2', byId: 'p1', x: 800, y: 500, cause: 'shell' } },
+    { type: 'mineLay', data: { playerId: 'p1', mineId: 3, x: 500, y: 600 } },
+    { type: 'mineExplode', data: { mineId: 3, playerId: 'p1', x: 500, y: 600 } },
+    { type: 'roundStart', data: { round: 2 } },
+    { type: 'roundEnd', data: { round: 1, winners: ['p1'], winnerTeam: null, reason: 'elimination' } },
+    { type: 'feed', data: { text: 'Something happened.' } },
+    { type: 'mystery', data: {} },
+  ];
+  const burstsBefore = fake.calls.bursts;
+  for (const event of events) {
+    tanks.onEvent(fake, event, ctx);
+  }
+  assert.ok(fake.calls.bursts > burstsBefore);
+  assert.ok(fake.calls.shakes > 0);
 });
 
 test('bots fire shells and knock each other out in a full match', () => {
