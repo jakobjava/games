@@ -70,6 +70,8 @@ function createRig(r3d) {
     courseRecord: null,
     courseData: null,
     camState: createChaseState(),
+    camSubjectPos: null,
+    windAcc: 0,
     rollAcc: 0,
     rollX: 0,
     rollZ: 0,
@@ -146,6 +148,7 @@ function ensureCourse(courseId) {
   rig.courseData = course;
   rig.camInit = false;
   rig.camState = createChaseState();
+  rig.camSubjectPos = null;
   rig.rollReady = false;
 }
 
@@ -250,8 +253,23 @@ function updateScene(view, ctx, dt) {
   if (subject) {
     const course = rig.courseData;
     const pos = subjectPosition(subject, course);
+    // Snap (no damped swing) on the first frame, on a subject change, when
+    // the subject teleports (respawn), and when the local marble finishes
+    // waiting out a fall. Course heading anchors the snap yaw below.
+    let teleported = false;
+    if (rig.camSubjectPos && rig.subjectId === subject.id) {
+      const moved = Math.hypot(
+        pos.x - rig.camSubjectPos.x,
+        pos.y - rig.camSubjectPos.y,
+        pos.z - rig.camSubjectPos.z,
+      );
+      teleported = moved > 6;
+    }
+    const respawned = subject.id === ctx.myId && rig.wasWaiting && !((subject.wait || 0) > 0);
     const jumped = (!inFinale && rig.subjectId !== subject.id)
+      || teleported || respawned
       || (rig.camInit && Math.hypot(pos.x - cameraPos.x, pos.z - cameraPos.z) > 45);
+    rig.camSubjectPos = { x: pos.x, y: pos.y, z: pos.z };
     let tight = false;
     if (course && course.samples) {
       const idx = Math.round(subject.mi || 0);
@@ -269,16 +287,33 @@ function updateScene(view, ctx, dt) {
       const aheadS = course.samples[Math.min(course.samples.length - 1, idx + 7)];
       if (hereS && aheadS) lookDrop = clamp(hereS.y - aheadS.y, 0, 7);
     }
+    // Course heading at the subject (main sample `mi`; the checkpoint
+    // sample while waiting out a fall): snaps face down the course.
+    let courseYaw = subject.yawAngle || 0;
+    if (course && course.samples && course.samples.length > 0) {
+      let sampleIdx = Math.round(subject.mi || 0);
+      if ((subject.wait || 0) > 0) {
+        const cp = course.checkpoints[Math.round(subject.cp || 0)];
+        if (cp) sampleIdx = cp.index;
+      }
+      sampleIdx = clamp(sampleIdx, 0, course.samples.length - 1);
+      const sample = course.samples[sampleIdx];
+      if (sample && typeof sample.yaw === 'number') courseYaw = sample.yaw;
+    }
     const pose = chasePose(rig.camState, {
       x: pos.x, y: pos.y, z: pos.z,
       vx: subject.vx || 0, vz: subject.vz || 0,
       yaw: subject.yawAngle || 0,
       lookDrop,
-    }, dt, jumped || !rig.camInit, tight);
+    }, dt, jumped || !rig.camInit, tight, courseYaw);
     rig.camInit = true;
     rig.subjectId = subject.id;
-    const shakeX = Math.sin(rig.time * 47) * rig.shake * 0.06;
-    const shakeY = Math.cos(rig.time * 53) * rig.shake * 0.05;
+    // Impact shake plus a fine tremble that only appears near top speed.
+    const topSpeed = clamp((rig.camState.speed - 16) / 9, 0, 1);
+    const shakeX = Math.sin(rig.time * 47) * rig.shake * 0.06
+      + Math.sin(rig.time * 43.7) * 0.045 * topSpeed;
+    const shakeY = Math.cos(rig.time * 53) * rig.shake * 0.05
+      + Math.cos(rig.time * 49.3) * 0.038 * topSpeed;
     camera.position.set(
       pose.pos.x + shakeX,
       pose.pos.y + shakeY,
@@ -318,6 +353,24 @@ function updateScene(view, ctx, dt) {
   } else {
     rig.rollReady = false;
     rig.rollAcc = 0;
+  }
+  // Wind rush at speed: a soft whoosh every few metres, growing with speed.
+  if (local && local.g === 1 && !(local.wait > 0)) {
+    const windSpeed = Math.hypot(local.vx || 0, local.vz || 0);
+    if (windSpeed > 15) {
+      rig.windAcc += windSpeed * dt;
+      if (rig.windAcc > 15) {
+        rig.windAcc = 0;
+        sfx.play('whoosh', {
+          volume: clamp((windSpeed - 15) / 10, 0, 1) * 0.22,
+          pitch: 0.75 + windSpeed * 0.012,
+        });
+      }
+    } else {
+      rig.windAcc = 0;
+    }
+  } else {
+    rig.windAcc = 0;
   }
   const waitingNow = Boolean(local && (local.wait || 0) > 0);
   if (rig.wasWaiting && !waitingNow) rig.fadeT = rig.time;

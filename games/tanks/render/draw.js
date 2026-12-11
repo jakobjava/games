@@ -18,39 +18,50 @@ import { noteView } from './state.js';
 const FIT_EDGE = 20;
 const FIT_TOP = 140;
 const FIT_BOTTOM = 75;
-// World height whose centre is the arena centre (590) for zoomed fits.
-const FIT_BOUNDS_HEIGHT = 1180;
-
 /**
- * Zoom and bounds fitting the round's arena in the visible rectangle.
- * The authored size keeps the identity camera (zoom 1, default bounds).
+ * Fit the round's arena in the visible rectangle with the shared
+ * camera's fitRect: the zoom is pinned to the value that leaves the
+ * HUD margins clear, and the fit rectangle is offset so the arena's
+ * top edge lands below the round pill. The authored size keeps the
+ * identity camera (zoom 1, default bounds) exactly as before.
  * @param {object} r - The renderer drawing kit.
  * @param {object} view - The interpolated snapshot.
  * @returns {void}
  */
 function fitCamera(r, view) {
-  if (!r.camera || typeof r.camera.setZoom !== 'function'
-    || typeof r.camera.setBounds !== 'function') {
+  const camera = r && r.camera;
+  if (!camera || typeof camera.fitRect !== 'function') {
     return;
   }
   const arena = view && Array.isArray(view.arena) ? view.arena : null;
   const scale = arena && typeof arena[3] === 'number' && arena[3] > 0 ? arena[3] : 1;
   if (scale === 1) {
-    r.camera.setBounds(1920, 1080);
-    r.camera.setZoom(1);
+    if (typeof camera.setBounds === 'function' && typeof camera.setZoom === 'function') {
+      camera.setBounds(1920, 1080);
+      camera.setZoom(1);
+    }
     return;
   }
   const bounds = arenaBounds(scale);
   const rect = r.view && Number.isFinite(r.view.w) && Number.isFinite(r.view.h)
     ? r.view
     : { w: 1920, h: 1080 };
-  const zoom = Math.min(
-    (rect.w / 2 - FIT_EDGE) / (bounds.w / 2),
-    (rect.h / 2 - FIT_TOP) / (bounds.h / 2),
-    (rect.h / 2 - FIT_BOTTOM) / (bounds.h / 2),
-  );
-  r.camera.setBounds(1920, FIT_BOUNDS_HEIGHT);
-  r.camera.setZoom(zoom > 0 ? zoom : 1);
+  const availW = rect.w - FIT_EDGE * 2;
+  const availH = rect.h - FIT_TOP - FIT_BOTTOM;
+  const zoom = Math.min(availW / bounds.w, availH / bounds.h);
+  if (!(zoom > 0)) {
+    return;
+  }
+  const fitW = rect.w / zoom;
+  const fitH = rect.h / zoom;
+  const fitCentreX = bounds.x + bounds.w / 2;
+  const fitCentreY = bounds.y + (rect.h / 2 - FIT_TOP) / zoom;
+  camera.fitRect({
+    x: fitCentreX - fitW / 2,
+    y: fitCentreY - fitH / 2,
+    w: fitW,
+    h: fitH,
+  }, rect, { minZoom: zoom, maxZoom: zoom });
 }
 
 /**

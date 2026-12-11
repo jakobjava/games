@@ -12,6 +12,67 @@ export const ROUND_LIMIT = 120;
 
 const SQRT3 = Math.sqrt(3);
 
+const boundsCache = new Map();
+
+/**
+ * The island ring radius for a participant count: 2-3 players duel on a
+ * ring-4 island, 4-5 fight on ring 5 and 6-8 on ring 6, so the tile area
+ * per player stays near 110-160k px^2 instead of dropping fourfold.
+ * @param {number} count - The participant count.
+ * @returns {number} The ring radius.
+ */
+export function ringRadiusForCount(count) {
+  const total = Math.max(1, Math.floor(count) || 1);
+  if (total <= 3) {
+    return 4;
+  }
+  if (total <= 5) {
+    return 5;
+  }
+  return 6;
+}
+
+/**
+ * How many tiles a ring of the given radius holds.
+ * @param {number} ringRadius - The ring radius.
+ * @returns {number} The tile count.
+ */
+export function tileCountForRing(ringRadius) {
+  const ring = Math.max(0, Math.round(ringRadius) || 0);
+  return 1 + 3 * ring * (ring + 1);
+}
+
+/**
+ * The tile-crack schedule for a ring radius. Ring 5 keeps the original
+ * timing; smaller islands crack later and slower, larger ones earlier
+ * and faster, so the island shrinks to the centre over a similar span
+ * and rounds keep their length at every size.
+ * @param {number} ringRadius - The ring radius.
+ * @returns {object} The schedule in seconds.
+ */
+export function scheduleForRing(ringRadius) {
+  const ring = Math.max(1, Math.round(ringRadius) || RING_RADIUS);
+  return {
+    firstCrackAt: 20 + (RING_RADIUS - ring) * 4,
+    fastCrackAt: 60 + (RING_RADIUS - ring) * 6,
+    suddenDeathAt: 80 + (RING_RADIUS - ring) * 6,
+    crackInterval: 20 / ring,
+    fastInterval: 7.5 / ring,
+    suddenInterval: 10 / ring,
+  };
+}
+
+/**
+ * The spawn circle radius for a ring radius, about 40% of the way from
+ * the centre to the island edge.
+ * @param {number} ringRadius - The ring radius.
+ * @returns {number} The spawn radius in pixels.
+ */
+export function spawnRadiusForRing(ringRadius) {
+  const ring = Math.max(1, Math.round(ringRadius) || RING_RADIUS);
+  return 40 * ring + 5;
+}
+
 // Axial directions for a pointy-top hex grid.
 export const DIRECTIONS = [
   { q: 1, r: 0 },
@@ -37,19 +98,53 @@ export function tileCenter(q, r) {
 
 /**
  * Create the island tiles in a fixed row order.
+ * @param {number} [ringRadius] - The ring radius (default the ring-5 island).
  * @returns {Array<object>} Tiles with q, r, state and timer fields. State is
  *   'i' intact, 'c' cracking, 'f' falling or 'g' gone.
  */
-export function createTiles() {
+export function createTiles(ringRadius = RING_RADIUS) {
+  const ring = Math.max(1, Math.round(ringRadius) || RING_RADIUS);
   const tiles = [];
-  for (let r = -RING_RADIUS; r <= RING_RADIUS; r += 1) {
-    const qMin = Math.max(-RING_RADIUS, -r - RING_RADIUS);
-    const qMax = Math.min(RING_RADIUS, -r + RING_RADIUS);
+  for (let r = -ring; r <= ring; r += 1) {
+    const qMin = Math.max(-ring, -r - ring);
+    const qMax = Math.min(ring, -r + ring);
     for (let q = qMin; q <= qMax; q += 1) {
       tiles.push({ q, r, state: 'i', timer: 0 });
     }
   }
   return tiles;
+}
+
+/**
+ * The island's bounding rectangle from its tile centres, in world pixels.
+ * @param {number} [ringRadius] - The ring radius (default ring 5).
+ * @returns {{x: number, y: number, width: number, height: number}} The bounds.
+ */
+export function islandBounds(ringRadius = RING_RADIUS) {
+  const ring = Math.max(1, Math.round(ringRadius) || RING_RADIUS);
+  const cached = boundsCache.get(ring);
+  if (cached) {
+    return cached;
+  }
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const tile of createTiles(ring)) {
+    const center = tileCenter(tile.q, tile.r);
+    minX = Math.min(minX, center.x);
+    maxX = Math.max(maxX, center.x);
+    minY = Math.min(minY, center.y);
+    maxY = Math.max(maxY, center.y);
+  }
+  const bounds = {
+    x: minX - TILE_SIZE,
+    y: minY - TILE_SIZE,
+    width: (maxX - minX) + TILE_SIZE * 2,
+    height: (maxY - minY) + TILE_SIZE * 2,
+  };
+  boundsCache.set(ring, bounds);
+  return bounds;
 }
 
 /**
@@ -227,13 +322,14 @@ export function advanceTiles(state, dt, ctx) {
     }
   }
 
-  if (ctx.time >= SUDDEN_DEATH_TIME) {
+  const schedule = state.schedule || scheduleForRing(RING_RADIUS);
+  if (ctx.time >= schedule.suddenDeathAt) {
     if (!state.suddenStarted) {
       state.suddenStarted = true;
       ctx.emit('feed', { text: 'Sudden death. The island has had enough.' });
     }
     if (ctx.time >= state.nextSuddenAt) {
-      state.nextSuddenAt = ctx.time + 2;
+      state.nextSuddenAt = ctx.time + schedule.suddenInterval;
       for (const tile of edgeTiles(state.tiles)) {
         crackTile(tile, ctx);
       }
@@ -241,8 +337,10 @@ export function advanceTiles(state, dt, ctx) {
     return;
   }
 
-  if (ctx.time >= FIRST_CRACK_TIME && ctx.time >= state.nextCrackAt) {
-    const interval = ctx.time >= FAST_CRACK_TIME ? 1.5 : 4;
+  if (ctx.time >= schedule.firstCrackAt && ctx.time >= state.nextCrackAt) {
+    const interval = ctx.time >= schedule.fastCrackAt
+      ? schedule.fastInterval
+      : schedule.crackInterval;
     state.nextCrackAt = ctx.time + interval;
     const edges = edgeTiles(state.tiles);
     if (edges.length > 0) {

@@ -111,14 +111,23 @@ export function createChaseState() {
  * @param {boolean} [snap] - Teleport straight to the pose (respawn/start).
  * @param {boolean} [tight] - Subject is on a tight curve: pull closer and
  *   higher so the camera stays clear of the ribbon's other loops.
+ * @param {number} [courseYaw] - Course heading at the subject. On a snap
+ *   (first frame, respawn, teleport) the camera faces down the course
+ *   along this yaw, never along a stale mouse angle.
  * @returns {object} {pos, target, yaw, dist, fov} pose for this frame.
  */
-export function chasePose(state, subject, dt, snap = false, tight = false) {
+export function chasePose(state, subject, dt, snap = false, tight = false, courseYaw) {
   const speed = Math.hypot(subject.vx || 0, subject.vz || 0);
   state.speed += (speed - state.speed) * expDamp(dt, 3);
   if (snap || !state.ready) {
-    state.yaw = wrapAngle(subject.yaw || 0);
+    const anchor = typeof courseYaw === 'number' && Number.isFinite(courseYaw)
+      ? courseYaw : (subject.yaw || 0);
+    state.yaw = wrapAngle(anchor);
     state.speed = speed;
+    // Rebaseline the mouse tracker on the snap heading so the still-mouse
+    // auto-align does not fight the snap on the following frames.
+    state.mouseYaw = subject.yaw || 0;
+    state.mouseStill = 0;
   } else {
     state.yaw = dampAngle(state.yaw, subject.yaw || 0, dt, 14);
     // Auto-align engages only while the mouse itself is still, so active
@@ -140,8 +149,11 @@ export function chasePose(state, subject, dt, snap = false, tight = false) {
   }
   const forwardX = -Math.sin(state.yaw);
   const forwardZ = -Math.cos(state.yaw);
-  const dist = clamp(7.0 + state.speed * 0.22, 7.0, 10) * (tight ? 0.72 : 1);
-  const height = 3.8 + state.speed * 0.06 + (tight ? 0.9 : 0);
+  // The camera eases back and up with speed, and the field of view widens
+  // (62 at rest to 80 at top speed), so fast sections feel like a coaster
+  // plunge instead of a tunnel closing in — without shrinking the marble.
+  const dist = clamp(7.0 + state.speed * 0.2, 7.0, 9.5) * (tight ? 0.72 : 1);
+  const height = 3.8 + state.speed * 0.08 + (tight ? 0.9 : 0);
   const desired = {
     x: subject.x - forwardX * dist,
     y: subject.y + height,
@@ -152,17 +164,20 @@ export function chasePose(state, subject, dt, snap = false, tight = false) {
   // down the descent so the plunge reads in the chase view.
   const lookDrop = clamp(Number.isFinite(subject.lookDrop) ? subject.lookDrop : 0, 0, 7);
   const lookTarget = {
-    x: subject.x + forwardX * 4.5,
+    x: subject.x + forwardX * 3.4,
     y: subject.y + 0.7 - lookDrop * 0.6,
-    z: subject.z + forwardZ * 4.5,
+    z: subject.z + forwardZ * 3.4,
   };
   if (snap || !state.ready) {
     state.pos = { ...desired };
     state.target = { ...lookTarget };
     state.ready = true;
   } else {
-    dampVec(state.pos, desired, dt, 7);
-    dampVec(state.target, lookTarget, dt, 10);
+    // Rate 14 (not the old 7): at 25 m/s a slower damp lags metres behind
+    // the desired point, shrinking the marble in frame at racing speed.
+    // The interpolated view is already smooth, so this stays jitter-free.
+    dampVec(state.pos, desired, dt, 14);
+    dampVec(state.target, lookTarget, dt, 14);
     // Never sink below just above the subject (fast drops and tight
     // curves can otherwise leave the camera inside the ribbon).
     if (state.pos.y < subject.y + 1.35) state.pos.y = subject.y + 1.35;
@@ -172,6 +187,6 @@ export function chasePose(state, subject, dt, snap = false, tight = false) {
     target: state.target,
     yaw: state.yaw,
     dist,
-    fov: clamp(62 + state.speed * 0.7, 62, 74),
+    fov: clamp(62 + state.speed * 0.85, 62, 80),
   };
 }

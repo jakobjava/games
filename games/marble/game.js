@@ -61,7 +61,11 @@ function createMarble(info, index, course) {
     pos,
     vel: { x: 0, y: 0, z: 0 },
     grounded: false,
-    yaw: 0,
+    // Course-true heading: the marble (and camera) face down the course from
+    // the first frame; mouse movement applies as deltas from this anchor.
+    yaw: sample.yaw || 0,
+    lastLookYaw: null,
+    lookAnchorPending: true,
     checkpoint: 0,
     progress: 0,
     pathIndex: 0,
@@ -197,6 +201,19 @@ export default {
       }
 
       const inFinale = state.finaleAt > 0;
+      if (marble.finished) {
+        // Finished marbles settle on the finish straight instead of
+        // coasting off the end of the course at racing speed.
+        const settle = Math.exp(-3 * ctx.dt);
+        marble.vel.x *= settle;
+        marble.vel.y *= settle;
+        marble.vel.z *= settle;
+      }
+      if (marble.finished || inFinale) {
+        // Keep the mouse baseline glued to the marble yaw so the synthetic
+        // look input below never spins the marble during the settle.
+        marble.lastLookYaw = marble.yaw;
+      }
       const input = (marble.finished || inFinale)
         ? { look: { yaw: marble.yaw, pitch: 0 } }
         : inputs[marble.id];
@@ -321,6 +338,9 @@ export default {
         entry.tk = marble.trackId;
         entry.ti = marble.trackIndex || 0;
       }
+      // Mouse-anchor baseline for prediction (relative yaw, see movement.js).
+      if (typeof marble.lastLookYaw === 'number') entry.ly = round2(marble.lastLookYaw);
+      if (marble.lookAnchorPending) entry.la = 1;
       if ((marble.dashCd || 0) > 0) entry.dash = round1(marble.dashCd);
       if ((marble.boostCd || 0) > 0) entry.bst = round1(marble.boostCd);
       if ((marble.respawnTimer || 0) > 0) entry.wait = round1(marble.respawnTimer);
@@ -382,6 +402,8 @@ export default {
       vel: { x: me.vx || 0, y: me.vy || 0, z: me.vz || 0 },
       grounded: me.g === 1,
       yaw: me.yawAngle || 0,
+      lastLookYaw: typeof me.ly === 'number' ? me.ly : null,
+      lookAnchorPending: me.la === 1,
       dashCd: me.dash || 0,
       boostCd: me.bst || 0,
       onMover: typeof me.mov === 'number' ? me.mov : -1,
@@ -418,6 +440,9 @@ export default {
     me.vy = temp.vel.y;
     me.vz = temp.vel.z;
     me.yawAngle = temp.yaw;
+    if (typeof temp.lastLookYaw === 'number') me.ly = round2(temp.lastLookYaw);
+    if (temp.lookAnchorPending) me.la = 1;
+    else delete me.la;
     me.g = temp.grounded ? 1 : 0;
     me.prog = temp.progress || 0;
     if (typeof temp.mainIndex === 'number') me.mi = temp.mainIndex;

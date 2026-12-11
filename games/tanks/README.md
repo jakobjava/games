@@ -49,7 +49,7 @@ tanks are not shoulder to shoulder). Walls, spawns and props scale
 together; tank size, speeds and timers do not. The fixed camera
 zooms to fit the arena inside the window with the HUD bands clear
 (zooming in on the compact size, out on the large one), so the
-smallest on-screen tank is still about 57 px long at 1920x1080 in
+smallest on-screen tank is still about 61 px long at 1920x1080 in
 the largest arena — never below readable. Bot preferred engagement
 ranges scale with the arena too, keeping round lengths in band at
 every count (about 20 s a round with 3 bots, about 31 s with 8).
@@ -215,9 +215,9 @@ between, so the delay is real.
   diagonals, pillars, low walls), spawn spread, prop variants, the
   participant-count scale tiers, and the pure builder behind the
   compact `[id, variant, flip, scale]` snapshot key. The shared
-  camera gained a zoom (`src/gfx/camera.js`) the fixed camera uses
-  to fit each size; aim input converts through it, so turrets still
-  track the mouse exactly at every zoom.
+  camera's zoom/`fitRect` (`src/gfx/camera.js`) fits each size; aim
+  input converts through it, so turrets still track the mouse
+  exactly at every zoom.
   `navigate.js`: the bot nav grid (passability from real shapes and
   solid props, barrel danger costs, teleporter edges).
 - `movement.js`: driving (including speed multipliers and conveyor

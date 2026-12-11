@@ -19,6 +19,10 @@ export const SURFACE_FRICTION = { grass: 560, sand: 1700, ice: 85 };
 // clear gap between ball edges, so nobody starts on top of a rival.
 export const TEE_SPACING = 96;
 
+// From this many players the tee spreads into two columns (see
+// teePositions) instead of one long row.
+export const WIDE_TEE_MIN_PLAYERS = 5;
+
 const WALL_RESTITUTION = 0.75;
 
 const preparedCache = new Map();
@@ -43,8 +47,13 @@ export function teeDirection(hole) {
 }
 
 /**
- * The starting positions for a hole's balls: one centred row along the tee
- * direction, TEE_SPACING apart, so every ball starts clear of its neighbours.
+ * The starting positions for a hole's balls. Up to four balls stand in
+ * one centred row along the tee direction, TEE_SPACING apart. With five
+ * or more, the tee widens into two columns TEE_SPACING apart (one toward
+ * the cup side, one back), each column centred on the tee: eight balls
+ * then span 288 px along the row instead of 672, so the end balls are
+ * no longer squeezed against the bay walls, while neighbours stay at
+ * least TEE_SPACING apart.
  * @param {object} hole - The hole definition.
  * @param {number} count - The number of balls.
  * @returns {Array<{x: number, y: number}>} The tee positions, in ball order.
@@ -53,12 +62,34 @@ export function teePositions(hole, count) {
   const total = Math.max(1, Math.floor(count) || 1);
   const dir = teeDirection(hole);
   const positions = [];
-  for (let index = 0; index < total; index += 1) {
-    const offset = (index - (total - 1) / 2) * TEE_SPACING;
+  const addBall = (along, perp, perpDir) => {
     positions.push({
-      x: hole.tee.x + dir.x * offset,
-      y: hole.tee.y + dir.y * offset,
+      x: hole.tee.x + dir.x * along + perpDir.x * perp,
+      y: hole.tee.y + dir.y * along + perpDir.y * perp,
     });
+  };
+  if (total < WIDE_TEE_MIN_PLAYERS) {
+    for (let index = 0; index < total; index += 1) {
+      addBall((index - (total - 1) / 2) * TEE_SPACING, 0, dir);
+    }
+    return positions;
+  }
+  // The cross direction, pointing roughly toward the cup.
+  let perpDir = { x: -dir.y, y: dir.x };
+  if (hole.cup && hole.tee) {
+    const toCupX = hole.cup.x - hole.tee.x;
+    const toCupY = hole.cup.y - hole.tee.y;
+    if (perpDir.x * toCupX + perpDir.y * toCupY < 0) {
+      perpDir = { x: -perpDir.x, y: -perpDir.y };
+    }
+  }
+  const firstCount = Math.ceil(total / 2);
+  const secondCount = total - firstCount;
+  for (let index = 0; index < firstCount; index += 1) {
+    addBall((index - (firstCount - 1) / 2) * TEE_SPACING, -TEE_SPACING / 2, perpDir);
+  }
+  for (let index = 0; index < secondCount; index += 1) {
+    addBall((index - (secondCount - 1) / 2) * TEE_SPACING, TEE_SPACING / 2, perpDir);
   }
   return positions;
 }

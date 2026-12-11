@@ -14,30 +14,32 @@ import { surfaceAt } from '../../src/props/index.js';
 export const RADIUS = 0.5;
 /** Gravity in m/s^2. */
 export const GRAVITY = 20;
-/** Ground rolling force in m/s^2 at full input: a modest push only. */
-export const GROUND_FORCE = 4.9;
+/** Ground rolling force in m/s^2 at full input: a strong arcade push, so a
+ * held roll on flat ground reaches roughly 20 m/s (72 km/h). */
+export const GROUND_FORCE = 7;
 /** Air control is 25% of the ground force (design rule). */
 export const AIR_FORCE = GROUND_FORCE * 0.25;
 /** Extra deceleration while braking against the direction of travel. */
-export const BRAKE_FORCE = 7;
-/** Constant rolling resistance while grounded, in m/s^2. */
-export const ROLL_DECEL = 0.7;
+export const BRAKE_FORCE = 9;
+/** Constant rolling resistance while grounded, in m/s^2. Low, so downhill
+ * runs keep flowing at 20-25 m/s instead of dragging to a cruise. */
+export const ROLL_DECEL = 0.5;
 /** Exponential rolling damping while grounded, per second. */
-export const ROLL_DAMP = 0.65;
+export const ROLL_DAMP = 0.3;
 /** Jump speed for the small hop, in m/s. */
 export const JUMP_SPEED = 6;
 /** Horizontal impulse added by a dash, in m/s. */
-export const DASH_POWER = 6;
+export const DASH_POWER = 8;
 /** Dash cooldown in seconds. */
 export const DASH_COOLDOWN = 3;
-/** How straight-line speed a dash may reach. */
-export const DASH_MAX_SPEED = 17;
-/** Wall bounce restitution. */
-export const WALL_REST = 0.35;
+/** How straight-line speed a dash may reach (about 94 km/h). */
+export const DASH_MAX_SPEED = 26;
+/** Wall bounce restitution: a soft thump off a channel lip, not a ricochet. */
+export const WALL_REST = 0.22;
 /** Fastest fall speed in m/s. */
-export const MAX_FALL_SPEED = 32;
-/** Hard cap on horizontal speed, keeps sub-steps bounded. */
-export const MAX_HORIZONTAL_SPEED = 24;
+export const MAX_FALL_SPEED = 34;
+/** Hard cap on horizontal speed (108 km/h), keeps sub-steps bounded. */
+export const MAX_HORIZONTAL_SPEED = 30;
 
 const CONTACT_TOL = 0.3;
 
@@ -372,7 +374,26 @@ export function applyMarbleInput(marble, input, opts = {}, dt = 1 / 60) {
   tickDown(marble, 'boostCd', dt);
 
   const look = input && input.look ? input.look : null;
-  if (look && Number.isFinite(look.yaw)) marble.yaw = wrapAngle(look.yaw);
+  if (look && Number.isFinite(look.yaw)) {
+    // Mouse yaw is relative, anchored to the course heading: the absolute
+    // look yaw is never reset between matches, so trusting it directly made
+    // the start (and every respawn) camera face wherever the mouse had
+    // wandered to in the lobby or the previous game. Instead, the marble
+    // keeps a course-true yaw (set at spawn/respawn) and each tick applies
+    // only the mouse's movement since last tick. On spawn/respawn ticks
+    // (lookAnchorPending) the current mouse yaw just becomes the baseline,
+    // so a stale angle faces down the course from the first frame.
+    const lookYaw = wrapAngle(look.yaw);
+    if (marble.lookAnchorPending) {
+      marble.lastLookYaw = lookYaw;
+      marble.lookAnchorPending = false;
+    } else if (typeof marble.lastLookYaw === 'number' && Number.isFinite(marble.lastLookYaw)) {
+      marble.yaw = wrapAngle(marble.yaw + wrapAngle(lookYaw - marble.lastLookYaw));
+      marble.lastLookYaw = lookYaw;
+    } else {
+      marble.lastLookYaw = lookYaw;
+    }
+  }
 
   const options = opts || {};
   const wish = wishFromInput(input, marble.yaw);

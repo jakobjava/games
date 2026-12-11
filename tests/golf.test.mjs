@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import game from '../games/golf/game.js';
 import { holes, getHole } from '../games/golf/holes/index.js';
 import { collideBalls, stepBall, surfaceAt } from '../games/golf/physics.js';
-import { prepareHole, teePositions } from '../games/golf/geometry.js';
+import { prepareHole, teeDirection, teePositions } from '../games/golf/geometry.js';
 import { closestPointOnSegment, pointInPolygon } from '../src/engine/collide.js';
 import { createSimulation } from '../src/engine/sim.js';
 
@@ -177,9 +177,11 @@ test('balls start as ghosts on the tee and turn solid after their first shot', (
   });
   assert.ok(sim.state.balls.every((ball) => ball.ghost === true), 'every tee ball is a ghost');
   assert.ok(sim.view().balls.every((ball) => ball.ghost === true), 'the view carries the ghost flag');
+  assert.equal(sim.view().wideTee, true, 'eight balls use the wide tee');
 
-  // p1 stands at the top of the tee row, (240, 239); shoot east.
-  shoot(sim, { x: 40, y: 239 });
+  // Shoot p1 east from wherever it stands on the wide tee.
+  const firstBall = sim.state.balls[0];
+  shoot(sim, { x: firstBall.x - 200, y: firstBall.y });
   const first = sim.state.balls[0];
   assert.equal(first.strokes, 1);
   assert.equal(first.ghost, false, 'a shot ball becomes solid');
@@ -295,6 +297,37 @@ test('every hole has its tee and cup inside the outline and out of hazards', () 
     for (const point of hole.outline) {
       assert.ok(point.y >= 110, `${hole.id} outline point y=${point.y} is in the HUD band`);
     }
+  }
+});
+
+test('five or more balls spread over a wide two-column tee', () => {
+  for (const hole of holes) {
+    const dir = teeDirection(hole);
+    for (const count of [5, 6, 7, 8]) {
+      const positions = teePositions(hole, count);
+      assert.equal(positions.length, count);
+      // Along-row span stays short: at most 3 pitches of four per column.
+      const along = positions.map((point) => (point.x - hole.tee.x) * dir.x + (point.y - hole.tee.y) * dir.y);
+      assert.ok(Math.max(...along) - Math.min(...along) <= 288,
+        `${hole.id} ${count} balls along span ${Math.max(...along) - Math.min(...along)}`);
+      for (const point of positions) {
+        assert.equal(pointInPolygon(point, hole.outline), true, `${hole.id} wide tee inside`);
+        assert.equal(surfaceAt(hole, point).water, false, `${hole.id} wide tee not in water`);
+      }
+      for (let index = 0; index < positions.length; index += 1) {
+        for (let other = index + 1; other < positions.length; other += 1) {
+          const apart = Math.hypot(
+            positions[index].x - positions[other].x,
+            positions[index].y - positions[other].y,
+          );
+          assert.ok(apart >= 96, `${hole.id} ${count} balls only ${apart}px apart`);
+        }
+      }
+    }
+    // Below five balls the single row is unchanged.
+    const four = teePositions(hole, 4);
+    const along4 = four.map((point) => (point.x - hole.tee.x) * dir.x + (point.y - hole.tee.y) * dir.y);
+    assert.equal(Math.max(...along4) - Math.min(...along4), 288);
   }
 });
 

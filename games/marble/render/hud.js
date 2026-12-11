@@ -211,8 +211,8 @@ export function drawHud(r, view, ctx, course, ranked, hudState) {
   // Speed streaks at high speed: short lines streaming past the edges.
   if (local) {
     const speed = Math.hypot(local.vx || 0, local.vz || 0);
-    if (speed > 13) {
-      const strength = clamp((speed - 13) / 8, 0, 1);
+    if (speed > 11) {
+      const strength = clamp((speed - 11) / 9, 0, 1);
       const cx = centerX;
       const cy = rect.y + rect.h * 0.42;
       r.ctx.save();

@@ -76,6 +76,10 @@ export function respawnMarble(state, marble, course) {
   marble.onMover = -1;
   marble.respawnTimer = 0;
   marble.yaw = point.yaw || 0;
+  // Re-anchor the mouse at the respawn heading: stale look yaw must not
+  // swing the camera across the track after a respawn.
+  marble.lastLookYaw = null;
+  marble.lookAnchorPending = true;
   marble.trackId = 0;
   marble.trackIndex = point.index;
   marble.mainIndex = point.index;

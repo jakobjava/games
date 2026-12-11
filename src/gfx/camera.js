@@ -37,12 +37,12 @@ function sineNoise(time, phaseA, phaseB, frequencyA, frequencyB) {
  * shows a 1920x1080 view by default (setViewSize extends it for wider or
  * taller windows) and never shows outside its bounds when the bounds are
  * at least as large as the view. In fixed mode the view is centred on the
- * bounds; in follow mode it eases toward the followed point. The zoom
- * (setZoom) scales the world around the centre for fit-to-arena views.
+ * bounds; in follow mode it eases toward the followed point. Zoom scales
+ * the world around the view centre; fitRect picks a zoom that fits a
+ * rectangle inside the view, clamped by the caller's min/max zoom so
+ * characters never shrink below readable sizes.
  * @param {object} [opts] - Seed for the shake noise phases (default 2).
- * @returns {object} The camera: shake, setMode, follow, setBounds,
- *   setViewSize, update, apply, toWorld, reset and read-only state
- *   (x, y, trauma, ...).
+ * @returns {object} The camera API and read-only state (x, y, zoom, ...).
  */
 export function createCamera(opts = {}) {
   const rng = createRng(opts.seed ?? 2);
@@ -52,18 +52,17 @@ export function createCamera(opts = {}) {
   }
 
   let mode = 'fixed';
+  let boundsX = 0;
+  let boundsY = 0;
   let boundsWidth = VIEW_WIDTH;
   let boundsHeight = VIEW_HEIGHT;
+  // Zoom: screen pixels per world unit (1 is one-to-one).
+  let zoom = 1;
   // The visible view size in logical units. The logical centre stays the
   // safe-area centre (VIEW_WIDTH / VIEW_HEIGHT stay the screen centre);
   // a larger view just shows more world around it.
   let viewWidth = VIEW_WIDTH;
   let viewHeight = VIEW_HEIGHT;
-  // Zoom: screen pixels per world unit. 1 shows the world one-to-one;
-  // a fixed camera fitting a larger arena zooms out below 1 (and a
-  // compact arena can zoom in above 1), so tanks and text shrink or
-  // grow with the world instead of with the layout.
-  let zoom = 1;
   let centreX = VIEW_WIDTH / 2;
   let centreY = VIEW_HEIGHT / 2;
   let targetX = centreX;
@@ -75,22 +74,62 @@ export function createCamera(opts = {}) {
   let rotation = 0;
 
   /**
+   * The visible world size: the screen view divided by the zoom.
+   * @returns {{width: number, height: number}} The visible world size.
+   */
+  function visibleWorldSize() {
+    return { width: viewWidth / zoom, height: viewHeight / zoom };
+  }
+
+  /**
+   * Normalise a rectangle given as {x, y, w, h}, {x, y, width, height} or
+   * {left, top, width, height}.
+   * @param {object} rect - The rectangle to normalise.
+   * @returns {?object} The rectangle as {x, y, width, height}, or null.
+   */
+  function rectOf(rect) {
+    if (!rect || typeof rect !== 'object') {
+      return null;
+    }
+    const x = typeof rect.x === 'number' ? rect.x
+      : (typeof rect.left === 'number' ? rect.left : NaN);
+    const y = typeof rect.y === 'number' ? rect.y
+      : (typeof rect.top === 'number' ? rect.top : NaN);
+    const width = typeof rect.width === 'number' ? rect.width
+      : (typeof rect.w === 'number' ? rect.w : NaN);
+    const height = typeof rect.height === 'number' ? rect.height
+      : (typeof rect.h === 'number' ? rect.h : NaN);
+    if (![x, y, width, height].every((value) => Number.isFinite(value))
+      || width <= 0 || height <= 0) {
+      return null;
+    }
+    return { x, y, width, height };
+  }
+
+  /**
    * Clamp the view centre so the view stays inside the bounds. Bounds smaller
    * than the view are centred instead (the view cannot fit inside them).
    * @returns {void}
    */
   function clampCentre() {
-    const effWidth = viewWidth / zoom;
-    const effHeight = viewHeight / zoom;
-    if (boundsWidth >= effWidth) {
-      centreX = clamp(centreX, effWidth / 2, boundsWidth - effWidth / 2);
+    const visible = visibleWorldSize();
+    if (boundsWidth >= visible.width) {
+      centreX = clamp(
+        centreX,
+        boundsX + visible.width / 2,
+        boundsX + boundsWidth - visible.width / 2,
+      );
     } else {
-      centreX = boundsWidth / 2;
+      centreX = boundsX + boundsWidth / 2;
     }
-    if (boundsHeight >= effHeight) {
-      centreY = clamp(centreY, effHeight / 2, boundsHeight - effHeight / 2);
+    if (boundsHeight >= visible.height) {
+      centreY = clamp(
+        centreY,
+        boundsY + visible.height / 2,
+        boundsY + boundsHeight - visible.height / 2,
+      );
     } else {
-      centreY = boundsHeight / 2;
+      centreY = boundsY + boundsHeight / 2;
     }
   }
 
@@ -128,23 +167,10 @@ export function createCamera(opts = {}) {
     }
     mode = nextMode;
     if (mode === 'fixed') {
-      centreX = boundsWidth / 2;
-      centreY = boundsHeight / 2;
+      centreX = boundsX + boundsWidth / 2;
+      centreY = boundsY + boundsHeight / 2;
       clampCentre();
     }
-  }
-
-  /**
-   * Set the zoom (screen pixels per world unit, above 0). Bounds
-   * clamping and the visible rectangle use the zoomed view size.
-   * @param {number} value - The zoom factor.
-   * @returns {void}
-   */
-  function setZoom(value) {
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-      zoom = value;
-    }
-    clampCentre();
   }
 
   /**
@@ -176,11 +202,85 @@ export function createCamera(opts = {}) {
     if (typeof height === 'number' && height > 0) {
       boundsHeight = height;
     }
+    boundsX = 0;
+    boundsY = 0;
     if (mode === 'fixed') {
-      centreX = boundsWidth / 2;
-      centreY = boundsHeight / 2;
+      centreX = boundsX + boundsWidth / 2;
+      centreY = boundsY + boundsHeight / 2;
     }
     clampCentre();
+  }
+
+  /**
+   * Set the world bounds from a rectangle, keeping the mode. For arenas
+   * whose top-left corner is not the world origin.
+   * @param {object} rect - The bounds rectangle {x, y, w, h} or similar.
+   * @returns {void}
+   */
+  function setBoundsRect(rect) {
+    const bounds = rectOf(rect);
+    if (!bounds) {
+      return;
+    }
+    boundsX = bounds.x;
+    boundsY = bounds.y;
+    boundsWidth = bounds.width;
+    boundsHeight = bounds.height;
+    if (mode === 'fixed') {
+      centreX = boundsX + boundsWidth / 2;
+      centreY = boundsY + boundsHeight / 2;
+    }
+    clampCentre();
+  }
+
+  /**
+   * Set the zoom: how many screen pixels one world pixel covers. The
+   * centre is clamped to the bounds again at the new visible size.
+   * @param {number} value - The zoom to set.
+   * @returns {number} The zoom actually set.
+   */
+  function setZoom(value) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      zoom = clamp(value, 0.05, 8);
+    }
+    clampCentre();
+    return zoom;
+  }
+
+  /**
+   * Fit a world rectangle inside the view: bounds and centre become the
+   * rectangle (fixed mode), zoomed to fit it whole and clamped by
+   * opts.minZoom/opts.maxZoom (below the minimum it is cropped).
+   * @param {object} rect - The rectangle to fit.
+   * @param {object} [viewSize] - Visible size {w, h}; default current view.
+   * @param {object} [opts] - {minZoom, maxZoom} clamps for the zoom.
+   * @returns {number} The zoom set (current zoom if rect is invalid).
+   */
+  function fitRect(rect, viewSize, opts = {}) {
+    const bounds = rectOf(rect);
+    if (!bounds) {
+      return zoom;
+    }
+    const size = rectOf({ x: 0, y: 0, ...(viewSize || {}) });
+    const width = size ? size.width : viewWidth;
+    const height = size ? size.height : viewHeight;
+    const minZoom = typeof opts.minZoom === 'number' && opts.minZoom > 0 ? opts.minZoom : 0;
+    const maxZoom = typeof opts.maxZoom === 'number' && opts.maxZoom > 0
+      ? opts.maxZoom
+      : Infinity;
+    const fitted = Math.min(width / bounds.width, height / bounds.height);
+    zoom = clamp(clamp(fitted, minZoom, maxZoom), 0.05, 8);
+    boundsX = bounds.x;
+    boundsY = bounds.y;
+    boundsWidth = bounds.width;
+    boundsHeight = bounds.height;
+    mode = 'fixed';
+    centreX = boundsX + boundsWidth / 2;
+    centreY = boundsY + boundsHeight / 2;
+    targetX = centreX;
+    targetY = centreY;
+    clampCentre();
+    return zoom;
   }
 
   /**
@@ -231,7 +331,9 @@ export function createCamera(opts = {}) {
     }
     ctx.translate(VIEW_WIDTH / 2 + offsetX, VIEW_HEIGHT / 2 + offsetY);
     ctx.rotate(rotation);
-    ctx.scale(zoom, zoom);
+    if (zoom !== 1 && typeof ctx.scale === 'function') {
+      ctx.scale(zoom, zoom);
+    }
     ctx.translate(-centreX, -centreY);
   }
 
@@ -244,13 +346,13 @@ export function createCamera(opts = {}) {
    * @returns {{x: number, y: number}} The world point.
    */
   function toWorld(x, y) {
-    const deltaX = (x - VIEW_WIDTH / 2 - offsetX) / zoom;
-    const deltaY = (y - VIEW_HEIGHT / 2 - offsetY) / zoom;
+    const deltaX = x - VIEW_WIDTH / 2 - offsetX;
+    const deltaY = y - VIEW_HEIGHT / 2 - offsetY;
     const cos = Math.cos(rotation);
     const sin = Math.sin(rotation);
     return {
-      x: cos * deltaX + sin * deltaY + centreX,
-      y: -sin * deltaX + cos * deltaY + centreY,
+      x: (cos * deltaX + sin * deltaY) / zoom + centreX,
+      y: (-sin * deltaX + cos * deltaY) / zoom + centreY,
     };
   }
 
@@ -262,8 +364,8 @@ export function createCamera(opts = {}) {
   function reset() {
     trauma = 0;
     time = 0;
-    centreX = boundsWidth / 2;
-    centreY = boundsHeight / 2;
+    centreX = boundsX + boundsWidth / 2;
+    centreY = boundsY + boundsHeight / 2;
     targetX = centreX;
     targetY = centreY;
     clampCentre();
@@ -275,8 +377,10 @@ export function createCamera(opts = {}) {
     setMode,
     follow,
     setBounds,
-    setViewSize,
+    setBoundsRect,
     setZoom,
+    fitRect,
+    setViewSize,
     update,
     apply,
     toWorld,
@@ -318,7 +422,9 @@ export function createCamera(opts = {}) {
       return rotation;
     },
     get bounds() {
-      return { width: boundsWidth, height: boundsHeight };
+      return {
+        x: boundsX, y: boundsY, width: boundsWidth, height: boundsHeight,
+      };
     },
   };
 }

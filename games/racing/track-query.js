@@ -27,6 +27,45 @@ export function shortcutAt(track, x, y) {
 }
 
 /**
+ * Arc position of a point along a shortcut polyline.
+ * @param {object} shortcut - The runtime shortcut (points and cum).
+ * @param {number} x - Point x.
+ * @param {number} y - Point y.
+ * @returns {number} Arc length along the shortcut.
+ */
+export function shortcutArcAtPoint(shortcut, x, y) {
+  const found = distanceToPolyline(shortcut.points, x, y);
+  const cum = shortcut.cum || [0];
+  const segLen = (cum[found.seg + 1] || (cum[found.seg] || 0)) - (cum[found.seg] || 0);
+  return (cum[found.seg] || 0) + segLen * found.t;
+}
+
+/**
+ * Point and tangent on a shortcut polyline at an arc length.
+ * @param {object} shortcut - The runtime shortcut (points and cum).
+ * @param {number} arc - Arc length along the shortcut.
+ * @returns {{x: number, y: number, tx: number, ty: number}} The point.
+ */
+export function pointAlongShortcut(shortcut, arc) {
+  const points = shortcut.points;
+  const cum = shortcut.cum || [0];
+  const total = cum[cum.length - 1] || 0;
+  const clamped = Math.max(0, Math.min(total, arc));
+  let seg = 0;
+  while (seg < cum.length - 2 && cum[seg + 1] < clamped) seg += 1;
+  const segLen = Math.max(1, (cum[seg + 1] || clamped) - (cum[seg] || 0));
+  const t = Math.max(0, Math.min(1, (clamped - (cum[seg] || 0)) / segLen));
+  const a = points[seg];
+  const b = points[Math.min(points.length - 1, seg + 1)];
+  let tx = b.x - a.x;
+  let ty = b.y - a.y;
+  const len = Math.hypot(tx, ty) || 1;
+  tx /= len;
+  ty /= len;
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, tx, ty };
+}
+
+/**
  * Surface under a point, with grip and speed factors for kart physics.
  * @param {object} track - The runtime track.
  * @param {number} x - Point x.
@@ -126,11 +165,18 @@ export function jumpAt(track, x, y, level) {
 }
 
 /**
- * Bounce a kart off the track walls (main corridor or a shortcut corridor).
+ * Slide a kart along the track walls (main corridor or a shortcut
+ * corridor). The wall only removes the velocity component that points
+ * into it (with a small restitution bounce); the component along the
+ * wall is kept, so a kart scraping a wall keeps rolling instead of
+ * stopping dead. Corners read rounded because the wall limit follows
+ * the interpolated nearest segment of the smooth centerline (and
+ * shortcut polylines are corner-cut when the track is built), so a
+ * kart sliding through a hairpin apex follows a smooth arc.
  * @param {object} track - The runtime track.
  * @param {object} kart - The kart-like object to mutate (x, y, vx, vy).
  * @param {number} [radius] - Kart collision radius.
- * @returns {{hit: boolean, impact: number, nx: number, ny: number}} The bounce.
+ * @returns {{hit: boolean, impact: number, nx: number, ny: number}} The slide.
  */
 export function collideWalls(track, kart, radius = KART_RADIUS) {
   const result = { hit: false, impact: 0, nx: 0, ny: 0 };
@@ -143,6 +189,8 @@ export function collideWalls(track, kart, radius = KART_RADIUS) {
     limit: Math.max(10, nearest.wall - radius),
     nx: nearest.nx,
     ny: nearest.ny,
+    tx: nearest.tx,
+    ty: nearest.ty,
   });
   for (const shortcut of track.shortcuts) {
     const found = distanceToPolyline(shortcut.points, kart.x, kart.y);
@@ -162,6 +210,8 @@ export function collideWalls(track, kart, radius = KART_RADIUS) {
       limit: Math.max(8, shortcut.w + shortcut.runoff - radius),
       nx,
       ny,
+      tx: sx,
+      ty: sy,
     });
   }
 
@@ -187,15 +237,29 @@ export function collideWalls(track, kart, radius = KART_RADIUS) {
   kart.y = chosen.cy + outY * chosen.limit;
   const intoWall = kart.vx * outX + kart.vy * outY;
   if (intoWall > 0) {
-    // Reflect the inward component with a bounce, then shed speed overall.
-    kart.vx -= 1.45 * intoWall * outX;
-    kart.vy -= 1.45 * intoWall * outY;
-    kart.vx *= 0.78;
-    kart.vy *= 0.78;
+    // Slide: cancel the into-wall component and bounce a small part
+    // back, leaving the along-wall component untouched. The kart
+    // keeps most of its speed and rattles along the wall instead of
+    // sticking to it.
+    const restitution = 0.22;
+    kart.vx -= (1 + restitution) * intoWall * outX;
+    kart.vy -= (1 + restitution) * intoWall * outY;
     result.hit = true;
     result.impact = intoWall;
     result.nx = -outX;
     result.ny = -outY;
+    // A kart that arrived almost head-on has nearly no along-wall
+    // speed left: swing its nose toward the driving direction so the
+    // next throttle press rolls it along the wall instead of into it.
+    const speed = Math.hypot(kart.vx, kart.vy);
+    if (speed < 130 && typeof kart.angle === 'number' && chosen.tx !== undefined) {
+      // The driving direction along this wall segment.
+      const target = Math.atan2(chosen.ty, chosen.tx);
+      let diff = target - kart.angle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      kart.angle += diff * 0.18;
+    }
   }
   return result;
 }

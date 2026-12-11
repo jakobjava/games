@@ -35,6 +35,7 @@ export const glacierPassTrack = {
       "span": 1000
     }
   ],
+  "itemBoxes": [0.1, 0.32, 0.55, 0.78],
   "points": [
     {
       "x": 2669,
@@ -167,6 +168,7 @@ export const glacierPassTrack = {
   "shortcuts": [
     {
       "id": "ice-cut",
+      "boostGate": true,
       "w": 70,
       "runoff": 40,
       "surface": "ice",

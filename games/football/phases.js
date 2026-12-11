@@ -45,7 +45,7 @@ export function dampPlayers(state, dt) {
       player.vx = 0;
       player.vy = 0;
     }
-    clampToPitch(player, PLAYER_R);
+    clampToPitch(player, PLAYER_R, state.pitchGeom);
   }
 }
 

@@ -2,7 +2,7 @@
 // and formation positioning, and the per-role plan refresh.
 
 import { clamp } from '../../src/engine/math.js';
-import { CENTER_X, CENTER_Y, clampPointToPitch } from './pitch.js';
+import { CENTER_X, CENTER_Y, clampPointToPitch, pitchGeomOf } from './pitch.js';
 import { PLAYER_R } from './movement.js';
 import {
   aimWithError, bestPassTarget, distBetween, farCornerPoint, goalPoint,
@@ -32,7 +32,7 @@ function startCharge(state, me, aimPoint, settings, ctx, memory) {
   const seconds = ctx.rng.range(settings.chargeMin, settings.chargeMax);
   memory.releaseTick = ctx.tick + Math.max(12, Math.round(seconds * 60));
   memory.nextThinkTick = ctx.tick + settings.reactTicks;
-  const goal = goalPoint(me.attackDir, false);
+  const goal = goalPoint(state, me.attackDir, false);
   const dirX = goal.x - me.x;
   const dirY = goal.y - me.y;
   const len = Math.hypot(dirX, dirY) || 1;
@@ -67,7 +67,13 @@ function startCharge(state, me, aimPoint, settings, ctx, memory) {
  */
 function kickDecision(state, me, settings, ctx, memory) {
   const ball = state.ball;
-  const attackGoal = goalPoint(me.attackDir, false);
+  const geom = pitchGeomOf(state.pitchGeom);
+  const scaleX = geom.width / 1700;
+  const scaleY = geom.height / 900;
+  // Shot ranges are tuned on the original pitch; scale them with it so
+  // bots still shoot from a similar share of the way to the goal.
+  const shotRange = settings.shotRange * scaleX;
+  const attackGoal = goalPoint(state, me.attackDir, false);
   const distGoal = distBetween(ball, attackGoal);
   let nearestOppDist = Infinity;
   for (const player of state.players) {
@@ -75,7 +81,7 @@ function kickDecision(state, me, settings, ctx, memory) {
       nearestOppDist = Math.min(nearestOppDist, distBetween(player, ball));
     }
   }
-  if (distGoal <= settings.shotRange) {
+  if (distGoal <= shotRange) {
     startCharge(state, me, farCornerPoint(state, me), settings, ctx, memory);
     return true;
   }
@@ -88,10 +94,10 @@ function kickDecision(state, me, settings, ctx, memory) {
     memory.aimY = aim.y;
     return true;
   }
-  const ownGoal = goalPoint(me.attackDir, true);
-  const inDefensiveThird = Math.abs(ball.x - ownGoal.x) < 500;
+  const ownGoal = goalPoint(state, me.attackDir, true);
+  const inDefensiveThird = Math.abs(ball.x - ownGoal.x) < 500 * scaleX;
   if (inDefensiveThird && nearestOppDist < 260) {
-    const wingY = ball.y < CENTER_Y ? CENTER_Y - 280 : CENTER_Y + 280;
+    const wingY = ball.y < CENTER_Y ? CENTER_Y - 280 * scaleY : CENTER_Y + 280 * scaleY;
     startCharge(
       state, me,
       { x: attackGoal.x, y: wingY },
@@ -99,7 +105,7 @@ function kickDecision(state, me, settings, ctx, memory) {
     );
     return true;
   }
-  if (distGoal <= settings.shotRange + 130 && settings.shotRange >= 470
+  if (distGoal <= shotRange + 130 * scaleX && settings.shotRange >= 470
     && ctx.rng.next() < 0.5) {
     startCharge(state, me, farCornerPoint(state, me), settings, ctx, memory);
     return true;
@@ -115,11 +121,15 @@ function kickDecision(state, me, settings, ctx, memory) {
  * @returns {{x: number, y: number}} The keeper point.
  */
 function keeperPoint(state, me) {
-  const ownGoal = goalPoint(me.attackDir, true);
+  const geom = pitchGeomOf(state.pitchGeom);
+  const scaleX = geom.width / 1700;
+  const scaleY = geom.height / 900;
+  const ownGoal = goalPoint(state, me.attackDir, true);
   return clampPointToPitch(
-    ownGoal.x + me.attackDir * 165,
-    CENTER_Y + clamp((state.ball.y - CENTER_Y) * 0.72, -175, 175),
+    ownGoal.x + me.attackDir * 165 * scaleX,
+    CENTER_Y + clamp((state.ball.y - CENTER_Y) * 0.72, -175 * scaleY, 175 * scaleY),
     52,
+    geom,
   );
 }
 
@@ -136,6 +146,7 @@ function shiftedHome(state, me) {
     me.homeX + (ball.x - CENTER_X) * factorX,
     me.homeY + (ball.y - CENTER_Y) * 0.18,
     65,
+    state.pitchGeom,
   );
 }
 
@@ -150,8 +161,11 @@ function shiftedHome(state, me) {
  */
 export function decide(state, me, settings, ctx, memory) {
   const ball = state.ball;
-  const attackGoal = goalPoint(me.attackDir, false);
-  const ownGoal = goalPoint(me.attackDir, true);
+  const geom = pitchGeomOf(state.pitchGeom);
+  const scaleX = geom.width / 1700;
+  const scaleY = geom.height / 900;
+  const attackGoal = goalPoint(state, me.attackDir, false);
+  const ownGoal = goalPoint(state, me.attackDir, true);
   memory.dashNow = false;
   memory.passNow = false;
   memory.intent = 'support';
@@ -214,7 +228,7 @@ export function decide(state, me, settings, ctx, memory) {
       targetX += -dirY * side * avoid;
       targetY += dirX * side * avoid;
     }
-    const dest = clampPointToPitch(targetX, targetY, 65);
+    const dest = clampPointToPitch(targetX, targetY, 65, geom);
     memory.destX = dest.x;
     memory.destY = dest.y;
     aimAtGoal();
@@ -224,7 +238,7 @@ export function decide(state, me, settings, ctx, memory) {
   if (carrier && carrier.team === me.team) {
     memory.intent = 'support';
     const home = shiftedHome(state, me);
-    const wingY = carrier.y < CENTER_Y ? CENTER_Y + 210 : CENTER_Y - 210;
+    const wingY = carrier.y < CENTER_Y ? CENTER_Y + 210 * scaleY : CENTER_Y - 210 * scaleY;
     let destX = home.x + me.attackDir * 170;
     let destY = home.y * 0.45 + wingY * 0.55;
     const toCarrier = Math.hypot(destX - carrier.x, destY - carrier.y);
@@ -232,7 +246,7 @@ export function decide(state, me, settings, ctx, memory) {
       destX = carrier.x + ((destX - carrier.x) / toCarrier) * 200;
       destY = carrier.y + ((destY - carrier.y) / toCarrier) * 200;
     }
-    const dest = clampPointToPitch(destX, destY, 65);
+    const dest = clampPointToPitch(destX, destY, 65, geom);
     memory.destX = dest.x;
     memory.destY = dest.y;
     aimAtGoal();
@@ -242,7 +256,7 @@ export function decide(state, me, settings, ctx, memory) {
   if (carrier) {
     memory.intent = 'defend';
     const ballThreat = distBetween(ball, ownGoal);
-    if (me.role === 'keeper' && !(ballThreat < settings.keeperComeOut && iAmClosest)) {
+    if (me.role === 'keeper' && !(ballThreat < settings.keeperComeOut * scaleX && iAmClosest)) {
       const point = keeperPoint(state, me);
       memory.destX = point.x;
       memory.destY = point.y;
@@ -262,6 +276,7 @@ export function decide(state, me, settings, ctx, memory) {
         carrier.x + toGoalX * 30,
         carrier.y + toGoalY * 30,
         50,
+        geom,
       );
       memory.destX = dest.x;
       memory.destY = dest.y;
@@ -280,6 +295,7 @@ export function decide(state, me, settings, ctx, memory) {
         ownGoal.x + (ball.x - ownGoal.x) * 0.38,
         ownGoal.y + (ball.y - ownGoal.y) * 0.38,
         60,
+        geom,
       );
       memory.destX = dest.x;
       memory.destY = dest.y;
@@ -307,7 +323,7 @@ export function decide(state, me, settings, ctx, memory) {
     const ballComingAtMe = (ball.vx * me.attackDir) < -80;
     const dest = ballComingAtMe
       ? pred
-      : clampPointToPitch(pred.x + dirX * 18, pred.y + dirY * 18, 50);
+      : clampPointToPitch(pred.x + dirX * 18, pred.y + dirY * 18, 50, geom);
     memory.destX = dest.x;
     memory.destY = dest.y;
     const aim = aimWithError(me, pred, settings.aimError, ctx);

@@ -1,10 +1,10 @@
 import { createBuilder, finalizeCourse } from './build.js';
 
 // Clockwork Tower: switchbacks around a metal tower. Banked 150-degree
-// hairpins link descending traverses carrying spinner lanes, gear discs,
-// a piston ferry, a beam interlude, a seesaw bridge and an icy drop; the
-// last traverse carries the conveyor split route, and the finish funnel
-// drops into a guarded spiral down the tower wall.
+// hairpins link descending channel traverses carrying spinner lanes, gear
+// discs, a piston ferry, a seesaw bridge and an icy drop; the last
+// traverse carries the conveyor split route, and the finish funnel drops
+// into a guarded spiral down the tower wall.
 
 /**
  * Build the Clockwork Tower course.
@@ -24,7 +24,7 @@ export function buildClockworkTower() {
   b.checkpoint();
 
   // Section 2: hairpin 1 (left), traverse: hop, spinner lane, gear disc.
-  b.seg(22, { curve: 2.62, dy: -5, width: 9, bank: 0.2, token: 'wood' });
+  b.seg(30, { curve: 2.62, dy: -5, width: 9, bank: 0.2, token: 'wood' });
   b.flat(10, { width: 9, token: 'stone' });
   b.gap(3.2, { dy: -1.5 });
   b.flat(24, { width: 9, token: 'stone' });
@@ -34,7 +34,7 @@ export function buildClockworkTower() {
   b.checkpoint();
 
   // Section 3: hairpin 2 (right), traverse: climb breather, piston ferry.
-  b.seg(22, { curve: -2.62, dy: -5, width: 9, bank: -0.2, token: 'stone' });
+  b.seg(30, { curve: -2.62, dy: -5, width: 9, bank: -0.2, token: 'stone' });
   b.flat(12, { width: 9, token: 'wood' });
   b.ramp(16, 2, { width: 9, token: 'wood' });
   b.flat(8, { width: 9, token: 'stone' });
@@ -44,20 +44,20 @@ export function buildClockworkTower() {
   b.checkpoint();
 
   // Section 4: hairpin 3 (left), traverse: half-pipe, beam, fast spinner.
-  b.seg(22, { curve: 2.62, dy: -5, width: 9, bank: 0.2, token: 'wood' });
+  b.seg(30, { curve: 2.62, dy: -5, width: 9, bank: 0.2, token: 'wood' });
   b.flat(12, { width: 9.5, token: 'stone' });
   b.halfPipe(26, { dy: -6, width: 9.5, sideRise: 1.6, token: 'stone' });
-  b.beam(10, { width: 2, token: 'wood' });
+  b.flat(12, { width: 9.5, token: 'wood' });
   b.flat(20, { width: 9, token: 'wood' });
   b.prop('spinner', { ds: -3, w: 7.2, h: 0.5, speed: 1.55, phase: 2.0 });
   b.flat(16, { width: 9, token: 'stone' });
-  b.prop('boost', { ds: -8, w: 14, d: 6, accel: 20, maxSpeed: 15 });
+  b.prop('boost', { ds: -8, w: 14, d: 6, accel: 32, maxSpeed: 24 });
   b.gap(3.4, { dy: -2 });
   b.flat(8, { width: 9.5, token: 'stone' });
   b.checkpoint();
 
   // Section 5: hairpin 4 (right), traverse: seesaw, reverse disc, ice.
-  b.seg(22, { curve: -2.62, dy: -4, width: 9, bank: -0.2, token: 'stone' });
+  b.seg(30, { curve: -2.62, dy: -4, width: 9, bank: -0.2, token: 'stone' });
   b.flat(10, { width: 9, token: 'wood' });
   b.gap(7.5, { dy: 0 });
   b.seesaw({ ds: -3.75, len: 7.5, width: 7.5, period: 4.2, tilt: 0.19, phase: 1.1 });
@@ -68,7 +68,7 @@ export function buildClockworkTower() {
   b.checkpoint();
 
   // Section 6: hairpin 5 (left), traverse with the conveyor split route.
-  b.seg(24, { curve: 2.62, dy: -5, width: 9, bank: 0.2, token: 'wood' });
+  b.seg(32, { curve: 2.62, dy: -5, width: 9, bank: 0.2, token: 'wood' });
   b.shortcutBegin({ side: -1, offset: 3.1, up: 1.1, width: 2 });
   b.flat(34, { width: 9, token: 'stone' });
   b.shortcutEnd();

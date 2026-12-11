@@ -41,9 +41,12 @@ a good player. Every course winds down in switchbacks (5 to 7 banked hairpins), 
 split (a safe long way and a risky beam or jump shortcut), at least three gaps to
 jump, open edges where too much speed throws you off, and a spiral or funnel finale.
 Candy Cliffs (friendly), Clockwork Tower (gears, pistons, spinners), Sky Rails (narrow
-beams, conveyors), Pinball Plunge (bumpers, flipper spinners, a funnel finale). The
-physics uses continuous ribbon surfaces (slopes, banks, half-pipes) so contact never
-flickers at seams. Scenery stays out of the camera's corridor.
+beams, conveyors), Pinball Plunge (bumpers, flipper spinners, a funnel finale). Most of
+each course is a rounded channel (a bobsleigh-like trough) that holds the marble at
+high speed (60 to 90 km/h), so riding the banked walls is the skill; only marked
+risky sections (shortcut beams, jumps with big landing zones) can throw you off. The
+physics uses continuous, watertight ribbon surfaces so contact never flickers at
+seams. Scenery stays out of the camera's corridor.
 
 ## Look and readability
 

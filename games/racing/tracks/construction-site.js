@@ -27,6 +27,7 @@ export const constructionSiteTrack = {
     0.9321
   ],
   "elevated": [],
+  "itemBoxes": [0.1, 0.32, 0.55, 0.78],
   "points": [
     {
       "x": 4387,
@@ -230,6 +231,7 @@ export const constructionSiteTrack = {
   "shortcuts": [
     {
       "id": "chicane-cut",
+      "boostGate": true,
       "w": 72,
       "runoff": 40,
       "surface": "dirt",
