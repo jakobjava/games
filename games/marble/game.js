@@ -11,7 +11,9 @@ import { applyElements, collideMarbles } from './interactions.js';
 import { respawnMarble, updateRace } from './race.js';
 import { buildResults } from './results.js';
 import { botInput } from './bot.js';
-import { renderMarble, onMarbleEvent, disposeScene3d } from './render.js';
+import {
+  renderMarble, onMarbleEvent, setupMarble3d, disposeMarble3d,
+} from './render/index.js';
 
 const ROUND_SECONDS = 150;
 
@@ -336,7 +338,7 @@ export default {
   },
 
   /**
-   * Draw the placeholder 3D course and marbles with a chase camera.
+   * Draw the 3D course and marbles with a chase camera, then the HUD.
    * @param {object} r - The renderer drawing kit, with an optional r3d.
    * @param {object} view - The interpolated snapshot.
    * @param {object} ctx - The render context.
@@ -347,15 +349,14 @@ export default {
   },
 
   /**
-   * Build the placeholder 3D scene shell once per match.
+   * Build the 3D scene shell once per match. The course itself is built
+   * on the first render, when the snapshot names it.
    * @param {object} r3d - The framework 3D renderer kit.
    * @param {object} ctx - The render context.
    * @returns {void}
    */
   setup3d(r3d, ctx) {
-    void r3d;
-    void ctx;
-    // The course is known from the first view; render builds lazily.
+    setupMarble3d(r3d, ctx);
   },
 
   /**
@@ -363,6 +364,6 @@ export default {
    * @returns {void}
    */
   dispose3d() {
-    disposeScene3d();
+    disposeMarble3d();
   },
 };

@@ -5,10 +5,11 @@ roll your marble with a chase camera, hop gaps, ride ferries and boost
 strips, and bump rivals off the track. Fall off and you respawn at the
 last checkpoint.
 
-The simulation is complete in this task (rolling physics, three courses,
-bots, checkpoints, results). The render is a placeholder: flat toon
-blocks and plain spheres with a chase camera. The finished look, HUD and
-sounds land in the graphics task.
+The simulation covers rolling physics, three courses, bots, checkpoints
+and results. Glossy toon marbles carry a tiny shared-avatar rider and a
+slot-symbol disc, rolling over bright two-tone blocks under a soft sky
+with floating islands, seen from a smoothed chase camera with the HUD
+(position, progress bar with every marble's dot, dash status) on top.
 
 ## Goal
 
@@ -101,8 +102,18 @@ straights and take the raised beam shortcuts.
 - `results.js`: ranking, team placement points, fastest-section bonus
   and highlights.
 - `bot.js`: the spline-following bot described above.
-- `render.js`: placeholder 3D boxes, wedges and spheres plus a position
-  line. Moving elements are posed from the view time.
+- `render/`: the 3D look split by responsibility. `course.js` builds
+  two-tone platforms, wedges, arches, boost chevrons, bumper poles,
+  spinner bars, ferries and sky dressing; `marbles.js` rolls the glossy
+  spheres with rider avatars, squash/expression reactions, symbol discs,
+  blob shadows and the you-marker; `effects.js` pools world-space burst
+  particles and rings; `events.js` turns simulation events into effects,
+  camera shake, HUD flashes and distance-scaled sounds; `hud.js` draws
+  the position chip, progress bar, dash pill and speed; `index.js` owns
+  the rig lifecycle and the chase camera. Moving elements are posed
+  from the view time. Course meshes build once when the snapshot names
+  the course and marble riders are created a few per frame during the
+  countdown, so match start never stalls on scene setup.
 - Events: `jump`, `land`, `dash`, `bounce`, `bump`, `spinnerHit`,
   `bumperHit`, `boost`, `checkpoint`, `fall`, `respawn` and `finish`,
   each with the marble position (and strength or place where useful),
