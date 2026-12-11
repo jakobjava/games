@@ -68,7 +68,8 @@ every game (see `docs/game-contract.md`):
 
 1. No emojis anywhere: UI, game text, code, comments, file names.
 2. Colors only come from `src/gfx/palette.js` (and its `shade`/`tint`/`mix`/`alpha`
-   helpers). No hex, rgb or hsl literals in game or UI code.
+   helpers) in JavaScript, and from the CSS variables in `src/styles/base.css` in CSS.
+   Those two files are the only places where hex color values may appear.
 3. Draw players with the shared avatar (`r.avatar`). Never invent another player
    look.
 4. Follow `docs/style-guide.md`: outlines, shadows, motion, typography, layout and

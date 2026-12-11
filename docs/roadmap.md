@@ -36,7 +36,7 @@ Checks: commands to run and what they must show.
 
 | # | Game | Why first |
 |---|---|---|
-| 012 | **Stack** (one button, ffa) | Simple. Tests the whole pipeline end to end. |
+| 012 | **Chaos Golf** (ffa + teams), design in `docs/games/golf.md` | Light on netcode (no prediction needed). Tests the whole pipeline end to end. |
 | 013 | **Brawl Ring** (WASD + mouse, ffa + teams, showdown) | Real-time arena that proves the netcode and prediction |
 
 ## Phase 3: Olympiad
@@ -48,7 +48,7 @@ Checks: commands to run and what they must show.
 
 ## Phase 4: More games
 
-Each game gets its own design spec in the task file, written by the orchestrator first.
+Each game gets its own design spec in `docs/games/<id>.md`, written by the orchestrator first.
 The balance of ffa and team games is decided per game.
 
 Ideas pool (ffa / teams):
@@ -59,4 +59,8 @@ Ideas pool (ffa / teams):
 - Prop hunt (hide as objects, seekers search): teams
 - Platformer race: ffa
 - Co-op wave survival with individual scores: teams (everyone vs waves)
+- Dodgeball: teams
+- Ricochet tanks: ffa + teams, showdown
+- Sheep herding: teams
+- Hot fuse (bomb tag): ffa
 - Quick one-button breathers: quickdraw, pump, hop
