@@ -15,21 +15,20 @@ import {
 } from '../../src/engine/collide.js';
 import { clamp } from '../../src/engine/math.js';
 import {
-  BALL_RADIUS, CUP_RADIUS, REST_SPEED, SINK_SPEED, inAnyShape,
+  BALL_RADIUS, CUP_RADIUS, LIP_SPEED, REST_SPEED, SINK_SPEED, inAnyShape,
   moverCenterAt, moverVelocityAt, prepareHole, surfaceAt, surfaceFromPrep,
   wallSegmentsAt,
 } from './geometry.js';
 
 export {
-  BALL_RADIUS, CUP_RADIUS, MAX_PULL, MAX_SPEED, REST_SPEED, SINK_SPEED,
+  BALL_RADIUS, CUP_RADIUS, LIP_SPEED, MAX_PULL, MAX_SPEED, REST_SPEED, SINK_SPEED,
   SURFACE_FRICTION, TEE_SPACING, WIDE_TEE_MIN_PLAYERS, moverCenterAt,
   moverVelocityAt, pointInShape, prepareHole, surfaceAt, teeDirection,
-  teePositions, wallSegmentsAt, windmillSegmentsAt,
+  teePositions, wallSegmentsAt, windmillAngle, windmillSegmentsAt,
 } from './geometry.js';
 
 const BUMPER_RESTITUTION = 1.3;
-const LIP_RESTITUTION = 0.45;
-const MAX_BOUNCE_SPEED = 1750;
+const MAX_BOUNCE_SPEED = 2200;
 const SUBSTEP_DISTANCE = 7;
 const MAX_SUBSTEPS = 6;
 const TELEPORT_COOLDOWN = 1;
@@ -217,23 +216,33 @@ function checkCup(ball, hole, events) {
     return true;
   }
 
-  // Too fast on entry: lip out once, deflecting along the radial from the
-  // cup centre. The same rule, rotated, applies from every side.
-  if (inside && !ball.cupInside && speed > SINK_SPEED) {
+  // Clearly too fast on entry: lip out once. The ball keeps most of its
+  // sideways (tangential) motion so it rattles around the rim and past
+  // the hole, while the part heading into the cup centre is mostly
+  // absorbed and weakly reversed. A merely brisk ball (between the sink
+  // and lip speeds) simply rolls over the top with no deflection, and a
+  // lipped-out ball that then slows while still over the hole sinks via
+  // the first branch on a later sub-step.
+  if (inside && !ball.cupInside && speed > LIP_SPEED) {
     let nx = dx / distance;
     let ny = dy / distance;
     if (distance < 1e-9) {
       nx = speed > 0 ? -ball.vx / speed : 1;
       ny = speed > 0 ? -ball.vy / speed : 0;
     }
-    const impact = bounceOff(ball, nx, ny, LIP_RESTITUTION, { x: 0, y: 0 });
-    if (impact > 0) {
-      ball.vx *= 0.95;
-      ball.vy *= 0.95;
-      events.push({
-        type: 'lipOut', ballId: ball.id, x: ball.x, y: ball.y, speed,
-      });
-    }
+    const radial = ball.vx * nx + ball.vy * ny;
+    const tangentX = ball.vx - radial * nx;
+    const tangentY = ball.vy - radial * ny;
+    ball.vx = (tangentX * 0.85 - radial * 0.4 * nx) * 0.92;
+    ball.vy = (tangentY * 0.85 - radial * 0.4 * ny) * 0.92;
+    // Eject the ball to just outside the rim along the same radial, so
+    // the deflection itself cannot be read next sub-step as a slow ball
+    // settling over the hole (which would wrongly sink it).
+    ball.x = hole.cup.x + nx * (CUP_RADIUS + 1);
+    ball.y = hole.cup.y + ny * (CUP_RADIUS + 1);
+    events.push({
+      type: 'lipOut', ballId: ball.id, x: ball.x, y: ball.y, speed,
+    });
   }
 
   ball.cupInside = inside;

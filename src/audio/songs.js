@@ -39,6 +39,41 @@ const EVENT_ORDER = {
 };
 
 /**
+ * Seconds per beat (quarter note) at a song's tempo: the one grid every
+ * note time is measured against, in playback and in the chart alike.
+ * @param {object} song - A song definition from SONGS.
+ * @returns {number} Seconds per beat.
+ */
+export function songBeatSeconds(song) {
+  return 60 / song.bpm;
+}
+
+/**
+ * Seconds per sixteenth-note step at a song's tempo.
+ * @param {object} song - A song definition from SONGS.
+ * @returns {number} Seconds per step.
+ */
+export function songStepSeconds(song) {
+  return songBeatSeconds(song) / 4;
+}
+
+/**
+ * The time (seconds from the song start) of one sixteenth-note step on
+ * the song's beat grid, swing included: odd steps are pushed late by
+ * the song's swing amount. This single function times both the music
+ * timeline and every chart note, so a note can never drift off the
+ * beat the player hears.
+ * @param {object} song - A song definition from SONGS.
+ * @param {number} step - Global sixteenth-note index from the song start.
+ * @returns {number} Grid time in seconds, rounded to milliseconds.
+ */
+export function gridTimeForStep(song, step) {
+  const stepSeconds = songStepSeconds(song);
+  const swing = song.swing || 0;
+  return Math.round((step * stepSeconds + (step % 2 === 1 ? swing * stepSeconds : 0)) * 1000) / 1000;
+}
+
+/**
  * Convert a note name (`C4`, `F#5`, `Bb3`) to a MIDI number.
  * @param {string} name - The note name.
  * @returns {number|null} The MIDI number, or null when unparsable.
@@ -110,11 +145,11 @@ function steps16(pattern) {
  * timed lead events for the given starting bar.
  * @param {Array<string>} bars - Bar strings of note tokens.
  * @param {number} startBar - Global bar index of the first bar.
- * @param {number} stepSeconds - Seconds per sixteenth step.
- * @param {number} swing - Odd-step delay as a fraction of a step.
+ * @param {object} song - The song being expanded (tempo and swing).
  * @returns {Array<object>} Lead events with t, midi and dur in seconds.
  */
-function expandMelody(bars, startBar, stepSeconds, swing) {
+function expandMelody(bars, startBar, song) {
+  const stepSeconds = songStepSeconds(song);
   const events = [];
   bars.forEach((barText, barOffset) => {
     const tokens = String(barText).split(/\s+/).filter(Boolean);
@@ -135,7 +170,7 @@ function expandMelody(bars, startBar, stepSeconds, swing) {
         return;
       }
       held = {
-        t: Math.round((step * stepSeconds + (step % 2 === 1 ? swing * stepSeconds : 0)) * 1000) / 1000,
+        t: gridTimeForStep(song, step),
         type: 'lead',
         midi,
         dur: stepSeconds * 2,
@@ -155,7 +190,7 @@ function expandMelody(bars, startBar, stepSeconds, swing) {
  * @returns {{durationSec: number, totalBars: number, events: Array<object>}} The timeline.
  */
 export function expandSong(song) {
-  const stepSeconds = 60 / song.bpm / 4;
+  const stepSeconds = songStepSeconds(song);
   const events = [];
   let bar = 0;
   for (const section of song.sections) {
@@ -164,10 +199,7 @@ export function expandSong(song) {
     const bassPattern = steps16(song.bassPatterns[section.bass]);
     const chordPattern = steps16(song.chordPatterns[section.chords]);
     const arpPattern = section.arp ? steps16(song.arpPatterns[section.arp]) : '';
-    const swing = song.swing || 0;
-    const when = (step) => Math.round(
-      (step * stepSeconds + (step % 2 === 1 ? swing * stepSeconds : 0)) * 1000,
-    ) / 1000;
+    const when = (step) => gridTimeForStep(song, step);
     for (let sectionBar = 0; sectionBar < section.bars; sectionBar += 1) {
       const chord = parseChord(progression[sectionBar % progression.length], song.voiceTarget || 62);
       const bassRoot = midiNear(chord.rootPc, song.bassTarget || 41);
@@ -225,7 +257,7 @@ export function expandSong(song) {
       const line = song.melodies[lineNames[lineIndex % lineNames.length]] || [];
       const take = Math.min(line.length, bar - lineBar);
       if (take > 0) {
-        for (const event of expandMelody(line.slice(0, take), lineBar, stepSeconds, swing)) {
+        for (const event of expandMelody(line.slice(0, take), lineBar, song)) {
           events.push({ ...event, energy: section.energy });
         }
       }

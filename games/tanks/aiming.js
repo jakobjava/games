@@ -68,7 +68,7 @@ export function scoreAngle(state, me, ctx, angle, maxBounces) {
     muzzle.y,
     angle,
     state.walls,
-    buildObstacles(state),
+    buildObstacles(state, me.id),
     shellCastOptions(state, { maxBounces, maxDistance: CAST_DISTANCE }),
   );
   const enemies = enemyTanks(state, me, ctx);

@@ -147,7 +147,10 @@ export function interact(props, bodies, env, run) {
           inside = triggers && bodyInside(prop, body, is3d, 0.25);
           if (inside && entered) {
             const partner = teleporterPartner(groups, prop);
-            if (partner && (partner.cool[id] || 0) <= time) {
+            // The cooldown is per body and lives on both pads of the pair:
+            // checking only the exit let a tank step out and straight back
+            // in to bounce back and forth.
+            if (partner && (prop.cool[id] || 0) <= time && (partner.cool[id] || 0) <= time) {
               const pos = bodyPos(body);
               if (is3d) {
                 pos.x = partner.x;
@@ -157,7 +160,8 @@ export function interact(props, bodies, env, run) {
                 pos.y = partner.y;
               }
               setBodyPos(body, pos, is3d);
-              partner.cool[id] = time + (prop.cooldown ?? 0.6);
+              prop.cool[id] = time + (prop.cooldown ?? 1);
+              partner.cool[id] = time + (prop.cooldown ?? 1);
               if (!partner.inside.includes(id)) {
                 partner.inside.push(id);
               }

@@ -85,7 +85,7 @@ const DEFAULTS_2D = {
   jumpPad: { w: 170, h: 100, power: 950 },
   boost: { w: 250, h: 96, accel: 1700, maxSpeed: 1050 },
   conveyor: { w: 290, h: 120, speed: 230 },
-  teleporter: { r: 54, cooldown: 0.6 },
+  teleporter: { r: 54, cooldown: 1 },
   crate: { w: 112, h: 112, hp: 3, respawn: 6 },
   glass: { w: 180, h: 34, hp: 1, respawn: 6 },
   barrel: { r: 46, fuse: 0.45, blastRadius: 235, push: 720, respawn: 7, hardSpeed: 560 },
@@ -109,7 +109,7 @@ const DEFAULTS_3D = {
   jumpPad: { w: 2.6, h: 0.18, d: 1.8, power: 7, vy: 10 },
   boost: { w: 3.4, h: 0.1, d: 1.7, accel: 26, maxSpeed: 13 },
   conveyor: { w: 3.8, h: 0.16, d: 1.9, speed: 3.4 },
-  teleporter: { r: 1.15, cooldown: 0.6 },
+  teleporter: { r: 1.15, cooldown: 1 },
   crate: { w: 1.35, h: 1.35, d: 1.35, hp: 3, respawn: 6 },
   glass: { w: 2.1, h: 1.5, d: 0.16, hp: 1, respawn: 6 },
   barrel: { r: 0.55, h: 1.15, fuse: 0.45, blastRadius: 4.6, push: 11, respawn: 7, hardSpeed: 11 },
@@ -319,6 +319,7 @@ export function createProps(defs = [], opts = {}) {
     prop.item = type === 'pedestal' ? String(prop.item || raw.item || 'health') : (raw.item ? String(raw.item) : null);
     prop.drop = raw.drop ? String(raw.drop) : null;
     prop.holder = null;
+    prop.coolFrac = 1;
     prop.inside = [];
     prop.cool = {};
     prop.resetAt = -1;

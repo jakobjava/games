@@ -323,16 +323,27 @@ function drawTee(ctx, hole, wideTee) {
  */
 function drawCupBase(ctx, hole) {
   const { x, y } = hole.cup;
-  paint.ellipse(ctx, x + 4, y + 7, 30, 18, palette.ink, 0.3);
-  paint.circle(ctx, x, y, 28, palette.text, palette.ink, 4);
-  paint.circle(ctx, x, y, 19, palette.void, palette.ink, 3);
+  // Soft drop shadow, then a wide pale rim ring so the hole reads at a
+  // glance from any distance, then the dark opening itself (radius ~
+  // CUP_RADIUS, where the sink rule applies) with a crescent of inner
+  // shadow along its lower edge to give it depth.
+  paint.ellipse(ctx, x + 5, y + 9, 36, 22, palette.ink, 0.3);
+  paint.circle(ctx, x, y, 30, palette.text, palette.ink, 5);
+  paint.circle(ctx, x, y, 24, tint(palette.text, 0.1), null, 0);
+  paint.circle(ctx, x, y, 20, palette.void, palette.ink, 4);
   ctx.save();
   ctx.beginPath();
-  ctx.arc(x, y, 12.5, Math.PI * 0.25, Math.PI * 0.85);
-  ctx.strokeStyle = tint(palette.textMuted, 0.2);
-  ctx.globalAlpha = 0.55;
-  ctx.lineWidth = 3;
+  ctx.arc(x, y, 14.5, Math.PI * 0.3, Math.PI * 0.9);
+  ctx.strokeStyle = tint(palette.textMuted, 0.25);
+  ctx.globalAlpha = 0.6;
+  ctx.lineWidth = 3.5;
   ctx.lineCap = 'round';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, 16, Math.PI * 1.15, Math.PI * 1.75);
+  ctx.strokeStyle = palette.ink;
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 3;
   ctx.stroke();
   ctx.restore();
 }

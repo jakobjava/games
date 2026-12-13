@@ -52,16 +52,35 @@ keeps to the quarter-note backbone, normal adds eighth notes and
 offbeat hats, hard adds sixteenth sparkle, eighth-note hats and the
 occasional two-note chord.
 
+Notes are generated from the song's beat grid itself, not from a
+separate timing pass: `gridTimeForStep` in `src/audio/songs.js`
+(sixteenth steps at the song's BPM, swing included) times both the
+music timeline that `src/audio/music.js` plays and every chart note
+and hold tail in `chart.js`. A test checks that every note head and
+tail sits on that grid and on a time the music actually plays, so a
+note can only be where the beat is.
+
 ## Local judgment and calibration
 
 The simulation stamps a shared song start on the host clock. Each
-machine starts its music at that moment, judges its own player's
-presses against the chart with the synced clock minus the player's
-saved audio offset, and sends the judgments to the host as input
-hits (`[noteIndex, offsetMs]`). The host validates them in `step`:
-the note must exist, must not have been judged twice, and the
-offset must be inside the window. Bots are judged through the same
-path.
+machine starts its own music locally at that moment (the host clock
+offset comes from the synced clock, and a client waits for its first
+clock sample before starting, so the offset can never bake in wrong),
+judges its own player's presses against the chart with the synced
+clock minus the player's saved audio offset, and sends the judgments
+to the host as input hits (`[noteIndex, offsetMs]`). The host
+validates them in `step`: the note must exist, must not have been
+judged twice, and the offset must be inside the window. Bots are
+judged through the same path.
+
+Browsers keep a fresh audio context suspended until a gesture, which
+used to leave some players with no music at all. Any first key press
+(or click) on the intro card or in the game now resumes the context
+(`music.unlock()` in `src/audio/music.js`); if the song was blocked,
+it restarts aligned to the same shared start from the current song
+position instead of playing late against the chart. While audio is
+still blocked, a small "Press any key for sound" hint shows on the
+intro card and in play.
 
 Pressing C on the intro card opens the calibration screen: tap
 D/F/J/K along with a click track (about eight taps) and the median

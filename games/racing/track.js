@@ -16,7 +16,7 @@ const SAMPLE_STEP = 35;
 const SEARCH_WINDOW = 48;
 
 export const SURFACES = {
-  road: { grip: 9, speed: 1, accel: 1, drag: 0.35 },
+  road: { grip: 9.5, speed: 1, accel: 1, drag: 0.35 },
   dirt: { grip: 6.5, speed: 0.97, accel: 0.95, drag: 0.45 },
   grass: { grip: 5, speed: 0.62, accel: 0.65, drag: 1.1 },
   sand: { grip: 3.8, speed: 0.55, accel: 0.6, drag: 1.3 },

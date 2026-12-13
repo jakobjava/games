@@ -1,7 +1,9 @@
 // Animated hole elements for Chaos Golf: water ripples, ice glints,
 // drifting slope arrows, conveyor chevrons, bumpers, teleporters,
-// windmills, sliding blocks and the cup flag. All animation is a pure
-// function of the render time, matching the simulation's own timing.
+// windmills, sliding blocks and the cup flag. Moving obstacles are
+// placed from the snapshot (see scoring.js); the decorative pulses are
+// a pure function of the shared snapshot time, so host and clients
+// animate in step.
 
 import { palette, shade, tint } from '../../../src/gfx/palette.js';
 import { moverCenterAt, windmillSegmentsAt } from '../geometry.js';
@@ -223,10 +225,11 @@ function drawBlade(ctx, seg, fill, dx, dy, color, alpha) {
  * @param {object} windmill - The windmill element.
  * @param {object} theme - The course theme.
  * @param {number} now - The render time in seconds.
+ * @param {number} [angleOverride] - Base arm angle from the snapshot.
  * @returns {void}
  */
-function drawWindmill(ctx, windmill, theme, now) {
-  const segments = windmillSegmentsAt(windmill, now);
+function drawWindmill(ctx, windmill, theme, now, angleOverride) {
+  const segments = windmillSegmentsAt(windmill, now, angleOverride);
   for (const seg of segments) drawBlade(ctx, seg, true, 7, 11, palette.ink, 0.16);
   for (const seg of segments) {
     drawBlade(ctx, seg, true, 0, 0, theme.wall, 1);
@@ -247,10 +250,14 @@ function drawWindmill(ctx, windmill, theme, now) {
  * @param {object} mover - The mover element.
  * @param {object} theme - The course theme.
  * @param {number} now - The render time in seconds.
+ * @param {?object} [centerOverride] - Centre from the snapshot, when present.
  * @returns {void}
  */
-function drawMover(ctx, mover, theme, now) {
-  const center = moverCenterAt(mover, now);
+function drawMover(ctx, mover, theme, now, centerOverride) {
+  const center = centerOverride && Number.isFinite(centerOverride.x)
+    && Number.isFinite(centerOverride.y)
+    ? centerOverride
+    : moverCenterAt(mover, now);
   const w = mover.w || 44;
   const h = mover.h || 44;
   const x = center.x - w / 2;
@@ -288,7 +295,7 @@ function drawMover(ctx, mover, theme, now) {
  */
 function drawFlag(ctx, hole, now) {
   const { x, y } = hole.cup;
-  const topY = y - 76;
+  const topY = y - 84;
   paint.segment(ctx, x + 3, y - 4, x + 3, topY, 7, palette.ink, 0.25);
   paint.segment(ctx, x, y - 2, x, topY, 6, palette.ink);
   const wave = Math.sin(now * 6) * 4;
@@ -296,8 +303,8 @@ function drawFlag(ctx, hole, now) {
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(x, topY);
-  ctx.lineTo(x + 48 + wave, topY + 13 + droop);
-  ctx.lineTo(x, topY + 27);
+  ctx.lineTo(x + 56 + wave, topY + 15 + droop);
+  ctx.lineTo(x, topY + 31);
   ctx.closePath();
   ctx.fillStyle = palette.accent;
   ctx.fill();
@@ -310,24 +317,53 @@ function drawFlag(ctx, hole, now) {
 }
 
 /**
- * Draw every animated element of a hole.
+ * Snapshot rows for the moving obstacles, keyed by their snapshot id.
+ * @param {object} view - The interpolated snapshot.
+ * @returns {{movers: Map, windmills: Map}} Rows by id (`m0`, `w0`, ...).
+ */
+function snapshotRows(view) {
+  const byId = (rows) => {
+    const map = new Map();
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (row && row.id !== undefined) map.set(row.id, row);
+    }
+    return map;
+  };
+  return {
+    movers: byId(view && view.movers),
+    windmills: byId(view && view.windmills),
+  };
+}
+
+/**
+ * Draw every animated element of a hole. Moving obstacles (windmills,
+ * sliding blocks) are placed from the snapshot rows when the view has
+ * them, so clients see the host's motion instead of recomputing it from
+ * a local clock; the purely decorative pulses use the shared time.
  * @param {object} r - The renderer drawing kit.
  * @param {object} hole - The hole definition.
  * @param {object} prep - The prepared hole geometry.
- * @param {number} now - The render time in seconds.
+ * @param {number} now - The shared snapshot time in seconds.
+ * @param {object} [view] - The interpolated snapshot.
  * @returns {void}
  */
-export function drawDynamicElements(r, hole, prep, now) {
+export function drawDynamicElements(r, hole, prep, now, view) {
   const ctx = r.ctx;
   const theme = themeForHole(hole);
   const data = animationData(hole, prep);
+  const rows = snapshotRows(view);
   drawSlopeArrows(ctx, data.slopeArrows, now);
   drawConveyorChevrons(ctx, data.conveyorChevrons, now);
   drawGlints(ctx, data.glints, now);
   drawRipples(ctx, data.ripples, now);
   prep.bumpers.forEach((bumper, index) => drawBumper(ctx, bumper, now, index));
   prep.teleporters.forEach((portal, index) => drawTeleporter(ctx, portal, now, index));
-  for (const windmill of prep.windmills) drawWindmill(ctx, windmill, theme, now);
-  for (const mover of prep.movers) drawMover(ctx, mover, theme, now);
+  prep.windmills.forEach((windmill, index) => {
+    const row = rows.windmills.get(`w${index}`);
+    drawWindmill(ctx, windmill, theme, now, row ? row.angle : undefined);
+  });
+  prep.movers.forEach((mover, index) => {
+    drawMover(ctx, mover, theme, now, rows.movers.get(`m${index}`));
+  });
   drawFlag(ctx, hole, now);
 }

@@ -40,6 +40,7 @@ function fullProp(prop) {
     ready: Boolean(prop.ready),
     item: prop.item || null,
     holder: prop.holder || null,
+    coolFrac: round2(prop.coolFrac ?? 1),
     spawnFrac: round2(prop.spawnFrac ?? 1),
     drop: prop.drop || null,
     sx: round1(prop.sx ?? prop.x),
@@ -94,6 +95,8 @@ export function propsView(props, opts = {}) {
       b = round2(prop.spawnFrac ?? 1);
     } else if (prop.type === 'capture') {
       a = prop.holder || '';
+    } else if (prop.type === 'teleporter') {
+      a = round2(prop.coolFrac ?? 1);
     }
     return [
       prop.type,
@@ -147,6 +150,8 @@ export function applyPropsView(full, compact) {
       prop.spawnFrac = b;
     } else if (prop.type === 'capture') {
       prop.holder = a ? a : null;
+    } else if (prop.type === 'teleporter') {
+      prop.coolFrac = a;
     }
   });
   return base;

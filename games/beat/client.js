@@ -20,6 +20,8 @@ export const beatClient = {
   judge: null,
   judgeKey: '',
   musicKey: '',
+  musicView: null,
+  audioBlocked: false,
   finaleKey: '',
   finaleCueKey: '',
   finaleCueIndex: -1,
@@ -42,6 +44,7 @@ beatClient.calibration = createCalibration({
     // music key lets the song (re)start against its shared start time.
     music.stop();
     beatClient.musicKey = '';
+    beatClient.audioBlocked = false;
     beatClient.judgeKey = '';
   },
 });
@@ -80,6 +83,40 @@ function cancelCalibration() {
   beatClient.calibration.cancel();
   music.stop();
   beatClient.musicKey = '';
+  beatClient.audioBlocked = false;
+}
+
+/**
+ * Resume the audio context from a user gesture (any key press or click).
+ * Browsers keep a fresh AudioContext suspended until a gesture resumes
+ * it, so without this the song can be scheduled in silence. When the
+ * song was blocked, it restarts aligned to the shared song start at the
+ * current song position, instead of playing late against the chart.
+ * @returns {boolean} True when audio could be unlocked.
+ */
+export function unlockBeatAudio() {
+  let ok = false;
+  try {
+    ok = typeof music.unlock === 'function' ? music.unlock() : false;
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    if (beatClient.musicKey) {
+      beatClient.audioBlocked = true;
+    }
+    return false;
+  }
+  const wasBlocked = beatClient.audioBlocked;
+  if (music.audioBlocked === false) {
+    beatClient.audioBlocked = false;
+  }
+  if (wasBlocked && beatClient.musicView && beatClient.musicView.songStart) {
+    beatClient.audioBlocked = false;
+    beatClient.musicKey = '';
+    ensureBeatMusic(beatClient.musicView, null, nowFromClock());
+  }
+  return true;
 }
 
 /**
@@ -91,7 +128,11 @@ export function ensureBeatListeners() {
   if (typeof globalThis.addEventListener !== 'function') return;
   beatClient.attached = true;
   const onKeyDown = (event) => {
-    if (!event || event.repeat) return;
+    if (!event) return;
+    // Any first key press is the player's chance to satisfy the browser
+    // autoplay rule: unlock audio before judging the press itself.
+    unlockBeatAudio();
+    if (event.repeat) return;
     if (event.code === 'KeyC') {
       if (beatClient.calibration.isActive()) {
         cancelCalibration();
@@ -116,10 +157,15 @@ export function ensureBeatListeners() {
     if (beatClient.calibration.isActive()) return;
     beatClient.eventQueue.push({ type: 'up', lane, at: nowFromClock() });
   };
+  const onPointerDown = () => {
+    unlockBeatAudio();
+  };
   beatClient.onKeyDown = onKeyDown;
   beatClient.onKeyUp = onKeyUp;
+  beatClient.onPointerDown = onPointerDown;
   globalThis.addEventListener('keydown', onKeyDown);
   globalThis.addEventListener('keyup', onKeyUp);
+  globalThis.addEventListener('pointerdown', onPointerDown);
 }
 
 /**
@@ -131,15 +177,19 @@ export function destroyBeatClient() {
   if (beatClient.attached && typeof globalThis.removeEventListener === 'function') {
     globalThis.removeEventListener('keydown', beatClient.onKeyDown);
     globalThis.removeEventListener('keyup', beatClient.onKeyUp);
+    globalThis.removeEventListener('pointerdown', beatClient.onPointerDown);
   }
   beatClient.attached = false;
   beatClient.onKeyDown = null;
   beatClient.onKeyUp = null;
+  beatClient.onPointerDown = null;
   cancelCalibration();
   music.stop();
   beatClient.judge = null;
   beatClient.judgeKey = '';
   beatClient.musicKey = '';
+  beatClient.musicView = null;
+  beatClient.audioBlocked = false;
   beatClient.finaleKey = '';
   beatClient.finaleCueKey = '';
   beatClient.finaleCueIndex = -1;
@@ -188,14 +238,19 @@ function drainFeedback(judge) {
  * every render frame; starts the music once per match (and restarts
  * it after a calibration has borrowed the music session).
  * @param {object} view - The current view.
- * @param {object} ctx - The render context (with the shared clock).
+ * @param {object} [ctx] - The render context (with the shared clock).
+ * @param {number} [hostNowOverride] - Host-clock ms to start against
+ *   instead of the remembered clock (the unlock restart path).
  * @returns {void}
  */
-export function ensureBeatMusic(view, ctx) {
-  rememberClock(ctx);
+export function ensureBeatMusic(view, ctx, hostNowOverride) {
+  if (ctx) rememberClock(ctx);
   ensureBeatListeners();
   if (beatClient.calibration.isActive()) return;
   if (!view || !view.songId || !view.songStart) return;
+  // Remembered for the unlock restart: the same shared song start and
+  // song, restarted from the current position when audio unblocks.
+  beatClient.musicView = view;
   syncJudge(view);
   // The finale begins: ring the song's final chord once (per song
   // start), replacing the song tail that is still scheduling out.
@@ -204,16 +259,31 @@ export function ensureBeatMusic(view, ctx) {
     if (beatClient.finaleKey !== finaleKey
       && music.playFinaleChord(view.songId)) {
       beatClient.finaleKey = finaleKey;
+      beatClient.audioBlocked = music.audioBlocked === true;
     }
     return;
   }
   const key = `${view.songStart}|${view.songId}`;
-  if (beatClient.musicKey === key) return;
+  if (beatClient.musicKey === key) {
+    // Keep the blocked flag honest as the context resumes on its own.
+    if (typeof music.audioBlocked === 'boolean') {
+      beatClient.audioBlocked = music.audioBlocked;
+    }
+    return;
+  }
+  // A client clock with no ping sample yet reports a meaningless host
+  // time; starting the song against it would bake in a wrong offset.
+  // Wait for the first sample (the host clock always has one).
+  const clock = ctx && ctx.clock;
+  if (clock && clock.rtt === null) return;
   const started = music.playSong(view.songId, {
     startAtHostMs: view.songStart,
-    hostNowMs: nowFromClock(),
+    hostNowMs: typeof hostNowOverride === 'number' ? hostNowOverride : nowFromClock(),
   });
-  if (started) beatClient.musicKey = key;
+  if (started) {
+    beatClient.musicKey = key;
+    beatClient.audioBlocked = music.audioBlocked === true;
+  }
 }
 
 /**

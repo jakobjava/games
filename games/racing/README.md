@@ -1,7 +1,9 @@
 # Drift Derby
 
-Top-down kart racing. Each player's camera follows their own kart around a
-long creative track. Drifting charges a real boost, tucking behind a rival
+Top-down kart racing. Each player's camera chases their own kart from
+behind: the view rotates smoothly so the kart's nose always points
+up-screen, with the kart just below centre and the road ahead opening
+up. Drifting charges a real boost, tucking behind a rival
 drafts you a slipstream, jump pads launch you over hazards (and over other
 karts) where a mid-air trick earns more boost, item boxes hand out shells,
 oil slicks, shields, magnets and boosts, and props from the shared library
@@ -19,6 +21,15 @@ seconds, then are ranked by how far they got around the track.
   35 to 60 seconds, so a race runs about two to three minutes. Checkpoints
   must be passed in order: crossing the start line early, backwards, or
   without the gates does not count a lap.
+- Chase camera: the world rotates so your kart points up-screen and
+  the camera sits behind it, following smoothly on the host and on
+  clients. The heading eases toward your kart's (and holds still while
+  you spin out, so the view never whirls with the kart), and teleports
+  snap it instead of swinging. The HUD and minimap stay fixed to the
+  screen. Handling matches the view: full throttle reaches near top
+  speed in about a second and holds it there, steering answers on the
+  first frame and eases off gently at top speed so a tap does not whip
+  the nose around, and braking is firm and linear.
 - Drifting matters: holding Shift through a corner turns much tighter
   and keeps speed instead of bleeding it (a drifted corner exits far
   faster than a braked one). The drift charges by time with sparks that
@@ -210,24 +221,27 @@ difficulties now sit behind it:
 
 | Track | Baseline | Optimized | Bound (gap) | Easy | Normal | Hard |
 |---|---|---|---|---|---|---|
-| Backyard Rally | 48.83 s | 45.17 s | 48.35 s (-6.6%) | 58.8 s | 50.1 s | 45.3 s |
-| Construction Site | 40.15 s | 36.83 s | 35.31 s (+4.3%) | 52.1 s | 44.9 s | 36.6 s |
-| Neon City | 50.42 s | 50.30 s | 54.19 s (-7.2%) | 60.1 s | 54.4 s | 50.6 s |
-| Glacier Pass | 47.95 s | 46.97 s | 48.98 s (-4.1%) | 58.9 s | 51.0 s | 47.1 s |
-| Lava Foundry | 50.40 s | 46.50 s | 45.53 s (+2.1%) | 61.5 s | 53.2 s | 46.7 s |
-| Pinball Park | 48.95 s | 45.07 s | 40.90 s (+10.2%) | 56.1 s | 50.5 s | 47.3 s |
+| Backyard Rally | 48.83 s | 45.17 s | 48.35 s (-6.6%) | 58.1 s | 49.8 s | 46.0 s |
+| Construction Site | 40.15 s | 36.83 s | 35.31 s (+4.3%) | 53.3 s | 42.6 s | 36.6 s |
+| Neon City | 50.42 s | 50.30 s | 54.19 s (-7.2%) | 58.7 s | 54.2 s | 50.5 s |
+| Glacier Pass | 47.95 s | 46.97 s | 48.98 s (-4.1%) | 60.5 s | 51.1 s | 47.6 s |
+| Lava Foundry | 50.40 s | 46.50 s | 45.53 s (+2.1%) | 61.3 s | 51.0 s | 47.3 s |
+| Pinball Park | 48.95 s | 45.07 s | 40.90 s (+10.2%) | 57.9 s | 50.0 s | 46.2 s |
 
 In game, hard sits within a few percent of that optimum (seed variance
 occasionally puts it ahead), normal is clearly slower but competent, and
-easy stays beatable.
+easy stays beatable. The Easy/Normal/Hard columns were refreshed for the
+current handling (a brisker launch and calmer top-speed steering); the
+Baseline/Optimized/Bound columns are the optimizer's stored runs.
 
 ## Fun and game feel checklist
 
 Against the style guide's "Fun and game feel" list:
 
 1. **Clear goal, instant start**: three laps, follow the road, drift for
-   boost. The grid launches with controls live on the first frame, and
-   the minimap orients you instantly.
+   boost. The grid launches with controls live on the first frame, the
+   chase camera keeps your nose up-screen with the road ahead of you,
+   and the minimap orients you instantly.
 2. **Feedback for everything**: drift sparks coloured by boost level,
    boost flames with a camera kick, slipstream wind lines, trick spins
    with a landing burst, item badges and a HUD item slot, shield
@@ -282,11 +296,12 @@ their own short sounds.
 
 ## Implementation notes
 
-- `kart.js`: arcade kart physics (acceleration, top speed, grip versus
-  drift slip with drift speed keeping, surface factors, drift boost
-  levels (+15%/+25%/+40%), hops, air tricks, spins, shield and magnet
-  timers), shared by `step` and `predictSelf` so prediction matches
-  the host.
+- `kart.js`: arcade kart physics (a brisk launch that holds at top
+  speed, speed-sensitive steering that eases off at racing speed, grip
+  versus drift slip with drift speed keeping, surface factors, drift
+  boost levels (+15%/+25%/+40%), hops, air tricks, spins, shield and
+  magnet timers), shared by `step` and `predictSelf` so prediction
+  matches the host.
 - `track.js`: spline sampling, centerline and racing line, surfaces
   (including props mud/water and lava pits), and the nearest-point and
   distance-along helpers.
@@ -345,7 +360,11 @@ their own short sounds.
   pillars, a soft drop shadow and a darker underpass (no ribbon-polygon
   end caps, so no diagonal hairline seams at crossings), props drawn
   from the shared 2D library in level order (solids after the ground
-  karts so they occlude properly), pads, skid marks, follow camera,
-  position and lap-time HUD, boost meter, minimap (raised sections and
-  karts marked), and the sound policy (own kart full voice, rivals near
-  only, quieter, panned and globally throttled; soft engine hum).
+  karts so they occlude properly), pads, skid marks, the chase camera
+  (`chase.js`: the world is rotated around the screen centre so the
+  focus kart points up-screen, frozen while it spins, with culling
+  against the rotated viewport's bounding box and particle effects
+  drawn in the same rotated world), position and lap-time HUD, boost
+  meter, minimap (raised sections and karts marked), and the sound
+  policy (own kart full voice, rivals near only, quieter, panned and
+  globally throttled; soft engine hum).

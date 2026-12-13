@@ -30,15 +30,17 @@ export function selectHoleIds(ctx) {
 
   if (wanted === 3) {
     const courseId = courseSetting === 'random' ? ctx.rng.pick(COURSE_IDS) : courseSetting;
-    return courses[courseId].map((hole) => hole.id);
+    const pool = courses[courseId].map((hole) => hole.id);
+    return ctx.rng.shuffle(pool).slice(0, 3);
   }
 
   if (courseSetting !== 'random') {
-    const first = courses[courseSetting].map((hole) => hole.id);
+    const coursePool = courses[courseSetting].map((hole) => hole.id);
+    const first = ctx.rng.shuffle(coursePool).slice(0, Math.min(3, coursePool.length));
     const restPool = holes
-      .filter((hole) => hole.course !== courseSetting)
-      .map((hole) => hole.id);
-    const rest = ctx.rng.shuffle(restPool).slice(0, wanted - 3);
+      .map((hole) => hole.id)
+      .filter((id) => !first.includes(id));
+    const rest = ctx.rng.shuffle(restPool).slice(0, wanted - first.length);
     return [...first, ...rest];
   }
 
@@ -110,6 +112,10 @@ export function setupRound(ctx) {
     firstIns: {},
     bumps: {},
     holeTime: 0,
+    // Simulation seconds since the round started (ctx.time of the latest
+    // step). The snapshot carries it so clients can drive windmills and
+    // movers from the same clock as the host instead of a frozen local one.
+    time: 0,
     timeLeft: HOLE_TIME,
     scorecardLeft: 0,
     hurryUp: false,
@@ -271,6 +277,7 @@ function handleSplash(ball, event, ctx) {
  * @returns {void}
  */
 export function stepRound(state, inputs, ctx) {
+  if (ctx && Number.isFinite(ctx.time)) state.time = ctx.time;
   if (state.finished) return;
   const dt = ctx.dt || 1 / 60;
 

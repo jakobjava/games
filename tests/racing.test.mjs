@@ -29,6 +29,7 @@ import {
 } from '../games/racing/render/engine-sound.js';
 import { drawDecor } from '../games/racing/render/track-decor.js';
 import { themeForTrack } from '../games/racing/render/track.js';
+import { chaseRotation, stepChaseAngle } from '../games/racing/render/chase.js';
 
 const DT = 1 / 60;
 
@@ -157,6 +158,57 @@ test('acceleration from rest reaches near top speed and does not pass it', () =>
   assert.ok(finalSpeed > TOP_SPEED * 0.92, `top speed use was ${finalSpeed}`);
   assert.ok(finalSpeed <= TOP_SPEED + 2, `speed ${finalSpeed} passed the top speed`);
   assert.ok(kart.x > 1200, 'kart should have travelled forward');
+});
+
+test('full throttle reaches near top speed within a second and holds it', () => {
+  const kart = fakeKart();
+  const throttle = makeInput({ move: { x: 0, y: -1 } });
+  let speedAtOneSecond = 0;
+  for (let tick = 0; tick < 300; tick += 1) {
+    stepKart(kart, throttle, DT, SURFACES.road);
+    if (tick === 59) speedAtOneSecond = Math.hypot(kart.vx, kart.vy);
+  }
+  assert.ok(speedAtOneSecond >= TOP_SPEED * 0.88,
+    `speed after 1 s was ${speedAtOneSecond}, top is ${TOP_SPEED}`);
+  assert.ok(Math.hypot(kart.vx, kart.vy) <= TOP_SPEED + 2,
+    'full throttle should hold at top speed, not creep past it');
+});
+
+test('steering at top speed turns calmer than at cornering speed', () => {
+  const turnedIn = (speed) => {
+    const kart = fakeKart({ vx: speed });
+    const steer = makeInput({ move: { x: 1, y: 0 } });
+    for (let tick = 0; tick < 10; tick += 1) stepKart(kart, steer, DT, SURFACES.road);
+    return kart.angle;
+  };
+  const atTopSpeed = turnedIn(600);
+  const atCornerSpeed = turnedIn(300);
+  assert.ok(atCornerSpeed > 0.4, `cornering turn was ${atCornerSpeed}`);
+  assert.ok(atTopSpeed < atCornerSpeed * 0.9,
+    `top-speed turn ${atTopSpeed} should be calmer than cornering turn ${atCornerSpeed}`);
+});
+
+test('chase camera rotation puts the kart nose up on every heading', () => {
+  for (const heading of [0, Math.PI / 2, Math.PI, -Math.PI / 2, 0.7, -2.4]) {
+    const rotated = heading + chaseRotation(heading);
+    const dx = Math.cos(rotated);
+    const dy = Math.sin(rotated);
+    assert.ok(Math.abs(dx) < 1e-9 && Math.abs(dy + 1) < 1e-9,
+      `heading ${heading} should point up-screen, got direction ${dx},${dy}`);
+  }
+});
+
+test('chase heading eases the short way round and freezes while spinning', () => {
+  assert.equal(stepChaseAngle(null, 1.25, 0), 1.25, 'first frame snaps to the kart');
+  const eased = stepChaseAngle(0, 1, DT);
+  assert.ok(eased > 0 && eased < 0.25, `one frame should ease a little, moved ${eased}`);
+  // Crossing the +/-PI seam takes the short way, not the long spin.
+  const acrossSeam = stepChaseAngle(3.0, -3.0, 0.05);
+  const remaining = Math.atan2(Math.sin(-3.0 - acrossSeam), Math.cos(-3.0 - acrossSeam));
+  assert.ok(Math.abs(remaining) < Math.abs(Math.atan2(Math.sin(-3.0 - 3.0), Math.cos(-3.0 - 3.0))),
+    'the seam turn should close the gap');
+  assert.equal(stepChaseAngle(0.5, 2.0, DT, true), 0.5, 'a spinning kart holds the view still');
+  assert.equal(stepChaseAngle(0.5, 2.0, 0), 0.5, 'zero dt holds still');
 });
 
 test('brake and reverse: S slows a moving kart and reverses from rest', () => {

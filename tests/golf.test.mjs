@@ -2,9 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import game from '../games/golf/game.js';
 import { holes, getHole } from '../games/golf/holes/index.js';
-import { collideBalls, stepBall, surfaceAt } from '../games/golf/physics.js';
+import {
+  MAX_SPEED, collideBalls, moverCenterAt, stepBall, surfaceAt, windmillAngle,
+} from '../games/golf/physics.js';
 import { prepareHole, teeDirection, teePositions } from '../games/golf/geometry.js';
 import { closestPointOnSegment, pointInPolygon } from '../src/engine/collide.js';
+import { interpolateSnapshots } from '../src/net/interp.js';
+import { createClientSync } from '../src/net/client-sync.js';
 import { createSimulation } from '../src/engine/sim.js';
 
 const HUMAN = { id: 'p1', name: 'Human', slot: 0, team: null, isBot: false, difficulty: null };
@@ -141,6 +145,115 @@ test('a slow ball sinks from all four directions', () => {
     runBall(ball, hole);
     assert.equal(ball.sunk, true, `ball knocked in from ${x},${y} should sink`);
   }
+});
+
+test('a full power shot rolls comfortably across a hole', () => {
+  const hole = {
+    ...flatHole(),
+    cup: { x: 1800, y: 900 },
+    outline: [
+      { x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 1000 }, { x: 0, y: 1000 },
+    ],
+  };
+  const ball = makeBall({ vx: MAX_SPEED, vy: 0 });
+  runBall(ball, hole, 1200);
+  const travelled = ball.x - 200;
+  assert.ok(travelled > 2400, `full power should travel over 2400px on grass, went ${travelled}`);
+});
+
+test('a brisk ball rolls over the cup without sinking or lipping out', () => {
+  const hole = { ...flatHole(), cup: { x: 600, y: 300 } };
+  // 500 px/s from 140 px out crosses the rim at about 340 px/s and the
+  // centre at about 305 px/s: above the sink speed, below lip-out.
+  const ball = makeBall({ x: 460, vx: 500, vy: 0 });
+  const events = runBall(ball, hole);
+  assert.equal(ball.sunk, false, 'a brisk ball should roll over the cup');
+  assert.equal(events.some((event) => event.type === 'lipOut'), false,
+    'a brisk ball should not lip out');
+  assert.ok(ball.x > 620, `a brisk ball should continue past the cup, stopped at ${ball.x}`);
+});
+
+test('moving obstacles ride in the snapshot at the host positions', () => {
+  const sim = makeSim('glacier');
+  sim.state.holeId = 'glacier-3';
+  for (let tick = 0; tick < 90; tick += 1) sim.step({});
+  sim.drainEvents();
+  const hole = getHole('glacier-3');
+  const prep = prepareHole(hole);
+  const view = sim.view();
+  // The snapshot time is the last stepped tick's start time, within a
+  // tick of the simulation clock.
+  assert.ok(Math.abs(view.time - sim.time) < 0.03,
+    `view time ${view.time} should match the host time ${sim.time}`);
+  assert.equal(view.movers.length, prep.movers.length);
+  prep.movers.forEach((mover, index) => {
+    const expected = moverCenterAt(mover, view.time);
+    const row = view.movers[index];
+    // Within the snapshot time's 0.01 s rounding (a mover covers about
+    // 1 px in that long at its fastest).
+    assert.ok(Math.abs(row.x - expected.x) < 0.6 && Math.abs(row.y - expected.y) < 0.6,
+      `mover ${index} snapshot ${row.x},${row.y} vs host ${expected.x},${expected.y}`);
+  });
+
+  const windmillSim = makeSim('meadow');
+  windmillSim.state.holeId = 'meadow-3';
+  for (let tick = 0; tick < 75; tick += 1) windmillSim.step({});
+  const windmillHole = getHole('meadow-3');
+  const windmillView = windmillSim.view();
+  assert.equal(windmillView.windmills.length, 1);
+  const expectedAngle = windmillAngle(
+    prepareHole(windmillHole).windmills[0],
+    windmillView.time,
+  );
+  let diff = Math.abs(windmillView.windmills[0].angle - expectedAngle) % (Math.PI * 2);
+  if (diff > Math.PI) diff = Math.PI * 2 - diff;
+  assert.ok(diff < 0.011, `windmill snapshot angle off by ${diff}`);
+});
+
+test('a client interpolates snapshot movers instead of freezing them', () => {
+  const sim = makeSim('glacier');
+  sim.state.holeId = 'glacier-3';
+  for (let tick = 0; tick < 60; tick += 1) sim.step({});
+  const first = sim.view();
+  for (let tick = 0; tick < 90; tick += 1) sim.step({});
+  const second = sim.view();
+  const firstMover = first.movers[0];
+  const secondMover = second.movers[0];
+  assert.ok(Math.abs(secondMover.y - firstMover.y) > 20,
+    'the mover should actually move between the two snapshots');
+
+  const interpolated = interpolateSnapshots(
+    [{ sentAt: 1000, view: first }, { sentAt: 1900, view: second }],
+    1450,
+    game.entities,
+  );
+  const mid = interpolated.movers[0];
+  assert.ok(mid.y > Math.min(firstMover.y, secondMover.y)
+    && mid.y < Math.max(firstMover.y, secondMover.y),
+    `interpolated mover y ${mid.y} should lie between ${firstMover.y} and ${secondMover.y}`);
+
+  // The same pair of snapshots through a real client sync: the view a
+  // client renders halfway between them carries the mover halfway too.
+  const handlers = new Map();
+  const room = {
+    on(type, handler) {
+      handlers.set(type, handler);
+      return () => handlers.delete(type);
+    },
+    send() {},
+    sendToHost() {},
+  };
+  let nowMs = 1000;
+  const client = createClientSync({ room, game, myId: 'p1', now: () => nowMs });
+  handlers.get('snap')({ tick: 60, sentAt: 1000, ack: {}, view: first, events: [] });
+  handlers.get('snap')({ tick: 150, sentAt: 1900, ack: {}, view: second, events: [] });
+  nowMs = 1550; // renders 100 ms behind: exactly the snapshots' midpoint
+  const clientView = client.getView();
+  assert.ok(Math.abs(clientView.movers[0].y - mid.y) < 1,
+    `client mover y ${clientView.movers[0].y} vs interpolated ${mid.y}`);
+  assert.ok(Math.abs(clientView.time - second.time) < 0.011,
+    'client sees the snapshot clock');
+  client.destroy();
 });
 
 test('a slow ball already over the cup drops in', () => {
@@ -332,7 +445,9 @@ test('five or more balls spread over a wide two-column tee', () => {
 });
 
 test('a normal bot finishes every hole in at most par + 3 on average', () => {
-  const seeds = [11, 22, 33];
+  // Six seeds per course: a 3-hole round now draws 3 of the course's 4
+  // holes, so this also covers every hole (asserted below).
+  const seeds = [11, 22, 33, 44, 55, 66];
   const strokesByHole = new Map(holes.map((hole) => [hole.id, []]));
   const bot = [{
     id: 'p1', name: 'Bot', slot: 0, team: null, isBot: true, difficulty: 'normal',
@@ -359,6 +474,7 @@ test('a normal bot finishes every hole in at most par + 3 on average', () => {
 
   for (const hole of holes) {
     const strokes = strokesByHole.get(hole.id);
+    assert.ok(strokes.length > 0, `${hole.id} was never played in the bot rounds`);
     const average = strokes.reduce((total, value) => total + value, 0) / strokes.length;
     assert.ok(
       average <= hole.par + 3,

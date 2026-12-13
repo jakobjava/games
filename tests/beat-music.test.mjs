@@ -44,6 +44,7 @@ function fakeAudioContextClass(harness) {
     }
 
     resume() {
+      this.state = 'running';
       return Promise.resolve();
     }
 
@@ -222,6 +223,23 @@ test('the music player is silent without an audio context, and shares the volume
   assert.equal(harness.ctx().compressors.length, 1);
   assert.equal(masterGain.connectedTo, harness.ctx().compressors[0]);
   assert.ok(Math.abs(masterGain.gain.value - 0.3) < 1e-9);
+  harness.player.stop();
+});
+
+test('unlock resumes a suspended context, and blocked tracks the state', () => {
+  const silent = createMusicPlayer({ audioContextClass: null, getVolume: () => 0.5 });
+  assert.equal(silent.unlock(), false, 'no context to unlock in silence');
+  assert.equal(silent.audioBlocked, false);
+
+  const harness = musicHarness();
+  assert.equal(harness.player.playSong('chip-bounce', { startAtHostMs: 0, hostNowMs: 0 }), true);
+  const ctx = harness.ctx();
+  assert.equal(harness.player.audioBlocked, false, 'running context is not blocked');
+  ctx.state = 'suspended';
+  assert.equal(harness.player.audioBlocked, true, 'suspended context with a song is blocked');
+  assert.equal(harness.player.unlock(), true);
+  assert.equal(ctx.state, 'running', 'unlock resumed the context');
+  assert.equal(harness.player.audioBlocked, false);
   harness.player.stop();
 });
 

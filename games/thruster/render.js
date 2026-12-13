@@ -13,6 +13,7 @@ import { drawFinaleOverlay } from './render/finale.js';
 import { advanceClock, fx, noteCamera, resetRenderState } from './render/state.js';
 
 export { onThrusterEvent } from './render/effects.js';
+export { drawThrusterIntroHint } from './render/hud.js';
 
 /**
  * Draw one Thruster Rush frame.
@@ -50,7 +51,7 @@ export function renderThruster(r, view, ctx) {
   const drawScreen = () => {
     if (!inFinale) {
       drawDangerEdge(r, mine, time);
-      drawHud(r, view, ctx || {}, mine);
+      drawHud(r, view, ctx || {}, mine, time);
     } else {
       drawFinaleOverlay(r, view, ctx || {});
     }

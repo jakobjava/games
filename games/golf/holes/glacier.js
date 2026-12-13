@@ -56,6 +56,12 @@ export const glacierHoles = [
       { type: 'wall', a: { x: 760, y: 140 }, b: { x: 760, y: 700 } },
       { type: 'bumper', x: 600, y: 760, r: 28 },
       { type: 'ice', shape: rect(760, 720, 640, 270) },
+      // A block sweeps across the ice lane before the top gate.
+      {
+        type: 'mover',
+        from: { x: 1250, y: 760 }, to: { x: 1250, y: 950 },
+        period: 3.6, phase: 0.15, w: 52, h: 140,
+      },
       // North through the top gate toward the cup.
       { type: 'wall', a: { x: 1400, y: 360 }, b: { x: 1400, y: 1010 } },
       { type: 'bumper', x: 1080, y: 470, r: 30 },
@@ -90,6 +96,38 @@ export const glacierHoles = [
         type: 'mover',
         from: { x: 1500, y: 700 }, to: { x: 1760, y: 700 },
         period: 3.8, phase: 0.25, w: 150, h: 52,
+      },
+    ],
+  },
+  {
+    id: 'glacier-4',
+    course: 'glacier',
+    name: 'Portal slide',
+    par: 4,
+    fairway: 'ice',
+    wall: 'stone',
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1660, y: 300 },
+    outline,
+    elements: [
+      // South gate onto the ice. The portal in the west bay cuts
+      // straight to just south-west of the cup, keeping your speed;
+      // the safe way slides east on the ice and north through the
+      // top gate, timing the block sweeping the cup approach.
+      { type: 'wall', a: { x: 760, y: 140 }, b: { x: 760, y: 760 } },
+      { type: 'ice', shape: rect(760, 720, 640, 290) },
+      {
+        type: 'teleporter',
+        a: { x: 600, y: 880, r: 34, angle: -0.3 },
+        b: { x: 1630, y: 430, r: 34, angle: -1.35 },
+      },
+      { type: 'wall', a: { x: 760, y: 500 }, b: { x: 1380, y: 500 } },
+      { type: 'bumper', x: 1080, y: 470, r: 30 },
+      {
+        type: 'mover',
+        from: { x: 1450, y: 180 }, to: { x: 1450, y: 430 },
+        period: 4, phase: 0.3, w: 52, h: 140,
       },
     ],
   },
