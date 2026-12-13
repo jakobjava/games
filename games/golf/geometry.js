@@ -5,11 +5,17 @@
 import { pointInPolygon } from '../../src/engine/collide.js';
 
 export const BALL_RADIUS = 12;
-export const CUP_RADIUS = 18;
-export const SINK_SPEED = 300;
+export const CUP_RADIUS = 20;
+// A ball rolling over the cup at or below SINK_SPEED drops in. Between
+// SINK_SPEED and LIP_SPEED it rattles over the top and keeps rolling;
+// only clearly too fast (above LIP_SPEED) does it lip out and deflect.
+export const SINK_SPEED = 260;
+export const LIP_SPEED = 360;
 export const REST_SPEED = 6;
 export const MAX_PULL = 300;
-export const MAX_SPEED = 1400;
+// Full power rolls about 2.6k px on grass before stopping, comfortably
+// across a whole hole, instead of dying just short of the far rooms.
+export const MAX_SPEED = 1700;
 
 // Linear rolling friction in px/s^2: grass rolls a long way, sand stops a
 // ball quickly and ice barely slows it down at all.
@@ -294,7 +300,14 @@ export function surfaceAt(hole, point) {
  * @param {number} time - Seconds since the round started.
  * @returns {number} The angle of the first arm in radians.
  */
-function windmillAngle(windmill, time) {
+/**
+ * The angle of a windmill's first arm at a given time. Pure function of
+ * time, shared by the simulation, the snapshot and the renderer.
+ * @param {object} windmill - The windmill element.
+ * @param {number} time - Seconds since the round started.
+ * @returns {number} The angle of the first arm in radians.
+ */
+export function windmillAngle(windmill, time) {
   const direction = windmill.direction === undefined ? 1 : windmill.direction;
   const period = windmill.period || 4;
   return (windmill.phase || 0) + (direction * Math.PI * 2 * time) / period;
@@ -304,11 +317,16 @@ function windmillAngle(windmill, time) {
  * The segments of one windmill at a given time.
  * @param {object} windmill - The windmill element.
  * @param {number} time - Seconds since the round started.
+ * @param {number} [angleOverride] - Base arm angle from a snapshot; when
+ *   given it wins over the angle computed from time (clients draw the
+ *   snapshot's angle so every machine sees the same blade).
  * @returns {Array} One segment per arm, with the spin for surface velocity.
  */
-export function windmillSegmentsAt(windmill, time) {
+export function windmillSegmentsAt(windmill, time, angleOverride) {
   const arms = windmill.arms || 4;
-  const base = windmillAngle(windmill, time);
+  const base = Number.isFinite(angleOverride)
+    ? angleOverride
+    : windmillAngle(windmill, time);
   const period = windmill.period || 4;
   const direction = windmill.direction === undefined ? 1 : windmill.direction;
   const omega = (direction * Math.PI * 2) / period;

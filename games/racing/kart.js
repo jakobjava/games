@@ -10,13 +10,13 @@ import { clamp, wrapAngle } from '../../src/engine/math.js';
 export const KART_RADIUS = 26;
 export const TOP_SPEED = 650;
 export const REVERSE_TOP_SPEED = 230;
-export const ACCELERATION = 980;
+export const ACCELERATION = 1150;
 export const BRAKE_ACCELERATION = 1700;
 export const BOOST_ACCELERATION = 1750;
 export const TURN_RATE = 3.2;
 // Drifting turns much tighter than normal steering: that is what
 // lets a driver hold a corner at full throttle instead of braking.
-export const DRIFT_TURN_RATE = 6.0;
+export const DRIFT_TURN_RATE = 5.5;
 export const HOP_TIME = 0.45;
 export const JUMP_PAD_TIME = 0.72;
 export const DRIFT_BOOST_THRESHOLDS = [0.6, 1.2, 1.8];
@@ -227,7 +227,14 @@ export function stepKart(kart, input, dt, surface) {
 
   // Steering turns the heading; the velocity keeps its slide to be gripped.
   // A spun kart (shell or oil) rotates on its own and ignores steering.
-  const steerFactor = clamp(speed / 170, 0, 1);
+  // The yaw rate ramps in over the first stretch of speed (so the grid
+  // launch does not snap around) and then eases off gently at racing
+  // speed, so a tap of the key at top speed nudges the nose instead of
+  // whipping it: predictable, with no oversteer surprise. Drifting
+  // keeps its much tighter rate on top of the same curve.
+  const steerRamp = clamp(speed / 140, 0, 1);
+  const steerTopFade = 1 - 0.22 * clamp((speed - 320) / 330, 0, 1);
+  const steerFactor = steerRamp * steerTopFade;
   let turnRate = kart.drifting ? DRIFT_TURN_RATE : TURN_RATE;
   if (airborne) turnRate *= 0.35;
   if (spinning) {
@@ -286,8 +293,13 @@ export function stepKart(kart, input, dt, surface) {
   } else if (boosting && throttle >= -0.3 && !airborne) {
     forwardSpeed += BOOST_ACCELERATION * surf.accel * dt;
   } else if (throttle > 0 && !airborne) {
+    // Strong launch that tapers toward top speed but never dies out:
+    // at least 45% of the acceleration stays available right up to the
+    // cap, and the speed is clamped there, so full throttle reaches a
+    // brisk top speed in about a second instead of creeping up to it.
     const headroom = clamp(1 - forwardSpeed / Math.max(topSpeed, 1), 0, 1);
-    forwardSpeed += ACCELERATION * surf.accel * throttle * headroom * dt;
+    forwardSpeed += ACCELERATION * surf.accel * throttle * (0.45 + 0.55 * headroom) * dt;
+    if (forwardSpeed > topSpeed) forwardSpeed = topSpeed;
   } else if (throttle < 0 && !airborne) {
     if (forwardSpeed > 25) {
       forwardSpeed -= BRAKE_ACCELERATION * Math.abs(throttle) * dt;

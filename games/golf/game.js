@@ -26,7 +26,7 @@ export default {
   showdown: false,
   ownTimer: true,
   onLeave: 'remove',
-  entities: ['balls'],
+  entities: ['balls', 'movers', 'windmills'],
   settings: [
     {
       key: 'course', label: 'Course', default: 'random',

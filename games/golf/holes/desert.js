@@ -30,9 +30,14 @@ export const desertHoles = [
       { type: 'bumper', x: 560, y: 700, r: 28 },
       { type: 'sand', shape: rect(880, 760, 300, 250) },
       // North through the east gate and through the second sand field
-      // to the cup.
+      // to the cup, timing the block that sweeps its approach.
       { type: 'wall', a: { x: 760, y: 540 }, b: { x: 1420, y: 540 } },
       { type: 'sand', shape: rect(1500, 380, 260, 160) },
+      {
+        type: 'mover',
+        from: { x: 1520, y: 230 }, to: { x: 1520, y: 410 },
+        period: 3.8, phase: 0.1, w: 44, h: 120,
+      },
     ],
   },
   {
@@ -89,6 +94,35 @@ export const desertHoles = [
       { type: 'bumper', x: 1050, y: 850, r: 28 },
       { type: 'wall', a: { x: 760, y: 500 }, b: { x: 1380, y: 500 } },
       { type: 'sand', shape: rect(1460, 520, 300, 170) },
+    ],
+  },
+  {
+    id: 'desert-4',
+    course: 'desert',
+    name: 'Dune conveyors',
+    par: 4,
+    fairway: 'sand',
+    wall: 'stone',
+    tee: { x: 240, y: 575 },
+    teeDir: { x: 0, y: 1 },
+    cup: { x: 1660, y: 830 },
+    outline,
+    elements: [
+      // South gate onto a conveyor that carries the ball east along
+      // the bottom, past the bumper.
+      { type: 'wall', a: { x: 760, y: 140 }, b: { x: 760, y: 700 } },
+      { type: 'conveyor', shape: rect(760, 760, 620, 250), angle: 0, strength: 420 },
+      { type: 'bumper', x: 1050, y: 880, r: 28 },
+      // North through the east gate: a slope shepherds the ball over
+      // the sand while a sliding block sweeps the drop to the cup.
+      { type: 'wall', a: { x: 760, y: 540 }, b: { x: 1420, y: 540 } },
+      { type: 'slope', shape: rect(1420, 150, 430, 220), angle: 2.2, strength: 240 },
+      { type: 'sand', shape: rect(1430, 600, 340, 170) },
+      {
+        type: 'mover',
+        from: { x: 1500, y: 480 }, to: { x: 1760, y: 480 },
+        period: 3.8, phase: 0.3, w: 150, h: 52,
+      },
     ],
   },
 ];

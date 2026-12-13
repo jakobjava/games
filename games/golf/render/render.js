@@ -11,6 +11,42 @@ import { drawHud } from './hud.js';
 const WIDTH = 1920;
 const HEIGHT = 1080;
 
+// Smoothed animation clock. Clients receive the simulation time inside
+// snapshots at 20 Hz (and their render context time stays at zero, since
+// clients never step the simulation), so decorative pulses are advanced
+// locally between snapshots: free-running by the frame dt, never ahead
+// of the latest snapshot time by more than a frame, and snapped back to
+// the snapshot time whenever it jumps (new round, long pause).
+let smoothedTime = null;
+
+/**
+ * The shared animation time for this frame: the snapshot time when the
+ * view carries one, else the render context time (the host/preview path),
+ * smoothed between snapshot arrivals as described above.
+ * @param {object} view - The interpolated snapshot.
+ * @param {object} ctx - The render context.
+ * @returns {number} The animation time in seconds.
+ */
+function visualTime(view, ctx) {
+  const target = view && Number.isFinite(view.time)
+    ? view.time
+    : (ctx && Number.isFinite(ctx.time) ? ctx.time : 0);
+  if (smoothedTime === null || target < smoothedTime - 0.25
+    || target > smoothedTime + 2) {
+    smoothedTime = target;
+    return smoothedTime;
+  }
+  const dt = ctx && Number.isFinite(ctx.dt) && ctx.dt > 0
+    ? Math.min(ctx.dt, 0.05)
+    : 0;
+  if (dt === 0) {
+    smoothedTime = target;
+    return smoothedTime;
+  }
+  smoothedTime = Math.min(smoothedTime + dt, target);
+  return smoothedTime;
+}
+
 /**
  * The visible logical rectangle (`r.view`), falling back to the safe area
  * for renderer fakes that have no view.
@@ -51,7 +87,7 @@ export function renderGolf(r, view, ctx) {
     fill: themeForHole(hole).backdrop, outline: null, width: 0,
   });
   const prep = prepareHole(hole);
-  const now = ctx && Number.isFinite(ctx.time) ? ctx.time : 0;
+  const now = visualTime(view, ctx);
 
   const wideTee = Boolean(view.wideTee)
     || (Array.isArray(view.balls) && view.balls.length >= 5);
@@ -62,7 +98,7 @@ export function renderGolf(r, view, ctx) {
     paintCourse(r.ctx, hole, prep, wideTee);
   }
 
-  drawDynamicElements(r, hole, prep, now);
+  drawDynamicElements(r, hole, prep, now, view);
   drawBalls(r, view, ctx, hole, now);
   drawHud(r, view, ctx, hole, now);
 }

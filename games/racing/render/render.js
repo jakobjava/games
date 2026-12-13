@@ -16,12 +16,50 @@ import { drawItemBoxes, drawOilsAndShells, drawTrackDynamics } from './pads.js';
 import { drawElevated } from './track-paint.js';
 import { drawRaceProps, trackPropsForView } from './props-draw.js';
 import { updateEngineHum } from './engine-sound.js';
+import { chaseDt, chaseRotation, stepChaseAngle } from './chase.js';
 
 export { onRaceEvent } from './effects.js';
 
 const LOOK_AHEAD_SECONDS = 0.32;
 const LOOK_AHEAD_MAX = 200;
 let activeTrackId = null;
+// Smoothed chase heading (see chase.js) plus where the focus kart was
+// last frame, so teleports and track changes snap instead of swinging.
+let chaseAngle = null;
+let chaseKartId = null;
+let chaseKartX = 0;
+let chaseKartY = 0;
+
+/**
+ * Whether the canvas can take the extra chase rotation.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {boolean} True when save/translate/rotate exist.
+ */
+function canRotateWorld(r) {
+  return Boolean(r && r.ctx && typeof r.ctx.save === 'function'
+    && typeof r.ctx.translate === 'function' && typeof r.ctx.rotate === 'function');
+}
+
+/**
+ * Apply the chase rotation around a world pivot. The pivot must be the
+ * world point the framework camera maps to the screen centre (its
+ * centre), because canvas transforms post-multiply: translating by the
+ * pivot rotates around that world point, not around screen (960, 540).
+ * The caller pairs a saved rotation around the world drawing with a
+ * second, unsaved application before returning, so the framework's
+ * particle pass draws in the same rotated world; the renderer's own
+ * save in begin() absorbs the extra transform.
+ * @param {object} r - The renderer drawing kit.
+ * @param {number} angle - The smoothed chase heading.
+ * @param {number} pivotX - The world x to rotate around (camera centre).
+ * @param {number} pivotY - The world y to rotate around (camera centre).
+ * @returns {void}
+ */
+function applyChaseRotation(r, angle, pivotX, pivotY) {
+  r.ctx.translate(pivotX, pivotY);
+  r.ctx.rotate(chaseRotation(angle));
+  r.ctx.translate(-pivotX, -pivotY);
+}
 
 /**
  * Draw one Drift Derby frame from the follow camera.
@@ -39,6 +77,8 @@ export function renderRace(r, view, ctx) {
     resetHudMemory();
     clearBanner();
     resetSoundMemory();
+    chaseAngle = null;
+    chaseKartId = null;
   }
   const track = getTrack(view.trackId);
   const extras = getTrackExtras(track);
@@ -64,8 +104,50 @@ export function renderRace(r, view, ctx) {
     }
   }
 
-  const viewRect = cameraViewRect(r, track, 280);
+  // Chase heading: ease toward the focus kart's nose direction (frozen
+  // while it spins), snapping on the first frame, a kart change, or a
+  // teleport-length jump so the view never swings across the map.
+  const kartAngle = focus && typeof focus.a === 'number'
+    ? focus.a
+    : (focus && typeof focus.angle === 'number' ? focus.angle : null);
+  if (focus && kartAngle !== null && Number.isFinite(focus.x)
+    && Number.isFinite(focus.y)) {
+    const jumped = chaseKartId !== focus.id
+      || Math.hypot(focus.x - chaseKartX, focus.y - chaseKartY) > 1200;
+    chaseAngle = jumped
+      ? stepChaseAngle(null, kartAngle, 0)
+      : stepChaseAngle(chaseAngle, kartAngle, chaseDt(ctx && ctx.dt), (focus.sp || 0) > 0);
+    chaseKartId = focus.id;
+    chaseKartX = focus.x;
+    chaseKartY = focus.y;
+  }
+
+  let viewRect = cameraViewRect(r, track, 280);
+  const rotating = canRotateWorld(r) && chaseAngle !== null && Boolean(focus);
+  if (rotating) {
+    // The rotated viewport is a turned rectangle: cull and paint against
+    // its axis-aligned bounding box (the circumscribed square) instead.
+    const centreX = viewRect.x + viewRect.w / 2;
+    const centreY = viewRect.y + viewRect.h / 2;
+    const half = Math.hypot(viewRect.w, viewRect.h) / 2;
+    viewRect = { x: centreX - half, y: centreY - half, w: half * 2, h: half * 2 };
+  }
   noteViewRect(viewRect);
+
+  // Rotate the world so the focus kart points up-screen with the camera
+  // behind it (the follow target above leads the kart, so it sits just
+  // below centre). Restored for the screen-space HUD and minimap, then
+  // re-applied before returning so particle effects draw in this world.
+  const chasePivotX = r.camera && Number.isFinite(r.camera.centreX)
+    ? r.camera.centreX
+    : (focus ? focus.x : 0);
+  const chasePivotY = r.camera && Number.isFinite(r.camera.centreY)
+    ? r.camera.centreY
+    : (focus ? focus.y : 0);
+  if (rotating) {
+    r.ctx.save();
+    applyChaseRotation(r, chaseAngle, chasePivotX, chasePivotY);
+  }
   // Tiles cover only the track bounds; paint the theme ground over the
   // whole visible world first so a wider or taller window (which shows
   // past the bounds at the edges) still looks like the scene.
@@ -99,6 +181,7 @@ export function renderRace(r, view, ctx) {
   drawKarts(r, view, ctx, now, 1);
   drawRaceProps(r, raceProps, viewRect, now, 1, true);
   drawUnderBridgeSilhouette(r, view, ctx, extras, now);
+  if (rotating) r.ctx.restore();
 
   const mine = ctx && ctx.myId
     ? (view.karts || []).find((kart) => kart.id === ctx.myId) || null
@@ -113,4 +196,5 @@ export function renderRace(r, view, ctx) {
 
   drawHud(r, view, ctx, track, now);
   drawMinimap(r, view, ctx, track, extras, now);
+  if (rotating) applyChaseRotation(r, chaseAngle, chasePivotX, chasePivotY);
 }

@@ -1,8 +1,11 @@
 // Chaos Golf scoring: the final ranking, Olympiad bonus, highlights
 // and the client snapshot built from the state.
 
-import { round1 } from '../../src/engine/math.js';
-import { REST_SPEED, WIDE_TEE_MIN_PLAYERS } from './physics.js';
+import { round1, round2 } from '../../src/engine/math.js';
+import { getHole } from './holes/index.js';
+import {
+  REST_SPEED, WIDE_TEE_MIN_PLAYERS, moverCenterAt, prepareHole, windmillAngle,
+} from './physics.js';
 
 /**
  * Find a player's display name.
@@ -129,7 +132,26 @@ export function makeView(state) {
   for (const id of Object.keys(state.holeScores)) {
     holeScores[id] = state.holeScores[id].slice();
   }
+  // Moving obstacles ride along in the snapshot as interpolated entities
+  // (see `entities` in game.js): their positions at the snapshot time, so
+  // a client draws exactly where the host simulation put them, smoothly
+  // between snapshots, instead of recomputing them from a local clock
+  // that never advances on clients.
+  const hole = getHole(state.holeId);
+  const prep = hole ? prepareHole(hole) : { movers: [], windmills: [] };
+  const atTime = Number.isFinite(state.time) ? state.time : 0;
+  const movers = prep.movers.map((mover, index) => {
+    const center = moverCenterAt(mover, atTime);
+    return { id: `m${index}`, x: round1(center.x), y: round1(center.y) };
+  });
+  const windmills = prep.windmills.map((windmill, index) => ({
+    id: `w${index}`,
+    angle: round2(windmillAngle(windmill, atTime)),
+  }));
   return {
+    time: round2(atTime),
+    movers,
+    windmills,
     balls: state.balls.map((ball) => ({
       id: ball.id,
       x: round1(ball.x),
