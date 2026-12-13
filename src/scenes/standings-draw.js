@@ -77,7 +77,11 @@ function rowColor(row, mode) {
 function drawStandingRow(r, session, row, x, width, y, height, maxTotal) {
   const alpha = row.left ? 0.45 : 1;
   const textColor = row.left ? palette.textMuted : palette.text;
-  const countProgress = ease.outCubic(clamp(session.elapsed / 1.5, 0, 1));
+  // With a round-result strip on top, the totals count up only after
+  // the round result has had its reading beat (the merged screen).
+  const hasRoundStrip = (session.rows || []).some((entry) => entry.roundPlace != null);
+  const countDelay = hasRoundStrip ? 2.4 : 0;
+  const countProgress = ease.outCubic(clamp((session.elapsed - countDelay) / 1.4, 0, 1));
   const previous = typeof row.previousTotal === 'number'
     ? row.previousTotal
     : row.total - (row.lastPoints || 0);
@@ -120,7 +124,7 @@ function drawStandingRow(r, session, row, x, width, y, height, maxTotal) {
       fill: rowColor(row, session.mode), outline: null, width: 0, alpha,
     });
   }
-  if (row.lastPoints > 0 && countProgress < 1) {
+  if ((row.lastPoints > 0 || row.roundPoints > 0) && countProgress < 1) {
     r.text(`+${row.lastPoints}`, x + width - 196, y + height / 2, {
       size: 27, weight: 800, align: 'right', baseline: 'middle',
       color: palette.accent, alpha,
@@ -163,8 +167,49 @@ export function drawStandings(r, session) {
   }
   const rows = session.rows;
   const maxTotal = Math.max(1, ...rows.map((row) => row.total));
-  const rowHeight = rows.length <= 4 ? 92 : rows.length <= 6 ? 74 : 58;
-  const slide = ease.inOutQuad(clamp((session.elapsed - 0.45) / 1.15, 0, 1));
+  // The merged score screen (task 057b): this round's places and points
+  // gained on a strip at the top, then the total standings animating
+  // in below it — one screen instead of a results card plus standings.
+  const roundRows = rows
+    .filter((row) => row.roundPlace != null)
+    .slice()
+    .sort((a, b) => a.roundPlace - b.roundPlace || b.roundPoints - a.roundPoints);
+  const hasRoundStrip = roundRows.length > 1;
+  if (hasRoundStrip) {
+    r.text('This round', panelX + 44, rowsTop, {
+      size: 24, weight: 800, align: 'left', baseline: 'top', color: palette.accent,
+    });
+    const chipY = rowsTop + 30;
+    const chipGap = 8;
+    const chipWidth = (panelWidth - 88 - chipGap * (roundRows.length - 1)) / roundRows.length;
+    roundRows.forEach((row, index) => {
+      const chipX = panelX + 44 + index * (chipWidth + chipGap);
+      r.shape.roundRect(chipX, chipY, chipWidth, 54, 12, {
+        fill: palette.surface2, outline: null, width: 0,
+      });
+      if (row.player) {
+        r.avatar(chipX + 30, chipY + 48, {
+          player: row.player, mode: session.mode, expression: row.roundPlace === 1 ? 'happy' : 'normal',
+          scale: 0.42, time: session.elapsed,
+        });
+      }
+      const placeText = `${row.roundPlace}.`;
+      r.text(placeText, chipX + 52, chipY + 8, {
+        size: 20, weight: 800, align: 'left', baseline: 'top', color: palette.text,
+      });
+      r.text(row.name, chipX + 52, chipY + 30, {
+        size: 17, weight: 700, align: 'left', baseline: 'top', color: palette.textMuted,
+        maxWidth: Math.max(30, chipWidth - 96),
+      });
+      r.text(`+${row.roundPoints || row.lastPoints || 0}`, chipX + chipWidth - 10, chipY + 8, {
+        size: 20, weight: 800, align: 'right', baseline: 'top', color: palette.accent,
+      });
+    });
+    rowsTop += 96;
+  }
+  const rowHeight = rows.length <= 4 ? 92 : rows.length <= 6 ? 74 : hasRoundStrip ? 50 : 58;
+  const slideDelay = hasRoundStrip ? 2.4 : 0.45;
+  const slide = ease.inOutQuad(clamp((session.elapsed - slideDelay) / 1.4, 0, 1));
   rows.forEach((row, index) => {
     const previousRank = row.previousRank || row.rank || index + 1;
     const startY = rowsTop + (previousRank - 1) * rowHeight;

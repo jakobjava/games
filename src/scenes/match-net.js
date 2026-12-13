@@ -7,12 +7,13 @@ import { createHostSync, createClientSync } from '../net/sync.js';
 import { createRng } from '../engine/rng.js';
 import { emptyInput } from '../engine/input-state.js';
 import { COUNTDOWN_SECONDS } from '../match/cards.js';
+import { INTRO_START_DELAY_MS } from '../match/transitions.js';
 import { enterFinalePhase, enterResultsPhase } from './match-helpers.js';
 
 /** Seconds a client shows the host-left card before returning to the lobby. */
 export const HOST_LEFT_SECONDS = 2;
 
-const START_DELAY_MS = 6000;
+const START_DELAY_MS = INTRO_START_DELAY_MS;
 
 /**
  * Work out the intro/countdown/play phase from the shared start time.
@@ -386,6 +387,68 @@ export function skipOnlineStart(session) {
 }
 
 /**
+ * Whether every human participant has readied up on the intro card.
+ * @param {object} session - The match session.
+ * @returns {boolean} True when all humans are ready (never with none).
+ */
+export function allHumansIntroReady(session) {
+  const humans = humanIds(session);
+  if (humans.length === 0 || !session || !(session.introReadyIds instanceof Set)) {
+    return false;
+  }
+  return humans.every((id) => session.introReadyIds.has(id));
+}
+
+/**
+ * Note that a human readied up on the intro card.
+ * @param {object} session - The match session.
+ * @param {string} playerId - The player who readied up.
+ * @returns {boolean} True when that completes the set of humans.
+ */
+export function noteIntroReady(session, playerId) {
+  if (!session || !playerId) return false;
+  if (!(session.introReadyIds instanceof Set)) {
+    session.introReadyIds = new Set();
+  }
+  if (!humanIds(session).includes(String(playerId))) return false;
+  session.introReadyIds.add(String(playerId));
+  return allHumansIntroReady(session);
+}
+
+/**
+ * Tell the host that the local player is ready on the intro card.
+ * @param {object} session - The match session (online client side).
+ * @returns {boolean} True when a message was sent.
+ */
+export function sendIntroReady(session) {
+  const setup = session && session.netSetup;
+  const room = setup && setup.room;
+  if (!setup || setup.isHost || !room || !session.myId) return false;
+  const message = { playerId: session.myId };
+  if (typeof room.sendToHost === 'function') {
+    room.sendToHost('matchIntroReady', message);
+  } else if (typeof room.send === 'function' && setup.hostId) {
+    room.send('matchIntroReady', message, setup.hostId);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Broadcast the intro ready list from the host to every client, so all
+ * intro cards show who is ready.
+ * @param {object} session - The match session (host side).
+ * @returns {boolean} True when a message was sent.
+ */
+export function broadcastIntroReady(session) {
+  const ready = session && session.introReadyIds instanceof Set
+    ? [...session.introReadyIds]
+    : [];
+  return sendMatchMessage(session, 'matchIntroReadyList', { ready });
+}
+
+/**
  * Move an online session through intro, countdown and play using the
  * shared start time on the host clock.
  * @param {object} session - The match session.
@@ -436,7 +499,7 @@ export function syncNetPhase(session, handlers = {}) {
  * Listen for host changes, shared-state aborts, results and mid-match
  * leaves, and report them through the handlers. Returns unsubscribes.
  * @param {object} session - The match session.
- * @param {object} [handlers] - Optional `onHostLeft()`, `onResults(results)`, `onAllContinue()`, `onStartAt(startAt)`, `onMatchDone()` and `onSkipFinale()` callbacks.
+ * @param {object} [handlers] - Optional `onHostLeft()`, `onResults(results)`, `onAllContinue()`, `onStartAt(startAt)`, `onMatchDone()`, `onSkipFinale()`, `onIntroReady(playerId)` and `onIntroReadyList(readyIds)` callbacks.
  * @returns {Array<Function>} Cleanup functions.
  */
 export function attachNetListeners(session, handlers = {}) {
@@ -486,6 +549,11 @@ export function attachNetListeners(session, handlers = {}) {
       add(room.on('matchSkipFinale', () => {
         if (typeof handlers.onSkipFinale === 'function') handlers.onSkipFinale();
       }));
+      add(room.on('matchIntroReadyList', (data) => {
+        if (typeof handlers.onIntroReadyList === 'function') {
+          handlers.onIntroReadyList(data && data.ready);
+        }
+      }));
     }
     if (setup.sync && typeof setup.sync.onResults === 'function') {
       setup.sync.onResults((results) => {
@@ -501,6 +569,14 @@ export function attachNetListeners(session, handlers = {}) {
       if (id && noteContinue(session, id)
         && typeof handlers.onAllContinue === 'function') {
         handlers.onAllContinue();
+      }
+    })
+    : null);
+  add(room && typeof room.on === 'function'
+    ? room.on('matchIntroReady', (data, from) => {
+      const id = (data && data.playerId) || (from && from.id);
+      if (id && typeof handlers.onIntroReady === 'function') {
+        handlers.onIntroReady(id);
       }
     })
     : null);

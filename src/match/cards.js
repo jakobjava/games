@@ -76,7 +76,7 @@ function rankingRows(ranking) {
  * game title, tagline, controls as keycaps, the mode and the participant
  * avatars in a row.
  * @param {object} r - The renderer drawing kit.
- * @param {object} opts - Game, mode, participants or players, alpha and time.
+ * @param {object} opts - Game, mode, participants or players, alpha and time, plus readyIds (who readied up), introProgress (0 to 1 of the intro maximum) and hintText.
  * @returns {void}
  */
 export function drawIntro(r, opts = {}) {
@@ -85,6 +85,10 @@ export function drawIntro(r, opts = {}) {
   const game = opts.game || {};
   const alpha = clamp(typeof opts.alpha === 'number' ? opts.alpha : 1, 0, 1);
   const time = typeof opts.time === 'number' ? opts.time : 0;
+  // Who has readied up (Space) on the intro card; bots are always ready.
+  const readyIds = opts.readyIds instanceof Set
+    ? opts.readyIds
+    : new Set((opts.readyIds || []).map((id) => String(id)));
 
   drawDim(r, 0.62 * alpha);
 
@@ -95,10 +99,10 @@ export function drawIntro(r, opts = {}) {
   // The card grows by every wrapped controls row past the first, so a
   // game with many controls never spills out of the panel.
   const controlsLayout = measureControls(r.ctx, game.controls || [], {
-    labelSize: 28,
+    labelSize: 34,
     maxWidth: panelWidth - 160,
   });
-  const panelHeight = 680 + Math.max(0, controlsLayout.height - CONTROLS_ROW_HEIGHT);
+  const panelHeight = 720 + Math.max(0, controlsLayout.height - CONTROLS_ROW_HEIGHT);
   const panelX = centreX - panelWidth / 2;
   const panelY = centreY - panelHeight / 2;
   drawPanel(r, panelX, panelY, panelWidth, panelHeight, alpha);
@@ -130,9 +134,9 @@ export function drawIntro(r, opts = {}) {
     alpha,
   });
 
-  controlsRow(r.ctx, game.controls || [], centreX, panelY + 286, {
+  controlsRow(r.ctx, game.controls || [], centreX, panelY + 292, {
     center: true,
-    labelSize: 28,
+    labelSize: 34,
     maxWidth: panelWidth - 160,
     alpha,
   });
@@ -145,11 +149,13 @@ export function drawIntro(r, opts = {}) {
     const startX = centreX - (spacing * (participants.length - 1)) / 2;
     participants.forEach((player, index) => {
       const x = startX + spacing * index;
+      const human = !player.isBot;
+      const ready = !human || readyIds.has(String(player.id)) || readyIds.has(player.id);
       r.shadow(x, groundY + 8, 52);
       r.avatar(x, groundY, {
         player,
         mode,
-        expression: 'normal',
+        expression: ready && human ? 'happy' : 'normal',
         scale: 1.05,
         alpha,
         time,
@@ -163,7 +169,33 @@ export function drawIntro(r, opts = {}) {
         alpha,
         maxWidth: Math.max(48, spacing - 10),
       });
+      if (human) {
+        r.text(ready ? 'Ready' : 'Waiting', x, groundY + 44, {
+          size: 20,
+          weight: 800,
+          align: 'center',
+          baseline: 'top',
+          color: ready ? palette.success : palette.textMuted,
+          alpha,
+          maxWidth: Math.max(48, spacing - 10),
+        });
+      }
     });
+  }
+
+  // Countdown bar for the intro maximum wait.
+  if (typeof opts.introProgress === 'number' && Number.isFinite(opts.introProgress)) {
+    const barWidth = panelWidth - 160;
+    const barY = panelY + panelHeight - 22;
+    r.shape.roundRect(panelX + 80, barY, barWidth, 8, 4, {
+      fill: palette.surface2, outline: null, width: 0, alpha,
+    });
+    const filled = barWidth * clamp(opts.introProgress, 0, 1);
+    if (filled > 0) {
+      r.shape.roundRect(panelX + 80, barY, Math.max(8, filled), 8, 4, {
+        fill: palette.accent, outline: null, width: 0, alpha,
+      });
+    }
   }
 
   r.text(opts.hintText || 'Press Space or click to start', centreX, panelY + panelHeight + 18, {

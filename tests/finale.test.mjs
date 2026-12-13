@@ -255,14 +255,14 @@ test('generic finale draws banner, reveal rows and the winner moment', () => {
   assert.equal(expressionFor('p5'), 'sad');
 });
 
-test('transition constants match the Olympiad budgets', () => {
-  assert.equal(RESULTS_SECONDS, 4);
-  assert.equal(STANDINGS_SECONDS, 6);
+test('transition constants match the readable-screen budgets', () => {
+  assert.equal(RESULTS_SECONDS, 8);
+  assert.equal(STANDINGS_SECONDS, 8);
   assert.equal(VOTE_SECONDS, 8);
-  assert.equal(OLYMPIAD_TRANSITION_BUDGET_SECONDS, 10);
+  assert.equal(OLYMPIAD_TRANSITION_BUDGET_SECONDS, 12);
 
   const plain = transitionBreakdown();
-  assert.equal(plain.totalWithoutVote, 6);
+  assert.equal(plain.totalWithoutVote, 8);
   assert.equal(plain.withinBudget, true);
 
   const withShowdown = transitionBreakdown({ showdown: true });
@@ -271,7 +271,7 @@ test('transition constants match the Olympiad budgets', () => {
 
   const withVote = transitionBreakdown({ vote: true });
   assert.equal(withVote.total, STANDINGS_SECONDS + VOTE_SECONDS);
-  assert.equal(withVote.totalWithoutVote, 6, 'the vote sits outside the 10 s budget');
+  assert.equal(withVote.totalWithoutVote, 8, 'the vote sits outside the budget');
   assert.equal(runTransition, transitionBreakdown);
 });
 
@@ -302,7 +302,7 @@ test('headless Olympiad run reports a transition inside the budget', async () =>
   for (const transition of seen) {
     assert.ok(transition.withinBudget, JSON.stringify(transition));
     // Finale end to next intro: standings (plus an 8 s vote when voting).
-    assert.ok(transition.totalWithoutVote <= 10);
+    assert.ok(transition.totalWithoutVote <= OLYMPIAD_TRANSITION_BUDGET_SECONDS);
   }
   assert.equal(seen[0].vote, VOTE_SECONDS);
   // The standings step announces the vote that follows it.

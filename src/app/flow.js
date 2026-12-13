@@ -12,12 +12,12 @@ import { createHostClock } from '../net/clock.js';
 import { VERSION_MISMATCH_MESSAGE, hasVersionMismatch } from '../lobby/version-check.js';
 import { VERSION } from '../version.js';
 
-const ONLINE_START_DELAY_MS = 6000;
+const ONLINE_START_DELAY_MS = INTRO_START_DELAY_MS;
 import { defaultSettings, updateOlympiad } from '../lobby/state.js';
 import { createSimulation } from '../engine/sim.js';
 import { createOlympiad } from '../olympiad/olympiad.js';
 import { createOlympiadRun } from '../olympiad/run.js';
-import { VOTE_SECONDS } from '../match/transitions.js';
+import { INTRO_START_DELAY_MS, VOTE_SECONDS } from '../match/transitions.js';
 
 /**
  * Build the parameters handed to the match scene for quick play.

@@ -2,9 +2,11 @@
 // the render context and choosing sounds. Kept in their own file so the
 // scene itself stays readable.
 
-import { drawCountdown, drawIntro, drawResults, countdownStep } from '../match/cards.js';
+import {
+  COUNTDOWN_SECONDS, drawCountdown, drawIntro, drawResults, countdownStep,
+} from '../match/cards.js';
 import { drawGenericFinale, genericFinaleState } from '../gfx/finale.js';
-import { progressFraction } from '../match/transitions.js';
+import { INTRO_MAX_SECONDS, progressFraction } from '../match/transitions.js';
 import { clamp, ease } from '../engine/math.js';
 import { deepClone, interpolateViews } from '../net/interp.js';
 
@@ -418,6 +420,29 @@ export function drawPhaseOverlay(session, renderer, view) {
   if (session.phase === 'host-left') {
     drawHostLeft(renderer);
   } else if (session.phase === 'intro') {
+    // Fraction of the intro maximum already waited, for the countdown
+    // bar: locally the phase clock, online the time until the shared
+    // intro deadline (startAt minus the countdown).
+    let introLeft = INTRO_MAX_SECONDS - session.phaseTime;
+    if (session.netSetup && typeof session.netStartAt === 'number'
+      && session.netSetup.clock && typeof session.netSetup.clock.hostNow === 'function') {
+      const introEndsAt = session.netStartAt - COUNTDOWN_SECONDS * 1000;
+      introLeft = clamp((introEndsAt - session.netSetup.clock.hostNow()) / 1000, 0, INTRO_MAX_SECONDS);
+    }
+    const introProgress = progressFraction(INTRO_MAX_SECONDS - introLeft, INTRO_MAX_SECONDS);
+    const secondsText = `${Math.max(0, Math.ceil(introLeft))}s`;
+    const iAmReady = session.introReadyIds instanceof Set
+      && session.introReadyIds.has(String(myId));
+    let hintText;
+    if (!session.netSetup) {
+      hintText = `Press Space or click when ready · starts in ${secondsText}`;
+    } else if (!session.isParticipant) {
+      hintText = `Waiting for the players · starts in ${secondsText}`;
+    } else if (iAmReady) {
+      hintText = `You are ready · starts in ${secondsText}`;
+    } else {
+      hintText = `Press Space or click when ready · starts in ${secondsText}`;
+    }
     drawIntro(renderer, {
       game,
       mode,
@@ -425,11 +450,9 @@ export function drawPhaseOverlay(session, renderer, view) {
       teams,
       time: session.elapsed,
       alpha: ease.outCubic(clamp(session.phaseTime / 0.25, 0, 1)),
-      // Online the host alone may skip the shared intro; guests should
-      // not be promised a key that would do nothing for them.
-      hintText: session.netSetup && !session.netSetup.isHost
-        ? 'The host can skip with Space.'
-        : undefined,
+      readyIds: session.introReadyIds,
+      introProgress,
+      hintText,
     });
     // A game may add its own extras on the intro card (for example a
     // rhythm game's audio-offset calibration hint and screen).

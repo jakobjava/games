@@ -7,7 +7,8 @@ import { createLoop } from '../engine/loop.js';
 import { createHud } from '../match/hud.js';
 import { COUNTDOWN_SECONDS } from '../match/cards.js';
 import {
-  GENERIC_FINALE_SECONDS, RESULTS_SECONDS, shouldSkipResultsCard,
+  GENERIC_FINALE_SECONDS, INTRO_MAX_SECONDS, RESULTS_SECONDS,
+  scoreScreenCanSkip, shouldSkipResultsCard,
 } from '../match/transitions.js';
 import { gameHasOwnFinale } from '../gfx/finale.js';
 import { createMatchMenu } from './match-menu.js';
@@ -29,6 +30,11 @@ import {
   receiveResults,
   sendContinueMessage,
   sendMatchMessage,
+  allHumansContinued,
+  allHumansIntroReady,
+  broadcastIntroReady,
+  noteIntroReady,
+  sendIntroReady,
   setupMatchNet,
   skipOnlineStart,
   startHostLeft,
@@ -36,9 +42,10 @@ import {
 } from './match-net.js';
 import { sfx } from '../audio/sfx.js';
 
-const INTRO_SECONDS = 5;
-// The results card lasts RESULTS_SECONDS (about 4 s, see
-// src/match/transitions.js), or is skipped entirely in an Olympiad.
+const INTRO_SECONDS = INTRO_MAX_SECONDS;
+// The results (score) card lasts RESULTS_SECONDS (8 s, see
+// src/match/transitions.js), or is skipped entirely in an Olympiad,
+// where the merged standings screen is the one score screen.
 // Length of each numbered countdown step, matching cards.js.
 const COUNTDOWN_STEP_SECONDS = 1;
 
@@ -148,12 +155,15 @@ function finishResultsOnHost(session) {
 
 /**
  * Continue pressed (Space or click) on the finale or results card.
- * Offline the local human skips ahead at once. Online the host decides:
- * it may skip the finale for everyone, and it ends the results card
- * once every human continued (broadcasting the end); a client's press
- * only tells the host, and the client waits for the host's word (or its
- * own timer, kept as the fallback). Space during play is the jump
- * button and never reaches here.
+ * The score card is readable for at least SCORE_SKIP_AFTER_SECONDS
+ * before any skip works (task 057b). Offline the local human then
+ * finishes at once. Online the host decides after that minimum: its
+ * press ends the card for everyone (broadcast), and so does every
+ * human having pressed; a client's press only tells the host, and the
+ * client waits for the host's word (or its own timer, kept as the
+ * fallback). Space during play is the jump button and never reaches
+ * here. The finale (presentation, not the score screen) stays
+ * skippable at once, host-only online.
  * @param {object} session - The match session.
  * @returns {void}
  */
@@ -174,11 +184,14 @@ function continueFromResults(session) {
     return;
   }
   if (!session.netSetup) {
-    finishSession(session, session.resultsData);
+    if (scoreScreenCanSkip(session.phaseTime)) {
+      finishSession(session, session.resultsData);
+    }
     return;
   }
   if (session.netSetup.isHost) {
-    if (!session.isParticipant || noteContinue(session, session.myId)) {
+    if (session.isParticipant) noteContinue(session, session.myId);
+    if (scoreScreenCanSkip(session.phaseTime)) {
       finishResultsOnHost(session);
     }
     return;
@@ -188,9 +201,13 @@ function continueFromResults(session) {
 }
 
 /**
- * Space or click on the intro or countdown card. Offline the local
- * human starts at once (and a second press ends the countdown). Online
- * only the host may skip, by moving the shared start time for everyone.
+ * Space or click on the intro or countdown card. The intro shows until
+ * every human readied up (Space) or the 15 s maximum runs out (the
+ * shared start time encodes the maximum online). Offline the single
+ * human readies straight into the countdown. Online a press readies
+ * that player; the host moves the shared start time only once everyone
+ * is ready. During the countdown, offline a press starts play and the
+ * host may still skip the countdown for everyone.
  * @param {object} session - The match session.
  * @returns {void}
  */
@@ -199,7 +216,14 @@ function skipFromIntro(session) {
     if (!session.netSetup) {
       startCountdown(session);
     } else if (session.netSetup.isHost) {
-      skipOnlineStart(session);
+      noteIntroReady(session, session.myId);
+      broadcastIntroReady(session);
+      if (allHumansIntroReady(session)) {
+        skipOnlineStart(session);
+      }
+    } else if (session.isParticipant) {
+      noteIntroReady(session, session.myId);
+      sendIntroReady(session);
     }
   } else if (session.phase === 'countdown') {
     if (!session.netSetup) {
@@ -307,6 +331,14 @@ function advancePhase(session, dt) {
     }
     if (session.phase === 'results') {
       session.phaseTime += dt;
+      // The host ends the card early once everyone has had the minimum
+      // reading time and every human pressed continue; its own press
+      // (handled in continueFromResults) may end it after that too.
+      if (session.netSetup.isHost && scoreScreenCanSkip(session.phaseTime)
+        && allHumansContinued(session)) {
+        finishResultsOnHost(session);
+        return;
+      }
       if (session.phaseTime >= session.resultsSeconds) {
         if (session.netSetup.isHost) {
           finishResultsOnHost(session);
@@ -466,6 +498,7 @@ export default {
       continueIds: new Set(),
       continueSent: false,
       continuePressed: false,
+      introReadyIds: new Set(),
       done: false,
       destroyed: false,
       onSkipKey: null,
@@ -501,8 +534,21 @@ export default {
         onHostLeft: () => startHostLeft(session),
         onResults: (results) => receiveResults(session, results),
         onAllContinue: () => {
-          if (session.phase === 'results') {
+          if (session.phase === 'results' && scoreScreenCanSkip(session.phaseTime)) {
             finishResultsOnHost(session);
+          }
+        },
+        onIntroReady: (playerId) => {
+          if (session.phase !== 'intro') return;
+          noteIntroReady(session, playerId);
+          broadcastIntroReady(session);
+          if (allHumansIntroReady(session)) {
+            skipOnlineStart(session);
+          }
+        },
+        onIntroReadyList: (readyIds) => {
+          if (Array.isArray(readyIds)) {
+            session.introReadyIds = new Set(readyIds.map((id) => String(id)));
           }
         },
         onStartAt: (startAt) => {

@@ -484,7 +484,12 @@ test('applyRound updates totals, history, played and current without mutating', 
   assert.deepEqual(next.played, ['brawl']);
   assert.equal(next.current, 1);
   assert.deepEqual(next.history, [
-    { gameId: 'brawl', points: { p1: 30, p2: 45, p3: 20, p4: 10 }, highlights: ['Nice run.'] },
+    {
+      gameId: 'brawl',
+      points: { p1: 30, p2: 45, p3: 20, p4: 10 },
+      highlights: ['Nice run.'],
+      ranking: [['p2'], ['p1'], ['p3'], ['p4']],
+    },
   ]);
   assert.equal(isRegularDone(next), false);
   assertJsonSafe(next);

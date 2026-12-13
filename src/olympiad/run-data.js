@@ -138,6 +138,19 @@ export function buildStandings(state, participants, teams = []) {
   const allTeams = teamDefinitions(state, teams);
   const last = Array.isArray(state?.history) ? state.history[state.history.length - 1] : null;
   const lastPoints = last && last.points && typeof last.points === 'object' ? last.points : {};
+  // This round's places (cumulative group places), for the merged
+  // score screen that shows the round result above the totals.
+  const roundPlaceById = new Map();
+  if (last && Array.isArray(last.ranking)) {
+    let place = 1;
+    for (const group of last.ranking) {
+      const ids = (Array.isArray(group) ? group : [group]).map((entry) => String(entry));
+      for (const id of ids) {
+        if (!roundPlaceById.has(id)) roundPlaceById.set(id, place);
+      }
+      place += ids.length;
+    }
+  }
   const left = new Set(state?.settings?.left || []);
   const wins = state?.settings?.roundWins || {};
   const teamWins = state?.settings?.teamRoundWins || {};
@@ -153,7 +166,9 @@ export function buildStandings(state, participants, teams = []) {
         .filter(Boolean);
       return {
         id: String(team.id), teamId: String(team.id), name: team.name || String(team.id),
-        total, lastPoints: gained, previousTotal: total - gained, wins: teamWins[team.id] || 0,
+        total, lastPoints: gained, roundPoints: gained,
+        roundPlace: roundPlaceById.get(String(team.id)) ?? null,
+        previousTotal: total - gained, wins: teamWins[team.id] || 0,
         left: (team.members || []).every((member) => left.has(String(member))),
         player: memberPlayers[0] || null, players: memberPlayers, team, order: index,
       };
@@ -168,7 +183,9 @@ export function buildStandings(state, participants, teams = []) {
       const player = allPlayers.find((entry) => String(entry.id) === id) || null;
       return {
         id, playerId: id, name: player ? player.name || id : id,
-        total, lastPoints: gained, previousTotal: total - gained, wins: wins[id] || 0,
+        total, lastPoints: gained, roundPoints: gained,
+        roundPlace: roundPlaceById.get(id) ?? null,
+        previousTotal: total - gained, wins: wins[id] || 0,
         left: left.has(id), player, players: player ? [player] : [], team: null, order: index,
       };
     });

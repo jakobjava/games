@@ -677,7 +677,11 @@ export function applyRound(state, gameId, results, participantsInRound) {
   const playedId = toId(gameId);
   if (playedId !== null) next.played.push(playedId);
   const highlights = Array.isArray(results?.highlights) ? clonePlain(results.highlights) ?? [] : [];
-  next.history.push({ gameId: playedId, points: { ...points }, highlights });
+  // Keep the round's ranking with the history so the merged score
+  // screen can show this round's places next to the totals.
+  const roundRanking = next.type === 'teams' ? results?.teamRanking : results?.ranking;
+  const ranking = Array.isArray(roundRanking) ? clonePlain(roundRanking) ?? [] : [];
+  next.history.push({ gameId: playedId, points: { ...points }, highlights, ranking });
   next.current = currentOf(state) + 1;
   return next;
 }

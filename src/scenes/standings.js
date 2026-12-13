@@ -7,7 +7,9 @@ import { sfx } from '../audio/sfx.js';
 import { buildStandings } from '../olympiad/run.js';
 import { finalStandings } from '../olympiad/olympiad.js';
 import { drawFinal, drawShowdown, drawStandings } from './standings-draw.js';
-import { SHOWDOWN_SECONDS, STANDINGS_SECONDS } from '../match/transitions.js';
+import {
+  SHOWDOWN_SECONDS, STANDINGS_SECONDS, scoreScreenCanSkip,
+} from '../match/transitions.js';
 const CONFETTI_COLORS = [
   palette.accent, palette.p0, palette.p1, palette.p2, palette.p3,
   palette.p4, palette.p5, palette.p6, palette.p7, palette.success, palette.water,
@@ -69,6 +71,10 @@ function finishSession(session) {
 function handleContinue(session) {
   if (session.destroyed || session.done) return;
   if (!session.onlineClient || session.isHost) {
+    // Score screens (standings and podium) stay readable for a minimum
+    // viewing time before the host/local skip works; the short
+    // showdown card is exempt.
+    if (session.kind !== 'showdown' && !scoreScreenCanSkip(session.elapsed)) return;
     finishSession(session);
     return;
   }
@@ -100,6 +106,18 @@ function advanceSession(session, dt) {
       speed: [70, 230], direction: Math.PI / 2, spread: 1.5, size: [5, 11],
       life: [1.1, 2.1], gravity: 260, drag: 0.6, spin: 6,
     });
+  }
+  // Host: end the merged score screen early once every human pressed
+  // continue and the minimum viewing time has passed.
+  if (session.isHost && session.kind !== 'showdown' && session.continueIds
+    && session.continueIds.size > 0 && scoreScreenCanSkip(session.elapsed)) {
+    const humans = session.participants
+      .filter((player) => player && !player.isBot && player.id)
+      .map((player) => String(player.id));
+    if (humans.length > 0 && humans.every((id) => session.continueIds.has(id))) {
+      finishSession(session);
+      return;
+    }
   }
   // An online client's own timer must not end the card locally: the
   // host moves everyone on together (the shared-state listener above
@@ -238,7 +256,8 @@ export default {
           .map((player) => String(player.id));
         if (!humans.includes(id)) return;
         session.continueIds.add(id);
-        if (humans.length > 0 && humans.every((human) => session.continueIds.has(human))) {
+        if (humans.length > 0 && humans.every((human) => session.continueIds.has(human))
+          && (session.kind === 'showdown' || scoreScreenCanSkip(session.elapsed))) {
           finishSession(session);
         }
       });

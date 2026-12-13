@@ -1,26 +1,47 @@
-// Shared transition timings between scenes: how long the results card
-// stays up, how long Olympiad standings and the vote last, and whether
-// the per-game results card is skipped inside an Olympiad. Keeping the
-// numbers here means the match, standings and vote scenes (and the
-// headless timing test) all measure the same budgets. See
-// docs/olympiad.md: from a game's finale end to the next intro card is
-// at most about 10 seconds, plus the vote when there is one.
+// Shared transition timings between scenes: how long the intro card
+// waits for ready players, how long the (single) score screen stays up
+// after a game, and how long Olympiad standings and the vote last.
+// Keeping the numbers here means the match, standings and vote scenes
+// (and the headless timing test) all measure the same budgets. These
+// readable-screen minimums replace the older short-transition budget in
+// docs/olympiad.md (task 057b): a finale's end to the next intro card is
+// the merged score screen plus an optional showdown card, plus the vote
+// when there is one.
 
 import { clamp } from '../engine/math.js';
 import { GENERIC_FINALE_SECONDS } from '../gfx/finale.js';
+import { COUNTDOWN_SECONDS } from './cards.js';
 
 export { GENERIC_FINALE_SECONDS } from '../gfx/finale.js';
 
-/** Seconds the framework results card stays up (or until continue). */
-export const RESULTS_SECONDS = 4;
-/** Seconds between-rounds Olympiad standings stay up (or continue). */
-export const STANDINGS_SECONDS = 6;
+/** Seconds the intro card waits for every human to ready up (max). */
+export const INTRO_MAX_SECONDS = 15;
+/** Milliseconds from match start to play: full intro wait plus countdown. */
+export const INTRO_START_DELAY_MS = Math.round(
+  (INTRO_MAX_SECONDS + COUNTDOWN_SECONDS) * 1000,
+);
+/** Seconds the framework results (score) card stays up in quick play. */
+export const RESULTS_SECONDS = 8;
+/** Seconds the merged Olympiad score screen stays up between rounds. */
+export const STANDINGS_SECONDS = 8;
+/** Seconds a score screen must be seen before continue/skip works. */
+export const SCORE_SKIP_AFTER_SECONDS = 3;
 /** Seconds the final-showdown card stays up before each duel. */
 export const SHOWDOWN_SECONDS = 3.5;
 /** Seconds a vote for the next game lasts (ends early when all voted). */
 export const VOTE_SECONDS = 8;
 /** Budget from a finale's end to the next intro card, excluding a vote. */
-export const OLYMPIAD_TRANSITION_BUDGET_SECONDS = 10;
+export const OLYMPIAD_TRANSITION_BUDGET_SECONDS = 12;
+
+/**
+ * Whether a score screen may be skipped yet: everyone must have had a
+ * few seconds to read it first (task 057b).
+ * @param {number} elapsed - Seconds the score screen has been showing.
+ * @returns {boolean} True once the minimum viewing time has passed.
+ */
+export function scoreScreenCanSkip(elapsed) {
+  return Number.isFinite(elapsed) && elapsed >= SCORE_SKIP_AFTER_SECONDS;
+}
 
 /**
  * Fraction of a timed screen already shown, for its countdown bar.

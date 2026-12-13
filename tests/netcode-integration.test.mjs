@@ -18,6 +18,7 @@ import {
   setupMatchNet,
   syncNetPhase,
 } from '../src/scenes/match-net.js';
+import { INTRO_START_DELAY_MS } from '../src/match/transitions.js';
 import { createSimulation } from '../src/engine/sim.js';
 import { emptyInput } from '../src/engine/input-state.js';
 import dummyGame from '../games/dummy/game.js';
@@ -189,7 +190,7 @@ test('online quick play writes the shared match and returns everyone to the lobb
   assert.equal(shared.value.match.gameId, 'brawl');
   assert.equal(shared.value.match.mode, 'ffa');
   assert.equal(shared.value.match.seed, 9);
-  assert.equal(shared.value.match.startAt, 7000);
+  assert.equal(shared.value.match.startAt, 1000 + INTRO_START_DELAY_MS);
   assert.deepEqual(
     shared.value.match.participants.map((player) => player.id),
     ['p1', 'p2', 'bot-2', 'bot-3'],
@@ -199,7 +200,7 @@ test('online quick play writes the shared match and returns everyone to the lobb
   assert.equal(seen[0].params.game, fakeGame);
   assert.equal(seen[0].params.net.isHost, true);
   assert.equal(seen[0].params.net.clock, clock);
-  assert.equal(seen[0].params.net.startAt, 7000);
+  assert.equal(seen[0].params.net.startAt, 1000 + INTRO_START_DELAY_MS);
   assert.equal(seen[0].params.net.room, room);
 
   // When the host's match ends, the shared scene goes back to the lobby.
@@ -252,7 +253,7 @@ test('players without a reported version do not block an online start', async ()
     showMessage: (message) => assert.fail(`unexpected message: ${message}`),
   });
   assert.equal(started, true);
-  assert.equal(shared.value.match.startAt, 6000);
+  assert.equal(shared.value.match.startAt, INTRO_START_DELAY_MS);
 });
 
 test('net timing puts the countdown right before the shared start', () => {
@@ -352,7 +353,7 @@ test('client net setup defaults the start time from its clock', () => {
     { game: { entities: [] }, simulation: fakeSim(), participants: [], myId: 'p2' },
   );
   assert.equal(setup.isHost, false);
-  assert.equal(setup.startAt, 8000);
+  assert.equal(setup.startAt, 2000 + INTRO_START_DELAY_MS);
   assert.equal(setup.sync.getView(), null);
   setup.destroy();
 });
