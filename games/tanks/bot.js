@@ -29,7 +29,7 @@ const SETTINGS = {
     fireScore: 70, utilityScore: 45, shotPatienceSeconds: 2.6, finishBonus: 80,
   },
   hard: {
-    delayTicks: 9, speed: 1, aimNoiseDeg: 1.5, lead: 1, bounceDepth: 3,
+    delayTicks: 9, speed: 1, aimNoiseDeg: 1.5, lead: 1, bounceDepth: 2,
     sweepRangeDeg: 40, sweepStepDeg: 8, sweepFull: true, mirrors: true,
     refine: true, refineStepDeg: 2, dodgeChance: 1, dodgeHorizon: 1.15,
     mineChance: 0.9, preferredMin: 340, preferredMax: 520, strafeChance: 0.7,
@@ -110,6 +110,10 @@ function planDodge(state, me, ctx, settings, memory) {
     kind: 'tank', id: me.id, ownerId: me.id, x: me.x, y: me.y, radius: TANK_RADIUS,
   }];
   for (const shell of state.shells || []) {
+    // Own shells pass through this tank, so they never need dodging.
+    if (shell.ownerId === me.id) {
+      continue;
+    }
     const cast = castShellPath(
       shell.x,
       shell.y,

@@ -4,7 +4,7 @@ import { createSimulation } from '../src/engine/sim.js';
 import { rawToTickInput } from '../src/engine/input-state.js';
 import { createHostSync } from '../src/net/host-sync.js';
 import { createClientSync } from '../src/net/client-sync.js';
-import { SONGS } from '../src/audio/songs.js';
+import { SONGS, getSongTimeline, gridTimeForStep, songStepSeconds } from '../src/audio/songs.js';
 import beatGame from '../games/beat/game.js';
 import { buildChart, getChart, gradeForOffset } from '../games/beat/chart.js';
 import { createLocalJudge, comboMultiplier } from '../games/beat/judge.js';
@@ -87,6 +87,29 @@ test('charts are playable: sorted, valid lanes, spaced, with holds at every diff
     }
     assert.ok(counts.easy < counts.normal, `normal denser than easy (${counts})`);
     assert.ok(counts.normal < counts.hard, `hard denser than normal (${counts})`);
+  }
+});
+
+test('every chart note sits on the beat grid the music plays on', () => {
+  for (const song of SONGS) {
+    const stepSec = songStepSeconds(song);
+    const timeline = getSongTimeline(song.id);
+    const musicTimes = new Set(timeline.events.map((event) => Math.round(event.t * 1000)));
+    for (const difficulty of ['easy', 'normal', 'hard']) {
+      const chart = buildChart(song.id, difficulty, 1234);
+      for (const note of chart.notes) {
+        const headStep = Math.round(note.t / stepSec);
+        assert.ok(Math.abs(gridTimeForStep(song, headStep) - note.t) <= 0.0015,
+          `${song.id}/${difficulty} head ${note.t} on the grid (step ${headStep})`);
+        assert.ok(musicTimes.has(Math.round(note.t * 1000)),
+          `${song.id}/${difficulty} head ${note.t} is a time the music plays`);
+        if (note.dur > 0) {
+          const endStep = Math.round(note.end / stepSec);
+          assert.ok(Math.abs(gridTimeForStep(song, endStep) - note.end) <= 0.0015,
+            `${song.id}/${difficulty} tail ${note.end} on the grid (step ${endStep})`);
+        }
+      }
+    }
   }
 });
 

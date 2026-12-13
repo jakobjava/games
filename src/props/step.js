@@ -47,6 +47,18 @@ export function stepProps(props, ctx, bodies = [], opts = {}) {
         delete prop.cool[key];
       }
     }
+    if (prop.type === 'teleporter') {
+      // Recharge fraction for the draw code: 1 ready, below 1 while any
+      // body's cooldown on this pad is still running.
+      const cooldown = prop.cooldown || 0;
+      let latest = -Infinity;
+      for (const key of Object.keys(prop.cool || {})) {
+        latest = Math.max(latest, prop.cool[key]);
+      }
+      prop.coolFrac = cooldown > 0 && latest > time
+        ? Math.max(0, Math.min(1, 1 - (latest - time) / cooldown))
+        : 1;
+    }
     if (prop.hidden && prop.respawnAt >= 0 && time >= prop.respawnAt
       && (prop.type === 'crate' || prop.type === 'glass' || prop.type === 'barrel')) {
       prop.hidden = false;

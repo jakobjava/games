@@ -35,7 +35,9 @@ function updateFlame(ship, dt) {
     record.flame = 1;
   }
   record.prevCd = cd;
-  record.flame = Math.max(0, record.flame - dt * 2.8);
+  // A thrust tap leaves a clearly readable flame for about half a
+  // second, long enough to connect tap -> flame -> climb.
+  record.flame = Math.max(0, record.flame - dt * 1.9);
   return record;
 }
 
@@ -117,7 +119,7 @@ function drawShip(r, ship, ctx, view, time) {
   const hitSquash = Math.exp(-hitAge(ship.id) * 7) * (hitAge(ship.id) < 0.5 ? 1 : 0);
   const angle = ship.ang || 0;
   const flicker = 1 + Math.sin(time * 13 + (info ? info.slot : 0)) * 0.14;
-  const flameLen = (12 + 34 * flame + (ship.vx > 680 ? 16 : 0)) * flicker;
+  const flameLen = (14 + 46 * flame + (ship.vx > 680 ? 16 : 0)) * flicker;
 
   r.ctx.save();
   r.ctx.translate(ship.x, ship.y);
@@ -195,6 +197,16 @@ function drawShip(r, ship, ctx, view, time) {
   r.ctx.restore();
 
   r.ctx.restore();
+
+  // A short expanding ring on each tap, so the thrust reads even when
+  // the flame is behind a rock or another ship.
+  if (flame > 0.04) {
+    r.shape.circle(ship.x, ship.y, 36 + (1 - flame) * 30, {
+      fill: null,
+      outline: alpha(palette.accent, 0.45 * flame),
+      width: 4,
+    });
+  }
 
   // Shield bubble rides outside the squash so it stays a calm circle.
   if (ship.sh) {

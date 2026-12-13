@@ -97,7 +97,7 @@ function scoreFor(state, info) {
 export default {
   id: 'tanks',
   title: 'Ricochet Tanks',
-  tagline: 'Bounce shells around a maze and do not shoot yourself.',
+  tagline: 'Bounce shells around corners. Your own shells can\'t hurt you.',
   modes: ['ffa', 'teams'],
   players: { min: 2, max: 8 },
   teams: { min: 2, max: 4 },
@@ -302,6 +302,7 @@ export default {
           id: shell.id,
           x: round1(shell.x),
           y: round1(shell.y),
+          ownerId: shell.ownerId,
         };
         if (shell.kind === 'missile') {
           const age = (state.roundTime || 0) - (shell.bornAt || 0);

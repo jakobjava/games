@@ -4,9 +4,13 @@ import { createSimulation } from '../src/engine/sim.js';
 import { createProps } from '../src/props/index.js';
 import thruster from '../games/thruster/game.js';
 import {
-  CRUISE_SPEED, GRAVITY, THRUST_CD, THRUST_VX, THRUST_VY,
+  cameraMinSpeed, CRUISE_SPEED, GRAVITY, START_GRACE_SECONDS, THRUST_CD, THRUST_VX, THRUST_VY,
 } from '../games/thruster/flight.js';
 import { buildResults, rankShips } from '../games/thruster/results.js';
+import {
+  drawDangerEdge, drawHud, drawThrusterIntroHint, thrusterInstruction,
+} from '../games/thruster/render/hud.js';
+import { resetRenderState, shipFx } from '../games/thruster/render/state.js';
 
 const DT = 1 / 60;
 
@@ -125,6 +129,72 @@ test('a thrust tap gives an up and forward burst with a cooldown', () => {
   assert.ok(jumpEvents.some((event) => event.type === 'thrust'));
   assert.ok(ship.vx >= CRUISE_SPEED);
   void THRUST_VX;
+});
+
+test('the start grace scrolls gently and eliminates nobody early', () => {
+  assert.ok(cameraMinSpeed(0) < 315, `grace speed ${cameraMinSpeed(0)} below the normal floor`);
+  assert.ok(cameraMinSpeed(START_GRACE_SECONDS) >= 315, 'normal speed by the end of the grace');
+  const sim = makeSim(2);
+  const [p1, p2] = sim.state.ships;
+  sim.state.camX = 800;
+  p1.x = 900;
+  p1.y = 500;
+  p2.x = 300;
+  p2.y = 300;
+  p2.vx = 0;
+  runTicks(sim, 30, () => ({ p1: makeInput(), p2: makeInput() }));
+  assert.equal(p2.out, false, 'behind the edge during the grace is not fatal yet');
+});
+
+test('the danger edge is always drawn, and the hint only at the start', () => {
+  const rects = [];
+  const polygons = [];
+  const r = {
+    view: { x: 0, y: 0, w: 1920, h: 1080 },
+    shape: {
+      rect(x, y, w, h, opts) { rects.push(opts); },
+      polygon(points, opts) { polygons.push(opts); },
+      roundRect() {},
+      circle() {},
+      line() {},
+    },
+    text() {},
+  };
+  drawDangerEdge(r, null, 1);
+  assert.ok(rects.length > 0, 'baseline danger line drawn with no ship near it');
+  assert.ok(polygons.length > 0, 'edge teeth drawn with no ship near it');
+
+  const texts = [];
+  const hudR = {
+    view: { x: 0, y: 0, w: 1920, h: 1080 },
+    shape: { rect() {}, polygon() {}, roundRect() {}, circle() {}, line() {} },
+    text(value) { texts.push(String(value)); },
+  };
+  const baseView = {
+    alive: 2, dist: 10, timeLeft: 100, phase: 'play',
+    ships: [{ id: 'p1', out: 0 }],
+  };
+  drawHud(hudR, { ...baseView, time: 1 }, { players: [], mode: 'ffa', myId: 'p1' }, null, 1);
+  assert.ok(texts.includes(thrusterInstruction()), 'one-line hint in the first seconds');
+  texts.length = 0;
+  drawHud(hudR, { ...baseView, time: 10 }, { players: [], mode: 'ffa', myId: 'p1' }, null, 10);
+  assert.equal(texts.includes(thrusterInstruction()), false, 'hint gone once the round settles');
+  texts.length = 0;
+  drawThrusterIntroHint(hudR);
+  assert.deepEqual(texts, [thrusterInstruction()], 'the same line is drawn on the start screen');
+});
+
+test('a thrust event lights the flame at once', () => {
+  resetRenderState({ seed: 777 });
+  const r = {
+    particles: { burst() {} },
+    camera: { shake() {} },
+  };
+  thruster.onEvent(r, {
+    type: 'thrust',
+    data: { playerId: 'p1', x: 300, y: 400 },
+  }, { myId: 'p1' });
+  assert.equal(shipFx('p1').flame, 1);
 });
 
 test('gravity accelerates a ship that never taps, and trim changes cruise speed', () => {

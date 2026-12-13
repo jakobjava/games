@@ -28,7 +28,8 @@ function midiToFreq(midi) {
  *   reader, defaults to the sfx volume and mute), setTimeoutFn and
  *   clearTimeoutFn (for tests), and a seeded rng for noise buffers.
  * @returns {{playSong: Function, playClicks: Function, playFinaleChord: Function, stop: Function,
- *   playing: boolean, songId: string|null}} The player.
+ *   unlock: Function, playing: boolean, audioBlocked: boolean,
+ *   songId: string|null}} The player.
  */
 export function createMusicPlayer(options = {}) {
   const setTimeoutFn = options.setTimeoutFn || ((fn, ms) => setTimeout(fn, ms));
@@ -454,13 +455,30 @@ export function createMusicPlayer(options = {}) {
     return true;
   }
 
+  /**
+   * Unlock the audio context from a user gesture (a key press or a
+   * click): create it if needed and ask the browser to run it. Browsers
+   * start contexts suspended until a gesture resumes them, which is
+   * why a song can otherwise be scheduled in perfect silence.
+   * @returns {boolean} True when a context exists and resume was asked for.
+   */
+  function unlock() {
+    if (!ensureContext()) return false;
+    resumeContext();
+    return true;
+  }
+
   return {
     playSong,
     playClicks,
     playFinaleChord,
     stop,
+    unlock,
     get playing() {
       return session !== null;
+    },
+    get audioBlocked() {
+      return Boolean(ctx && session && ctx.state !== 'running');
     },
     get songId() {
       return session && session.song ? session.song.id || null : null;

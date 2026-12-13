@@ -10,8 +10,8 @@ import {
 import { createCamera } from '../src/gfx/camera.js';
 import { castShellPath } from '../games/tanks/path.js';
 import { findFiringSolution, scoreAngle } from '../games/tanks/aiming.js';
-import { layMine, MINE_ARM_SECONDS } from '../games/tanks/combat.js';
-import { SHELL_SPEED } from '../games/tanks/shells.js';
+import { layMine, MINE_ARM_SECONDS, MINE_COOLDOWN } from '../games/tanks/combat.js';
+import { SHELL_MAX_BOUNCES, SHELL_SPEED } from '../games/tanks/shells.js';
 import { findNavPath, pointBlockedForTank } from '../games/tanks/navigate.js';
 import { ROUND_TIME_LIMIT, SHRINK_END, SHRINK_WARN } from '../games/tanks/rounds.js';
 import { createProps } from '../src/props/index.js';
@@ -481,7 +481,7 @@ test('shells destroy each other on contact', () => {
   assert.equal(p2.alive, true);
 });
 
-test('a bounced shell can damage its own shooter, with no credit', () => {
+test('a bounced shell passes through its own shooter and never hurts them', () => {
   const sim = makeSim(2);
   borderOnlyWalls(sim);
   const [p1, p2] = sim.state.tanks;
@@ -489,16 +489,43 @@ test('a bounced shell can damage its own shooter, with no credit', () => {
   placeTank(p2, 300, 800);
   addShell(sim, 'p1', 1050, 595, SHELL_SPEED, 0);
   const events = runTicks(sim, 500, () => idleInputs(sim));
-  const hit = events.find((event) => event.type === 'hit');
-  assert.ok(hit, 'the returning shell should hit its shooter');
-  assert.equal(hit.data.playerId, 'p1');
-  assert.equal(hit.data.byId, null);
-  assert.equal(hit.data.cause, 'shell');
-  assert.equal(hit.data.damage, 1);
-  assert.equal(p1.hp, 2);
+  assert.equal(events.some((event) => event.type === 'hit' && event.data.playerId === 'p1'), false,
+    'own shell must never hit its shooter, even after bouncing back');
+  assert.equal(p1.hp, 3);
   assert.equal(p1.alive, true);
   assert.equal(sim.state.stats.p1.kos, 0);
   assert.equal(sim.state.stats.p1.deaths, 0);
+});
+
+test('a shell flies visibly through the tank that fired it', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 900, 595);
+  placeTank(p2, 300, 800);
+  const shell = addShell(sim, 'p1', 700, 595, SHELL_SPEED, 0);
+  // 40 ticks at 380 px/s crosses the shooter's whole hull.
+  runTicks(sim, 40, () => idleInputs(sim));
+  assert.ok(shell.x > 900, `shell kept flying through its shooter to ${shell.x}`);
+  assert.equal(p1.hp, 3);
+  assert.equal(p1.alive, true);
+});
+
+test('a fired shell bounces twice, then disappears at the next wall', () => {
+  assert.equal(SHELL_MAX_BOUNCES, 2);
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 300, 300);
+  placeTank(p2, 300, 800);
+  const shell = addShell(sim, 'p1', 900, 595, SHELL_SPEED, 0, 2);
+  shell.maxAge = 60;
+  const events = runTicks(sim, 900, () => idleInputs(sim));
+  const bounces = events.filter((event) => event.type === 'bounce' && event.data.shellId === shell.id);
+  assert.equal(bounces.length, 2, 'exactly two bounces');
+  assert.ok(events.some((event) => event.type === 'fizzle' && event.data.shellId === shell.id));
+  assert.equal(sim.state.shells.some((entry) => entry.id === shell.id), false,
+    'shell is gone after its second bounce');
 });
 
 test('firing respects the 1.15 s reload and the two-shell cap', () => {
@@ -669,6 +696,56 @@ test('mines arm after 1 s, respect the cap, and explode on touch', () => {
   assert.equal(hit.data.damage, 2);
   assert.equal(p2.hp, 1);
   assert.equal(p2.alive, true);
+});
+
+test('laying a mine starts the long cooldown before the next one', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1] = sim.state.tanks;
+  placeTank(p1, 600, 595, 0);
+  const fakeCtx = { emit() {} };
+  assert.equal(layMine(sim.state, p1, fakeCtx), true);
+  assert.equal(p1.mineCd, MINE_COOLDOWN);
+  assert.ok(MINE_COOLDOWN >= 2, `cooldown ${MINE_COOLDOWN} is properly longer`);
+  assert.equal(layMine(sim.state, p1, fakeCtx), false, 'no second mine during the cooldown');
+});
+
+test('an enemy driving over a fresh mine sets it off at once', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 300, 300);
+  placeTank(p2, 900, 595, Math.PI);
+  sim.state.mines.push({
+    id: sim.state.nextMineId, ownerId: 'p1', x: 900, y: 595, bornAt: sim.state.roundTime,
+  });
+  sim.state.nextMineId += 1;
+  const events = runTicks(sim, 3, () => idleInputs(sim));
+  assert.ok(events.some((event) => event.type === 'mineExplode'),
+    'no arming wait for a victim: it goes off immediately');
+  assert.equal(p2.hp, 1, 'the blast takes two hit points');
+  assert.equal(sim.state.mines.length, 0);
+});
+
+test('the owner gets only a short grace on their own fresh mine', () => {
+  const sim = makeSim(2);
+  borderOnlyWalls(sim);
+  const [p1, p2] = sim.state.tanks;
+  placeTank(p1, 900, 595);
+  placeTank(p2, 300, 800);
+  sim.state.mines.push({
+    id: sim.state.nextMineId, ownerId: 'p1', x: 900, y: 595, bornAt: sim.state.roundTime,
+  });
+  sim.state.nextMineId += 1;
+  // Still inside the grace: sitting on the fresh mine is safe.
+  const graceTicks = Math.floor((MINE_ARM_SECONDS - 0.1) * 60);
+  runTicks(sim, graceTicks, () => idleInputs(sim));
+  assert.equal(sim.state.mines.length, 1, 'owner grace has not run out yet');
+  assert.equal(p1.hp, 3);
+  // Past the grace, still sitting on it: it goes off under the owner.
+  runTicks(sim, 30, () => idleInputs(sim));
+  assert.equal(sim.state.mines.length, 0);
+  assert.equal(p1.hp, 1);
 });
 
 test('a shell shooting a mine detonates it', () => {
@@ -1128,6 +1205,8 @@ function makeFakeRenderer() {
     nameTags: 0,
     strokePaths: [],
     lines: [],
+    texts: [],
+    circles: [],
   };
   let path = [];
   const noop = () => {};
@@ -1156,7 +1235,7 @@ function makeFakeRenderer() {
       }
     },
   };
-  const text = () => {};
+  const text = (value) => { calls.texts.push(String(value)); };
   text.measure = (value) => String(value).length * 12;
   const youMarker = () => {};
   youMarker.ground = () => {};
@@ -1168,7 +1247,7 @@ function makeFakeRenderer() {
     shape: {
       rect() {},
       roundRect() {},
-      circle() {},
+      circle(x, y, r, opts) { calls.circles.push({ x, y, r, ...opts }); },
       line(points) { calls.lines.push(points); },
       polygon() {},
     },
@@ -1224,6 +1303,22 @@ test('render and event effects run against a fake renderer', () => {
       && Math.abs(point.x - p[index - 1].x) > 10);
   });
   assert.equal(hasTrail, true);
+
+  // Shells carry their shooter and are drawn in the shooter's color,
+  // ink outline kept so they read on any floor.
+  assert.equal(view.shells[0].ownerId, 'p1', 'the view names the shooter');
+  view.shells.push({ id: 4242, x: 700, y: 500, ownerId: 'p2' });
+  ctx.time = 2.15;
+  tanks.render(fake, view, ctx);
+  assert.ok(fake.calls.circles.some((c) => c.fill === palette.p0 && c.outline === palette.ink),
+    'p1 shell drawn in p1 color with ink outline');
+  assert.ok(fake.calls.circles.some((c) => c.fill === palette.p1 && c.outline === palette.ink),
+    'p2 shell drawn in p2 color with ink outline');
+  view.shells.pop();
+
+  // The help line runs in the first seconds of the round.
+  assert.ok(fake.calls.texts.includes("Your own shells can't hurt you."),
+    'help line drawn at round start');
 
   // A mid-reload tank draws its filling reload ring as an arc polyline.
   const tankView = view.tanks.find((tank) => tank.id === 'p1');

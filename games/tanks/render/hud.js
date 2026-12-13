@@ -10,7 +10,7 @@ import { clamp } from '../../../src/engine/math.js';
 import { BETWEEN_SECONDS, ROUND_TIME_LIMIT } from '../rounds.js';
 import { RELOAD_SECONDS } from '../shells.js';
 import { MAX_TANK_HP } from '../movement.js';
-import { roundAnnouncement, shrinkAnnouncement } from './state.js';
+import { ROUND_HELP_SECONDS, roundAnnouncement, roundHelp, shrinkAnnouncement } from './state.js';
 
 const PANEL_X = 20;
 const PANEL_Y = 12;
@@ -440,16 +440,28 @@ export function drawAnnouncements(r, view, ctx) {
   }
 
   const announcement = roundAnnouncement(time);
-  if (!announcement) {
-    return;
+  if (announcement) {
+    const fade = clamp((0.9 - announcement.age) / 0.35, 0, 1);
+    r.text(`Round ${announcement.round}`, centreX, centreY - 210, {
+      size: 56, weight: 700, font: 'display', align: 'center', baseline: 'middle',
+      color: palette.text,
+      outline: { color: palette.ink, width: 7 },
+      alpha: fade,
+    });
   }
-  const fade = clamp((0.9 - announcement.age) / 0.35, 0, 1);
-  r.text(`Round ${announcement.round}`, centreX, centreY - 210, {
-    size: 56, weight: 700, font: 'display', align: 'center', baseline: 'middle',
-    color: palette.text,
-    outline: { color: palette.ink, width: 7 },
-    alpha: fade,
-  });
+
+  // The one rule new players guess wrong: shown every round start, so
+  // nobody has to learn it by dying to their own shell.
+  const help = roundHelp(time);
+  if (help) {
+    const fade = clamp((ROUND_HELP_SECONDS - help.age) / 0.8, 0, 1);
+    r.text("Your own shells can't hurt you.", centreX, centreY - 148, {
+      size: 30, weight: 800, align: 'center', baseline: 'middle',
+      color: palette.text,
+      outline: { color: palette.ink, width: 6 },
+      alpha: fade,
+    });
+  }
 }
 
 /**

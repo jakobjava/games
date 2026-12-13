@@ -33,7 +33,7 @@ export { rayWalls, rayCircle } from './raycast.js';
  */
 export function castShellPath(startX, startY, angle, walls, obstacles, options) {
   const opts = options || {};
-  const maxBounces = typeof opts.maxBounces === 'number' ? opts.maxBounces : 3;
+  const maxBounces = typeof opts.maxBounces === 'number' ? opts.maxBounces : 2;
   const maxDistance = typeof opts.maxDistance === 'number' ? opts.maxDistance : 2600;
   const shellRadius = typeof opts.shellRadius === 'number' ? opts.shellRadius : 7;
   const blocks = {

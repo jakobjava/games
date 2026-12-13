@@ -12,6 +12,11 @@ import {
   offsetFromTaps,
   saveOffsetMs,
 } from '../games/beat/calibration.js';
+import { music } from '../src/audio/music.js';
+import {
+  beatClient, destroyBeatClient, ensureBeatMusic, unlockBeatAudio,
+} from '../games/beat/client.js';
+import { drawSoundHint } from '../games/beat/render.js';
 
 test('hits and lanes survive the raw input pipeline unchanged', () => {
   const raw = {
@@ -64,6 +69,79 @@ test("a client's judgments reach the host unchanged and score there", () => {
   assert.equal(sim.state.players.p1.perfect, 1);
   assert.equal(sim.state.players.p1.score, 300);
   host.destroy();
+});
+
+test('a client defers music until its clock is ready, then unlocks aligned', () => {
+  const origPlay = music.playSong;
+  const origUnlock = music.unlock;
+  const origStop = music.stop;
+  const blockedDesc = Object.getOwnPropertyDescriptor(music, 'audioBlocked');
+  let blocked = true;
+  let nowMs = 5000;
+  const playCalls = [];
+  Object.defineProperty(music, 'audioBlocked', {
+    configurable: true,
+    get: () => blocked,
+  });
+  music.playSong = (songId, opts) => {
+    playCalls.push({ songId, ...opts });
+    return true;
+  };
+  music.unlock = () => {
+    blocked = false;
+    return true;
+  };
+  music.stop = () => {};
+  try {
+    const clock = { rtt: null, hostNow: () => nowMs };
+    const view = {
+      songId: 'chip-bounce', difficulty: 'easy', chartSeed: 7,
+      songStart: 10000, phase: 'play',
+    };
+    // No clock sample yet: the host-time estimate is meaningless, so the
+    // song must not start against it.
+    ensureBeatMusic(view, { clock });
+    assert.equal(playCalls.length, 0, 'music deferred until the client clock is ready');
+    assert.equal(beatClient.audioBlocked, false);
+
+    clock.rtt = 20;
+    ensureBeatMusic(view, { clock });
+    assert.equal(playCalls.length, 1, 'a client starts its own music locally');
+    assert.equal(playCalls[0].startAtHostMs, 10000);
+    assert.equal(playCalls[0].hostNowMs, 5000);
+    assert.equal(beatClient.audioBlocked, true, 'suspended context shows as blocked');
+
+    // The sound hint renders only while blocked.
+    const texts = [];
+    const hintR = {
+      view: { x: 0, y: 0, w: 1920, h: 1080 },
+      shape: { roundRect() {} },
+      text(value) { texts.push(String(value)); },
+    };
+    drawSoundHint(hintR);
+    assert.deepEqual(texts, ['Press any key for sound']);
+
+    // The player's first key press unlocks audio and restarts the song
+    // aligned to the same shared start, from the current position.
+    nowMs = 12000;
+    assert.equal(unlockBeatAudio(), true);
+    assert.equal(playCalls.length, 2, 'song restarted on unlock');
+    assert.equal(playCalls[1].songId, 'chip-bounce');
+    assert.equal(playCalls[1].startAtHostMs, 10000, 'same shared song start');
+    assert.equal(playCalls[1].hostNowMs, 12000, 'aligned from the press moment');
+    assert.equal(beatClient.audioBlocked, false);
+    texts.length = 0;
+    drawSoundHint(hintR);
+    assert.deepEqual(texts, [], 'hint gone once sound runs');
+  } finally {
+    destroyBeatClient();
+    music.playSong = origPlay;
+    music.unlock = origUnlock;
+    music.stop = origStop;
+    if (blockedDesc) {
+      Object.defineProperty(music, 'audioBlocked', blockedDesc);
+    }
+  }
 });
 
 test('calibration math: median tap error, outliers dropped, clicks claimed once', () => {

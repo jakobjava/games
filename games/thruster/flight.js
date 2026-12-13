@@ -14,6 +14,14 @@ export const THRUST_VY = -365;
 export const THRUST_VX = 42;
 /** Seconds between thrust taps. */
 export const THRUST_CD = 0.12;
+/**
+ * Seconds of grace at the start of a round: the camera scrolls gently
+ * and nobody is eliminated off the left edge, so a new player gets a
+ * couple of seconds to read the hint and find the tap rhythm.
+ */
+export const START_GRACE_SECONDS = 2.5;
+/** Camera minimum scroll speed while the grace runs, in px/s. */
+export const GRACE_CAMERA_SPEED = 150;
 /** Soft force-field lines near the top and bottom edges. */
 export const FIELD_TOP = 64;
 export const FIELD_BOTTOM = 1016;
@@ -107,5 +115,12 @@ export function stepFlight(ship, input, dt, wells) {
  * @returns {number} The minimum camera speed in px/s.
  */
 export function cameraMinSpeed(time) {
-  return Math.min(560, 315 + Math.max(0, time || 0) * 1.9);
+  const t = Math.max(0, time || 0);
+  if (t < START_GRACE_SECONDS) {
+    // Ease from the gentle grace speed up to the normal floor by the
+    // time the grace ends, so the camera never lurches.
+    const floor = 315 + START_GRACE_SECONDS * 1.9;
+    return GRACE_CAMERA_SPEED + (floor - GRACE_CAMERA_SPEED) * (t / START_GRACE_SECONDS);
+  }
+  return Math.min(560, 315 + t * 1.9);
 }

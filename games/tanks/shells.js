@@ -1,5 +1,8 @@
 // Shell firing and flight. Shells fly straight, bounce off walls up to
-// three times under the shared path-cast code, and destroy each other.
+// twice under the shared path-cast code (a shell fizzles at the third
+// wall it meets), and destroy each other. A shell never hurts the tank
+// that fired it: it passes through that tank visibly, so a careless
+// shot fired straight ahead cannot punish its own shooter.
 // The cast also carries arena props: crates soak shells and break,
 // barrels light their fuse, switches toggle, bumpers and mirror walls
 // reflect, closed gates bounce, and teleporters warp shots to their exit.
@@ -20,7 +23,7 @@ import { playerName } from './results.js';
 
 export const SHELL_SPEED = 380;
 export const SHELL_RADIUS = 7;
-export const SHELL_MAX_BOUNCES = 3;
+export const SHELL_MAX_BOUNCES = 2;
 export const FIRE_COOLDOWN = 1.15;
 export const RELOAD_SECONDS = FIRE_COOLDOWN;
 export const MAX_SHELLS_PER_PLAYER = 2;
@@ -60,7 +63,7 @@ function portalEntries(props) {
 export function shellCastOptions(state, castOpts = {}, extra = {}) {
   const props = (state && state.props) || [];
   return {
-    maxBounces: typeof castOpts.maxBounces === 'number' ? castOpts.maxBounces : 3,
+    maxBounces: typeof castOpts.maxBounces === 'number' ? castOpts.maxBounces : SHELL_MAX_BOUNCES,
     maxDistance: typeof castOpts.maxDistance === 'number' ? castOpts.maxDistance : 2600,
     shellRadius: SHELL_RADIUS,
     diagWalls: ((state && state.diagWalls) || []).filter((diag) => !diag.low),
@@ -73,13 +76,16 @@ export function shellCastOptions(state, castOpts = {}, extra = {}) {
 
 /**
  * Build the obstacle circles a shell can hit from the current state.
+ * The shooter is excluded when asked: their own shells pass through
+ * their tank, so it must not block (or be hit by) their shot.
  * @param {object} state - The game state.
+ * @param {string} [excludeTankId] - Tank id to leave out, or null for all.
  * @returns {Array<object>} Obstacles for castShellPath.
  */
-export function buildObstacles(state) {
+export function buildObstacles(state, excludeTankId = null) {
   const obstacles = [];
   for (const tank of state.tanks || []) {
-    if (tank.alive) {
+    if (tank.alive && tank.id !== excludeTankId) {
       obstacles.push({
         kind: 'tank', id: tank.id, ownerId: tank.id, x: tank.x, y: tank.y, radius: TANK_RADIUS,
       });
@@ -422,8 +428,9 @@ export function advanceShells(state, ctx) {
     const speed = shell.speed || SHELL_SPEED;
     const angle = Math.atan2(shell.vy, shell.vx);
     // Rebuilt per shell so a tank knocked out or a mine blown by an
-    // earlier shell this tick no longer blocks the ones behind it.
-    const obstacles = buildObstacles(state);
+    // earlier shell this tick no longer blocks the ones behind it. The
+    // shooter's own tank is left out: own shells fly straight through it.
+    const obstacles = buildObstacles(state, shell.ownerId);
     const cast = castShellPath(shell.x, shell.y, angle, state.walls, obstacles, shellCastOptions(state, {
       maxBounces: shell.bouncesLeft,
       maxDistance: speed * dt,
