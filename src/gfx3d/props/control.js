@@ -33,6 +33,7 @@ export function buildTeleporter3d(prop) {
     discMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(shade(VIOLET, 0.25)) });
     discMat.userData.propOwned = true;
   }
+  discMat.transparent = true;
   const disc = new THREE.Mesh(new THREE.CircleGeometry(radius * 0.95, 40), discMat);
   disc.rotation.x = -Math.PI / 2;
   disc.position.y = 0.06;
@@ -59,6 +60,10 @@ export function buildTeleporter3d(prop) {
       const pulse = 1 + Math.sin(time * 2.6) * 0.08 + (state.flash || 0) * 0.18;
       core.scale.set(pulse, pulse, 1);
       ring.scale.setScalar(1 + (state.flash || 0) * 0.06);
+      // Dim while the pad recharges, matching the 2D draw.
+      const coolFrac = Math.max(0, Math.min(1, typeof state.coolFrac === 'number' ? state.coolFrac : 1));
+      discMat.opacity = 0.3 + 0.7 * coolFrac;
+      ring.material = toonMaterial(coolFrac < 1 ? shade(VIOLET, 0.38) : VIOLET);
     },
   };
 }

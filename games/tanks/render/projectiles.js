@@ -2,7 +2,7 @@
 // mines pulse a danger light and ring at a calm rate; unarmed mines stay
 // dull until they arm with a small pop.
 
-import { alpha, palette, shade } from '../../../src/gfx/palette.js';
+import { alpha, colorFor, palette, shade } from '../../../src/gfx/palette.js';
 import { clamp, ease } from '../../../src/engine/math.js';
 import { SHELL_RADIUS } from '../shells.js';
 import { mineVisual, trailFor } from './state.js';
@@ -92,60 +92,82 @@ export function drawMines(r, view, time) {
 }
 
 /**
- * Draw every shell with a short tapered trail behind its heading.
+ * The color a shell is drawn in: its shooter's tank color (the same
+ * colorFor the tanks use, team color included), so in the chaos you can
+ * tell at a glance whose shell is coming back at you. The ink outline
+ * stays on every shell, so it reads on any floor color. Missiles keep
+ * the danger body, their fins tell them apart anyway.
+ * @param {object} shell - The view shell {ownerId}.
+ * @param {object} ctx - The render context, with players and mode.
+ * @returns {string} The shell body color.
+ */
+function shellColor(shell, ctx) {
+  if (shell && shell.missile) {
+    return palette.danger;
+  }
+  const info = shell && ctx && Array.isArray(ctx.players)
+    ? ctx.players.find((player) => player.id === shell.ownerId)
+    : null;
+  return info ? colorFor(info, ctx.mode) : palette.accent;
+}
+
+/**
+ * Draw every shell in its shooter's color, with a short tapered trail
+ * behind its heading and the ink outline kept for readability.
  * @param {object} r - The renderer drawing kit.
  * @param {object} view - The interpolated snapshot.
  * @param {number} time - The render time in seconds.
+ * @param {object} [ctx] - The render context, with players and mode.
  * @returns {void}
  */
-export function drawShells(r, view, time) {
+export function drawShells(r, view, time, ctx = {}) {
   for (const shell of (view && view.shells) || []) {
     const isMissile = Boolean(shell.missile);
-    const body = isMissile ? palette.danger : palette.accent;
+    const body = shellColor(shell, ctx);
     const radius = isMissile ? SHELL_RADIUS + 3 : SHELL_RADIUS;
     const trail = trailFor(shell, time);
     const points = trail.points.concat([{ x: shell.x, y: shell.y }]);
-    const ctx = r.ctx;
-    if (points.length > 1 && ctx) {
-      ctx.save();
-      ctx.lineCap = 'round';
+    const canvas = r.ctx;
+    if (points.length > 1 && canvas) {
+      canvas.save();
+      canvas.lineCap = 'round';
       for (let index = 1; index < points.length; index += 1) {
         const fraction = index / (points.length - 1);
-        ctx.beginPath();
-        ctx.moveTo(points[index - 1].x, points[index - 1].y);
-        ctx.lineTo(points[index].x, points[index].y);
-        ctx.strokeStyle = alpha(body, 0.14 + 0.44 * fraction);
-        ctx.lineWidth = 2.5 + 4.5 * fraction;
-        ctx.stroke();
+        canvas.beginPath();
+        canvas.moveTo(points[index - 1].x, points[index - 1].y);
+        canvas.lineTo(points[index].x, points[index].y);
+        canvas.strokeStyle = alpha(body, 0.14 + 0.44 * fraction);
+        canvas.lineWidth = 2.5 + 4.5 * fraction;
+        canvas.stroke();
       }
-      ctx.restore();
+      canvas.restore();
     }
 
     const heading = Math.atan2(trail.dy, trail.dx);
-    ctx.save();
-    ctx.translate(shell.x, shell.y);
-    ctx.rotate(heading);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, radius + 7, radius, 0, 0, Math.PI * 2);
-    ctx.fillStyle = alpha(body, 0.35);
-    ctx.fill();
+    canvas.save();
+    canvas.translate(shell.x, shell.y);
+    canvas.rotate(heading);
+    canvas.beginPath();
+    canvas.ellipse(0, 0, radius + 7, radius, 0, 0, Math.PI * 2);
+    canvas.fillStyle = alpha(body, 0.35);
+    canvas.fill();
     if (isMissile) {
       // Fins and a bright nose make the missile read apart from shells.
-      ctx.beginPath();
-      ctx.moveTo(-radius - 2, -radius * 0.9);
-      ctx.lineTo(-radius - 9, -radius * 1.6);
-      ctx.lineTo(-radius + 3, -radius * 0.4);
-      ctx.closePath();
-      ctx.fillStyle = palette.ink;
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-radius - 2, radius * 0.9);
-      ctx.lineTo(-radius - 9, radius * 1.6);
-      ctx.lineTo(-radius + 3, radius * 0.4);
-      ctx.closePath();
-      ctx.fill();
+      canvas.beginPath();
+      canvas.moveTo(-radius - 2, -radius * 0.9);
+      canvas.lineTo(-radius - 9, -radius * 1.6);
+      canvas.lineTo(-radius + 3, -radius * 0.4);
+      canvas.closePath();
+      canvas.fillStyle = palette.ink;
+      canvas.fill();
+      canvas.beginPath();
+      canvas.moveTo(-radius - 2, radius * 0.9);
+      canvas.lineTo(-radius - 9, radius * 1.6);
+      canvas.lineTo(-radius + 3, radius * 0.4);
+      canvas.closePath();
+      canvas.fill();
     }
-    ctx.restore();
+    canvas.restore();
 
     r.shape.circle(shell.x, shell.y, radius, {
       fill: body,

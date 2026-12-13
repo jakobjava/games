@@ -17,6 +17,7 @@ export function drawTeleporter(r, prop, opts = {}) {
   const time = opts.time || 0;
   const flash = prop.flash || 0;
   const radius = prop.r || 50;
+  const coolFrac = Math.max(0, Math.min(1, typeof prop.coolFrac === 'number' ? prop.coolFrac : 1));
   propShadow(r, prop, radius * 1.05, radius * 0.4);
   inLocal(r, prop, () => {
     const pulse = 1 + Math.sin(time * 2.4) * 0.04 + flash * 0.16;
@@ -56,5 +57,18 @@ export function drawTeleporter(r, prop, opts = {}) {
       ctx.fill();
     }
     ctx.restore();
+    // While the pad recharges it dims and a ring fills back up, so a
+    // player can see at a glance that stepping in again does nothing yet.
+    if (coolFrac < 1) {
+      circlePath(ctx, 0, 0, radius * 0.8);
+      ctx.fillStyle = alpha(shade(VIOLET, 0.45), (1 - coolFrac) * 0.55);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 1.14, -Math.PI / 2, -Math.PI / 2 + coolFrac * Math.PI * 2);
+      ctx.strokeStyle = tint(VIOLET, 0.5);
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
   });
 }

@@ -370,6 +370,29 @@ export function shrinkAnnouncement(time) {
 }
 
 /**
+ * Seconds into a round during which the one-line help reminder shows:
+ * long enough to read while the tanks are still rolling out.
+ */
+export const ROUND_HELP_SECONDS = 4;
+
+/**
+ * Help-line data for the first seconds of a round: how long ago the
+ * round started, or null once the reminder has had its moment.
+ * @param {number} time - The current render time in seconds.
+ * @returns {?{age: number}} The help-line age, or null.
+ */
+export function roundHelp(time) {
+  if (lastRound === null || typeof time !== 'number') {
+    return null;
+  }
+  const age = time - roundStartedAt;
+  if (age < 0 || age > ROUND_HELP_SECONDS) {
+    return null;
+  }
+  return { age };
+}
+
+/**
  * Round-start announcement data: the round number and its age.
  * @param {number} time - The current render time in seconds.
  * @returns {?{round: number, age: number}} The announcement, or null.

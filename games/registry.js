@@ -289,7 +289,7 @@ export const games = [
   {
     id: 'tanks',
     title: 'Ricochet Tanks',
-    tagline: 'Bounce shells around a maze and do not shoot yourself.',
+    tagline: 'Bounce shells around corners. Your own shells can\'t hurt you.',
     modes: [
       'ffa',
       'teams'
@@ -364,7 +364,7 @@ export const games = [
   {
     id: 'thruster',
     title: 'Thruster Rush',
-    tagline: 'Tap to thrust through the asteroid field. Do not fall off the left edge.',
+    tagline: 'Tap to thrust up. Stay right of the red edge.',
     modes: [
       'ffa',
       'teams'

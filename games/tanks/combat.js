@@ -10,10 +10,14 @@ import { grantDrop, shieldActive } from './powerups.js';
 import { MAX_TANK_HP, TANK_RADIUS } from './movement.js';
 
 export const MINE_RADIUS = 14;
-export const MINE_ARM_SECONDS = 1;
+// Seconds after laying during which the owner's own tank cannot set the
+// mine off. Any other tank driving over a mine sets it off at once, at
+// any age, so the grace only protects the tank that just laid it while
+// it drives clear.
+export const MINE_ARM_SECONDS = 0.6;
 export const MINE_BLAST_RADIUS = 95;
 export const MAX_MINES_PER_PLAYER = 2;
-export const MINE_COOLDOWN = 0.4;
+export const MINE_COOLDOWN = 2.5;
 export const SHELL_DAMAGE = 1;
 export const MINE_DAMAGE = 2;
 export const BARREL_DAMAGE = 2;
@@ -118,6 +122,13 @@ export function invulnerableLeft(tank, now) {
  */
 export function damageTank(state, victim, byId, cause, x, y, ctx, opts = {}) {
   if (!victim || !victim.alive) {
+    return false;
+  }
+  // A shell or missile never hurts the tank that fired it (mines and
+  // barrel blasts still can: those are places, not shots aimed by hand).
+  // Shell flight already lets shots pass through the shooter; this guard
+  // keeps any other caller honest too.
+  if (byId && byId === victim.id && (cause === 'shell' || cause === 'missile')) {
     return false;
   }
   const now = state.roundTime || 0;
@@ -321,7 +332,9 @@ export function detonateMines(state, initial, ctx) {
 }
 
 /**
- * Check armed mines against alive tanks and detonate touched ones.
+ * Detonate mines driven over this tick. Any tank except the owner
+ * within the short arming grace sets a mine off the moment it touches
+ * it, at any age; the owner is safe only during that grace.
  * @param {object} state - The game state.
  * @param {object} ctx - The simulation context.
  * @returns {void}
@@ -329,11 +342,12 @@ export function detonateMines(state, initial, ctx) {
 export function updateMineTouches(state, ctx) {
   const touched = [];
   for (const mine of state.mines) {
-    if (state.roundTime - mine.bornAt < MINE_ARM_SECONDS) {
-      continue;
-    }
+    const age = state.roundTime - mine.bornAt;
     for (const tank of state.tanks) {
       if (!tank.alive) {
+        continue;
+      }
+      if (tank.id === mine.ownerId && age < MINE_ARM_SECONDS) {
         continue;
       }
       const dist = Math.hypot(tank.x - mine.x, tank.y - mine.y);

@@ -8,7 +8,7 @@
 
 import { palette } from '../../../src/gfx/palette.js';
 import { sfx } from '../../../src/audio/sfx.js';
-import { distanceFromMine, fx, markHit, playThrottled } from './state.js';
+import { distanceFromMine, fx, markHit, playThrottled, shipFx } from './state.js';
 
 const SCREEN_W = 1920;
 
@@ -89,8 +89,14 @@ export function onThrusterEvent(r, event, ctx) {
 
   if (event.type === 'thrust') {
     const mine = myId && data.playerId === myId;
+    // Light the flame from the event itself as well as from the cooldown
+    // in snapshots, so every tap shows a flame the same instant it fires.
+    if (data.playerId) {
+      shipFx(data.playerId).flame = 1;
+    }
     if (mine) {
-      playAt('putt', eventX, 0.2, { pitch: 1.35 });
+      // Your own tap is the sound you steer by: clear, but still soft.
+      playAt('putt', eventX, 0.38, { pitch: 1.35 });
     } else {
       const scale = nearScale(dist);
       if (scale > 0 && playThrottled('thrust-other', 0.33)) {
@@ -99,7 +105,7 @@ export function onThrusterEvent(r, event, ctx) {
     }
     if (onScreen) {
       burstAt(r, eventX, eventY, {
-        count: mine ? 7 : 4,
+        count: mine ? 10 : 4,
         colors: [palette.accent, palette.lava, palette.text],
         shape: 'circle',
         speed: [80, 220],

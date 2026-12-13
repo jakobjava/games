@@ -6,7 +6,7 @@
 // come from the shared song clock minus the saved audio offset, so
 // every machine draws the same highway at the same moment.
 
-import { palette } from '../../src/gfx/palette.js';
+import { alpha, palette } from '../../src/gfx/palette.js';
 import { getChart } from './chart.js';
 import { getSong } from '../../src/audio/songs.js';
 import { comboMultiplier } from './judge.js';
@@ -189,6 +189,7 @@ export function renderBeat(r, view, ctx) {
 
   consumeEffects(r, view, spotsById, playersById, elapsed);
   drawHud(r, view, ctx, elapsed, song);
+  drawSoundHint(r);
 
   // Combo line and the local judgment word over the hit line.
   if (myEntry && myEntry.combo >= 10) {
@@ -210,6 +211,28 @@ export function renderBeat(r, view, ctx) {
       });
     }
   }
+}
+
+/**
+ * The small hint shown while the browser still has the audio context
+ * suspended: one key press resumes it and restarts the song aligned.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {void}
+ */
+export function drawSoundHint(r) {
+  if (!r || !r.text || !beatClient.audioBlocked) return;
+  const rect = visibleRect(r);
+  const label = 'Press any key for sound';
+  const width = 520;
+  const x = rect.x + rect.w / 2 - width / 2;
+  const y = rect.y + rect.h - 52;
+  r.shape.roundRect(x, y - 26, width, 52, 16, {
+    fill: alpha(palette.surface, 0.92), outline: null, width: 0,
+  });
+  r.text(label, rect.x + rect.w / 2, y, {
+    size: 28, weight: 800, align: 'center', baseline: 'middle',
+    color: palette.accent,
+  });
 }
 
 /**
@@ -270,6 +293,11 @@ export function drawBeatIntroHint(r) {
     return;
   }
   const rect = visibleRect(r);
+  if (beatClient.audioBlocked) {
+    r.text('Press any key for sound', rect.x + rect.w / 2, rect.y + rect.h - 108, {
+      size: 26, weight: 800, align: 'center', baseline: 'middle', color: palette.accent,
+    });
+  }
   r.text(`Press C to calibrate timing · offset ${beatClient.savedOffsetMs} ms`,
     rect.x + rect.w / 2, rect.y + rect.h - 64, {
       size: 26, weight: 800, align: 'center', baseline: 'middle', color: palette.accent,

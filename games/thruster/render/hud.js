@@ -59,21 +59,46 @@ function infoOf(ctx, id) {
   return players.find((player) => player.id === id) || null;
 }
 
+/** Seconds of play the one-line start hint stays up. */
+export const START_HINT_SECONDS = 4.5;
+
 /**
- * Draw the pulsing danger glow at the left edge when the local ship is
- * close to falling off it. Width and strength grow as the edge nears.
+ * The one-line instruction, trusted verbatim on the intro card, in the
+ * first seconds of play and in the README.
+ * @returns {string} The instruction line.
+ */
+export function thrusterInstruction() {
+  return 'Tap to thrust up. Stay right of the red edge.';
+}
+
+/**
+ * Draw the pulsing danger edge at the left of the screen: the exact line
+ * where a ship is eliminated. A calm baseline line is always there (so
+ * new players learn where the edge is before they are near it); the glow
+ * and chevrons grow as the local ship approaches it.
  * @param {object} r - The renderer drawing kit.
- * @param {object} mine - The local ship screen info, or null.
+ * @param {?object} mine - The local ship screen info, or null.
  * @param {number} time - The render clock in seconds.
  * @returns {void}
  */
 export function drawDangerEdge(r, mine, time) {
-  if (!mine || mine.gap >= DANGER_RANGE) {
+  const rect = visibleRect(r);
+  const near = Boolean(mine && mine.gap < DANGER_RANGE);
+  const strength = near ? 1 - Math.max(0, mine.gap) / DANGER_RANGE : 0;
+  const pulse = 0.8 + 0.2 * Math.sin(time * 7);
+  // Always-on baseline: a thin danger line with small teeth pointing
+  // into the safe side, marking the elimination edge at all times.
+  r.shape.rect(rect.x, rect.y, 4, rect.h, {
+    fill: alpha(palette.danger, 0.4 + 0.35 * strength), outline: null, width: 0,
+  });
+  for (let y = rect.y + 30; y < rect.y + rect.h - 20; y += 92) {
+    r.shape.polygon([
+      { x: rect.x + 4, y }, { x: rect.x + 18, y: y + 9 }, { x: rect.x + 4, y: y + 18 },
+    ], { fill: alpha(palette.danger, 0.35 + 0.3 * strength), outline: null, width: 0 });
+  }
+  if (!near) {
     return;
   }
-  const rect = visibleRect(r);
-  const strength = 1 - Math.max(0, mine.gap) / DANGER_RANGE;
-  const pulse = 0.8 + 0.2 * Math.sin(time * 7);
   const width = 26 + strength * 84;
   r.shape.rect(rect.x, rect.y, width, rect.h, {
     fill: alpha(palette.danger, 0.2 * strength * pulse), outline: null, width: 0,
@@ -96,6 +121,51 @@ export function drawDangerEdge(r, mine, time) {
 }
 
 /**
+ * Draw the one-line instruction for the first seconds of play, fading
+ * out as the round settles. Nothing is drawn later in the round.
+ * @param {object} r - The renderer drawing kit.
+ * @param {object} view - The interpolated snapshot.
+ * @param {number} time - The render clock in seconds.
+ * @returns {void}
+ */
+export function drawStartHint(r, view, time) {
+  void time;
+  const t = view && typeof view.time === 'number' ? view.time : 0;
+  if (t < 0 || t > START_HINT_SECONDS || !view || view.phase !== 'play') {
+    return;
+  }
+  const rect = visibleRect(r);
+  const fade = t < START_HINT_SECONDS - 1 ? 1 : Math.max(0, (START_HINT_SECONDS - t));
+  const cx = rect.x + rect.w / 2;
+  const y = rect.y + 150;
+  const text = thrusterInstruction();
+  const width = measure(r, text, 40) + 72;
+  r.shape.roundRect(cx - width / 2, y - 36, width, 72, 16, {
+    fill: alpha(palette.surface, 0.82 * fade), outline: null, width: 0,
+  });
+  r.text(text, cx, y + 2, {
+    font: 'display', size: 40, weight: 700, align: 'center', baseline: 'middle',
+    color: palette.text, alpha: fade,
+  });
+}
+
+/**
+ * Draw the one-line instruction on the framework's intro card.
+ * @param {object} r - The renderer drawing kit.
+ * @returns {void}
+ */
+export function drawThrusterIntroHint(r) {
+  if (!r || !r.text) {
+    return;
+  }
+  const rect = visibleRect(r);
+  r.text(thrusterInstruction(), rect.x + rect.w / 2, rect.y + rect.h - 64, {
+    size: 30, weight: 800, align: 'center', baseline: 'middle',
+    color: palette.accent,
+  });
+}
+
+/**
  * Draw the in-play HUD panels (not during the finale).
  * @param {object} r - The renderer drawing kit.
  * @param {object} view - The interpolated snapshot.
@@ -103,9 +173,10 @@ export function drawDangerEdge(r, mine, time) {
  * @param {?object} mine - The local ship screen info, or null.
  * @returns {void}
  */
-export function drawHud(r, view, ctx, mine) {
+export function drawHud(r, view, ctx, mine, time = 0) {
   const rect = visibleRect(r);
   const mode = (ctx && ctx.mode) || 'ffa';
+  drawStartHint(r, view, time);
 
   // Top-left: ships still flying and the leader distance, with a dot
   // per ship still in the race.

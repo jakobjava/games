@@ -1,6 +1,6 @@
 import { clamp } from '../../src/engine/math.js';
 import { pointInProp, stepProps } from '../../src/props/index.js';
-import { CRUISE_SPEED, SHIP_R, stepFlight } from './flight.js';
+import { CRUISE_SPEED, SHIP_R, START_GRACE_SECONDS, stepFlight } from './flight.js';
 import {
   createCourse, ensureCourse, pruneCourse, triggerProps, updateMovingBlocks,
 } from './course.js';
@@ -11,7 +11,7 @@ import {
 import { buildView } from './view.js';
 import { botInput } from './bot.js';
 import { buildResults } from './results.js';
-import { renderThruster, onThrusterEvent } from './render.js';
+import { renderThruster, onThrusterEvent, drawThrusterIntroHint } from './render.js';
 
 const ROUND_SECONDS = 150;
 const SHIELD_PICKUP_R = 26;
@@ -135,7 +135,7 @@ function applyPickups(state, ctx) {
 export default {
   id: 'thruster',
   title: 'Thruster Rush',
-  tagline: 'Tap to thrust through the asteroid field. Do not fall off the left edge.',
+  tagline: 'Tap to thrust up. Stay right of the red edge.',
   modes: ['ffa', 'teams'],
   players: { min: 1, max: 8 },
   teams: { min: 2, max: 4 },
@@ -144,9 +144,9 @@ export default {
   dimension: '2d',
   camera: 'follow',
   controls: [
-    { input: 'move', label: 'Trim speed' },
-    { input: 'primary', label: 'Thrust burst (tap)' },
-    { input: 'jump', label: 'Thrust burst (tap)' },
+    { input: 'move', label: 'Lean to trim speed' },
+    { input: 'primary', label: 'Tap thrust (click)' },
+    { input: 'jump', label: 'Tap thrust (space)' },
   ],
   showdown: true,
   ownTimer: true,
@@ -256,7 +256,9 @@ export default {
     advanceCamera(state, ctx.dt, false);
 
     for (const ship of state.ships) {
-      if (!ship.out && ship.x < state.camX - 4) {
+      // Grace start: in the first seconds nobody is eliminated yet, so
+      // fumbling the first taps cannot end a brand-new player's round.
+      if (!ship.out && ctx.time >= START_GRACE_SECONDS && ship.x < state.camX - 4) {
         explodeShip(state, ship, ctx);
       }
     }
@@ -322,7 +324,19 @@ export default {
   },
 
   /**
-   * Draw the placeholder scene (the full look lands in part B).
+   * Draw the one-line instruction on the framework's intro card, so the
+   * goal is understood before the countdown even starts.
+   * @param {object} r - The renderer drawing kit.
+   * @param {object} ctx - The intro context.
+   * @returns {void}
+   */
+  drawIntroExtra(r, ctx) {
+    void ctx;
+    drawThrusterIntroHint(r);
+  },
+
+  /**
+   * Draw the ship scene: backdrop, course, ships and HUD.
    * @param {object} r - The renderer drawing kit.
    * @param {object} view - The interpolated snapshot.
    * @param {object} ctx - The render context.

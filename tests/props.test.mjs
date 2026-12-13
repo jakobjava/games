@@ -129,6 +129,48 @@ test('teleporter keeps speed, cools down, and needs a fresh entry', () => {
   assert.equal(body.vx, 300);
 });
 
+test('teleporter cooldown is per tank: no bounce-back, others unaffected', () => {
+  const props = createProps([
+    { type: 'teleporter', id: 'ta', x: 200, y: 500, link: 'pair1' },
+    { type: 'teleporter', id: 'tb', x: 800, y: 500, link: 'pair1' },
+  ]);
+  const first = { id: 'p1', x: 200, y: 510, vx: 300, vy: 0, r: 24 };
+  const second = { id: 'p2', x: 5000, y: 500, vx: 0, vy: 0, r: 24 };
+  const bodies = [first, second];
+  const ctx = makeCtx();
+  stepProps(props, ctx, bodies);
+  assert.equal(first.x, 800, 'first tank teleports');
+  // Halfway through the cooldown the pad reports itself recharging.
+  ctx.time = 0.5;
+  stepProps(props, ctx, bodies);
+  assert.ok(props[0].coolFrac < 1 && props[0].coolFrac > 0,
+    `coolFrac ${props[0].coolFrac} while recharging`);
+  const rows = propsView(props);
+  assert.equal(rows[0][5], props[0].coolFrac, 'the view carries the recharge fraction');
+  assert.equal(applyPropsView(propsView(props, { full: true }), rows)[0].coolFrac, props[0].coolFrac);
+  // Step out of the exit and straight back in during the cooldown:
+  // no bounce back and forth.
+  ctx.time = 0.6;
+  first.x = 1000;
+  stepProps(props, ctx, bodies);
+  first.x = 805;
+  first.y = 505;
+  stepProps(props, ctx, bodies);
+  assert.equal(first.x, 805, 'still cooling down: no teleport back');
+  // The cooldown is per tank: a different tank jumps right away.
+  second.x = 200;
+  second.y = 505;
+  stepProps(props, ctx, bodies);
+  assert.equal(second.x, 800, 'another tank is unaffected by the first cooldown');
+  // After the cooldown expires, a fresh entry works again.
+  ctx.time = 1.2;
+  first.x = 1000;
+  stepProps(props, ctx, bodies);
+  first.x = 805;
+  stepProps(props, ctx, bodies);
+  assert.equal(first.x, 200, 'teleports again once recharged');
+});
+
 test('a crate breaks after N hits, drops its item and respawns', () => {
   const ctx = makeCtx();
   const props = createProps([{ type: 'crate', id: 'c1', x: 500, y: 200, drop: 'shield' }]);

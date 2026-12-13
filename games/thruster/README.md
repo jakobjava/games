@@ -12,6 +12,32 @@ Be the last ship (or the last team) still flying when the screen
 explodes everyone else, or be the farthest ship when the 150 s timer
 runs out.
 
+## Learning it in seconds (playtest clarity pass)
+
+Playtesters found the tap-to-thrust rule unintuitive, so the first
+seconds now teach it instead of assuming it. What changed, and why:
+
+- **One clear line, twice**: "Tap to thrust up. Stay right of the red
+  edge." is the tagline and a drawn line on the intro card, then the
+  same line in a pill for the first 4.5 s of play. Why: the goal and
+  the one button are understood before the first tap is needed, and
+  repeated in the moment they are needed.
+- **A visible danger edge**: the elimination line at the left of the
+  screen is now always drawn (a danger line with teeth pointing into
+  the safe side), not only when you are about to cross it; the glow
+  and chevrons still grow as you approach. Why: players learn where
+  the edge is while they are safe, instead of meeting it as a surprise.
+- **A grace start**: for the first 2.5 s the camera scrolls gently
+  (easing from 150 px/s up to the normal floor) and no ship is
+  eliminated off the left edge. Why: fumbling the first taps while
+  reading the hint cannot end a new player's round.
+- **Feedback for every tap**: each thrust lights a longer, bigger
+  flame plus a short expanding ring, kicks up a bigger burst, and
+  plays your own putt clearly (other ships stay quiet, per the sound
+  rules). The flame is lit by the thrust event itself, the same
+  instant the tap fires. Why: tap, see flame, feel the climb — the
+  cause and effect lands in one frame, on screen and in sound.
+
 ## Rules
 
 - Ships fly right at a cruise speed of 445 px/s. Gravity pulls down at
@@ -23,9 +49,11 @@ runs out.
 - The camera follows the leader (840 px behind the leading ship),
   never moves backward, and scrolls at a minimum speed that starts at
   315 px/s and rises by 1.9 px/s every second, capped at 560 px/s.
-  The chase itself is rate-capped, so boosts and wormholes never snap
-  the view. A ship whose centre leaves the left edge explodes and is
-  out.
+  The first 2.5 s are a grace start: the minimum speed eases up from
+  150 px/s and no ship is eliminated yet. The chase itself is
+  rate-capped, so boosts and wormholes never snap the view. A ship
+  whose centre leaves the left edge (the always-visible danger line)
+  explodes and is out.
 - The top and bottom edges are soft force fields: they push back
   harder the deeper a ship strays in, and clamp at the very edge.
   They never kill.
@@ -74,8 +102,8 @@ runs out.
 
 | Input | Action |
 |---|---|
-| primary or Space (tap) | Thrust burst: up and slightly forward, 0.12 s cooldown. |
-| move left / right | Trim forward speed: lean back to slow down, lean forward to push. |
+| primary (click, tap) or Space (tap) | Thrust burst: up and slightly forward, 0.12 s cooldown. Tap again for another burst; holding does not refire. |
+| move left / right | Lean to trim forward speed: lean back to slow down, lean forward to push. |
 
 ## Scoring
 
@@ -110,7 +138,8 @@ between, so the delay is real.
 
 - `flight.js`: the shared flight step (thrust taps, gravity, trim,
   gravity wells, soft fields, tilt) used by `step` and `predictSelf`,
-  plus the rising camera minimum speed.
+  plus the rising camera minimum speed with its 2.5 s grace ramp
+  (`START_GRACE_SECONDS`, `GRACE_CAMERA_SPEED`).
 - `course.js`: endless section generation (gates, tunnels, open
   fields, wormhole splits, boost runs) from the seeded rng, window
   pruning behind the camera, moving-block drift updates, and the
@@ -130,11 +159,13 @@ between, so the delay is real.
   boost strips, wormholes and drifting blocks, swirling gravity wells
   and shield bubbles; `ships.js` draws rounded rockets in player or
   team colour with the pilot's shared avatar face in the cockpit
-  glass, a hull slot symbol, tap flames with exhaust trails, impact
-  squash, shield bubbles and the you-marker; `hud.js` shows ships
-  flying and distance top-left (with a dot per ship), the timer
-  top-center, the shield status bottom-center, and the pulsing
-  left-edge danger glow; `finale.js` layers the finale kit (banner,
+  glass, a hull slot symbol, tap flames with exhaust trails and a
+  pulse ring per tap, impact squash, shield bubbles and the
+  you-marker; `hud.js` shows ships flying and distance top-left
+  (with a dot per ship), the timer top-center, the one-line start
+  hint for the first seconds, the shield status bottom-center, and
+  the always-visible left-edge danger line (pulsing glow and
+  chevrons when near); `finale.js` layers the finale kit (banner,
   spotlight on the looping ship, seeded fireworks in the winner's
   colour, a distance count-up on timeout, winner banner and
   confetti); `effects.js` maps events to particles, shake and sounds

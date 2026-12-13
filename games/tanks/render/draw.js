@@ -82,7 +82,7 @@ export function renderTanks(r, view, ctx) {
   drawProps(r, propsForView(view), { time });
   drawMines(r, view, time);
   drawTanks(r, view, ctx || {}, time);
-  drawShells(r, view, time);
+  drawShells(r, view, time, ctx || {});
 
   const drawScreen = () => {
     drawHud(r, view, ctx || {});

@@ -14,7 +14,7 @@
 // bar of the song is a count-in with no notes.
 
 import { createRng } from '../../src/engine/rng.js';
-import { getSong, getSongTimeline } from '../../src/audio/songs.js';
+import { getSong, getSongTimeline, gridTimeForStep, songStepSeconds } from '../../src/audio/songs.js';
 
 export const DIFFICULTIES = ['easy', 'normal', 'hard'];
 
@@ -182,21 +182,29 @@ export function buildChart(songId, difficulty, seed) {
       }
       if (!moved) continue;
     }
+    // The note time comes from the song's beat grid for this step, the
+    // same grid the music timeline is played on, never from a privately
+    // rounded copy: note and sound can only differ by that rounding.
+    const noteT = gridTimeForStep(song, event.step);
     let dur = 0;
+    let noteEnd = noteT;
     if (event.type === 'lead' || event.type === 'chord') {
       const wanted = event.type === 'chord' ? beatSec * 2 : event.dur || 0;
       // A hold is a genuinely long note, not just a quarter-note melody
       // tone: at least a second and a half beats, and a floor in seconds.
       const threshold = Math.max(beatSec * 1.5, rules.holdMinSec || 0.7);
       if (wanted >= threshold) {
-        dur = Math.min(wanted, beatSec * rules.holdMaxBeats);
+        const capped = Math.min(wanted, beatSec * rules.holdMaxBeats);
+        const durSteps = Math.round(capped / songStepSeconds(song));
+        noteEnd = gridTimeForStep(song, event.step + durSteps);
+        dur = Math.round((noteEnd - noteT) * 1000) / 1000;
       }
     }
     const note = {
-      t: Math.round(event.t * 1000) / 1000,
+      t: noteT,
       lane,
-      dur: Math.round(dur * 1000) / 1000,
-      end: Math.round((event.t + dur) * 1000) / 1000,
+      dur,
+      end: noteEnd,
       src: event.type,
     };
     notes.push(note);
@@ -218,8 +226,11 @@ export function buildChart(songId, difficulty, seed) {
     const nextSameLane = notes.slice(index + 1).find((entry) => entry.lane === note.lane);
     if (nextSameLane && nextSameLane.t < note.t + wanted + 0.18) continue;
     if (note.t + wanted > timeline.durationSec - beatSec) continue;
-    note.dur = Math.round(wanted * 1000) / 1000;
-    note.end = Math.round((note.t + wanted) * 1000) / 1000;
+    // The hold tail lands on the same beat grid as its head.
+    const headStep = Math.round(note.t / songStepSeconds(song));
+    const durSteps = Math.round(wanted / songStepSeconds(song));
+    note.end = gridTimeForStep(song, headStep + durSteps);
+    note.dur = Math.round((note.end - note.t) * 1000) / 1000;
   }
   return {
     songId: song.id,

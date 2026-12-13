@@ -1,9 +1,11 @@
 # Ricochet Tanks
 
-Small cartoon tanks in designed arenas. Shells bounce off walls, often
-back at you. Every tank has three hit points, so aiming around corners
-is half the game and the other half is not standing where your own
-shell lands — or holding your nerve at one pip left.
+Small cartoon tanks in designed arenas. Shells bounce off walls twice,
+then fizzle. Every tank has three hit points, so aiming around corners
+is half the game and the other half is holding your nerve at one pip
+left. Your own shells can't hurt you: they fly straight through your
+tank, and shells are drawn in their shooter's color so you can always
+tell whose shot is coming back at you.
 
 ## Goal
 
@@ -60,7 +62,10 @@ Arenas use the shared props library, so every element behaves the same
 in every game:
 
 - **Teleporters** carry tanks and shells to their pair, keeping speed
-  and direction. Shooting down a portal lane is a real tactic.
+  and direction. Shooting down a portal lane is a real tactic. Each
+  tank has a 1 s cooldown per pad after jumping, so you cannot bounce
+  back and forth; while it recharges the pad dims and a ring fills
+  back up around it.
 - **Crates** are destructible cover: a few shells break them (a couple
   spill a power-up to the nearest tank besides).
 - **Explosive barrels** light a sputtering fuse when shot, then blow
@@ -111,11 +116,15 @@ in every game:
   power-up still soaks one whole hit before any pip is lost.
 - Tanks spawn under a **2 s spawn shield** (a bubble): hits landing
   in the first volley are blocked, so nobody dies before moving.
-- Shells fly at 380 px/s and bounce off walls up to 3 times, then
-  fizzle at the next wall. Mirror walls reflect without spending that
-  budget. Shells destroy each other on contact. A shell hits any
-  tank, including your own and your teammates', once it has left your
-  barrel.
+- Shells fly at 380 px/s and bounce off walls up to 2 times, then
+  fizzle at the next wall it meets. Mirror walls reflect without
+  spending that budget. Shells destroy each other on contact, and each
+  shell is drawn in its shooter's color with the usual ink outline, so
+  you can read whose shot is whose on any floor. Your own shells can't
+  hurt you: a shell passes through the tank that fired it (after a
+  bounce or a portal warp it comes right back through you) and never
+  damages its shooter. It still damages everyone else, teammates
+  included.
 - Firing takes about 1.15 s to reload between shots, and at most 2 of
   your own shells may be alive at once. The barrel recoils, a ring
   around the turret fills as the reload runs, and your own tank
@@ -123,10 +132,14 @@ in every game:
   it stays dull while two shells are still out). Triple shot is the
   exception that stays special: its three-shell volley still fits
   under its own cap of 3, fired together in one reload or not at all.
-- Mines arm after 1 s, explode on touch when armed or when shot at any
-  time, and chain-detonate nearby mines and barrels. The blast takes
-  two hit points from every tank in it, owner included, and shoves
-  them away. The mine's owner is credited with the knockouts.
+- Mines have a 2.5 s cooldown between lays (at most 2 live mines).
+  Any tank that drives over a mine sets it off immediately, at any
+  age — except its owner, who gets a short 0.6 s arming grace after
+  laying so driving clear does not blow up in their face. Being shot
+  also detonates a mine at any time, and blasts chain-detonate nearby
+  mines and barrels. The blast takes two hit points from every tank
+  in it, owner included, and shoves them away. The mine's owner is
+  credited with the knockouts.
 - Ranking is by round wins, then knockouts, then fewer deaths. Teams
   rank by team round wins, then team knockouts, then team deaths.
   Bonus is +2 per knockout, capped at 20.
@@ -134,8 +147,9 @@ in every game:
 ## Modes
 
 - `ffa`: every tank for itself.
-- `teams`: shared round wins per team, but shells and mines still hurt
-  teammates. A team wins the round when it is the only team standing.
+- `teams`: shared round wins per team, but shells and mines still
+  hurt teammates (a shell just never hurts its own shooter). A team
+  wins the round when it is the only team standing.
 
 ## Controls
 
@@ -144,7 +158,7 @@ in every game:
 | move | Drive twin-stick style: WASD moves in that direction at up to 270 px/s; the hull turns smoothly toward it. |
 | aim | Turret follows the mouse, turning at up to 10 rad/s. |
 | primary | Fire a shell. About 1.15 s reload between shots and at most 2 of your shells alive at once (triple shot fires 3 together under a cap of 3). Holding fire keeps shooting as the reload and the cap allow. |
-| secondary | Lay a mine at your tank. At most 2 live mines, 0.4 s between lays. |
+| secondary | Lay a mine at your tank. At most 2 live mines, 2.5 s between lays. Any enemy driving over a mine sets it off at once; you get 0.6 s of grace on your own fresh mine. |
 
 ## Scoring
 
@@ -157,8 +171,9 @@ ranking before knockouts do.
 Bots plan shots by casting the shell path with the simulation's own
 path code — walls, diagonals, pillars, mirrors, gates and portal warps
 included — considering direct shots, one-bounce reflections and (on
-hard) multi-bounce sweeps. They reject shots whose cast path first
-hits themselves or a teammate, lead moving targets by difficulty,
+hard) two-bounce sweeps. They reject shots whose cast path first
+hits a teammate (their own tank no longer blocks a cast: own shells
+pass through it), lead moving targets by difficulty,
 dodge shells whose cast path crosses them (portal jumps included),
 slip out of sight while reloading, and lay mines while on the move.
 
@@ -228,7 +243,8 @@ between, so the delay is real.
   flight and bot aim planning.
 - `shells.js`: firing with the 1.15 s reload and shell caps (triple
   shot, homing missiles), the once-only loaded event when a reload
-  finishes, shell flight, bounces, portal warps, fizzles and clashes.
+  finishes, shell flight with at most 2 bounces, portal warps,
+  fizzles, clashes, and own shells passing through their shooter.
 - `combat.js`: damage and hit points, shields and the spawn shield,
   post-hit invulnerability, knockback, mines, barrel explosions and
   chain credits, crate drops. `powerups.js`: the five pedestal items
@@ -242,8 +258,11 @@ between, so the delay is real.
   pillars, shrink zone, and the rebuilt arena props), `tanks.js`
   (treads, hulls, turrets with recoil and reload rings, drivers,
   wrecks, health pips, shield and spawn-shield bubbles, homing lock
-  warnings), `projectiles.js` (shell and missile trails, blinking
-  mines), `hud.js` (round wins, round pill with sudden-death states,
+  warnings), `projectiles.js` (shells in their shooter's color with
+  ink outlines and trails, missiles, blinking mines), `hud.js`
+  (round wins, round pill with sudden-death states, the
+  "Your own shells can't hurt you." help line for the first seconds
+  of each round,
   your health pips and the fire bar on the same 1.15 s reload as the
   barrel ring, local power-up chips, announcements), `effects.js`
   (event sounds via the props FX including the own-only reload-done
