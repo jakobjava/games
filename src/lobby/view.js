@@ -16,7 +16,7 @@ import {
   normalizeGameFilter,
 } from './game-cards.js';
 import {
-  effectiveFillTo, findGame, minimumPlayers, olympiadFilters, visibleGames,
+  buildParticipants, effectiveFillTo, findGame, minimumPlayers, olympiadFilters, visibleGames,
 } from './state.js';
 import { VERSION_MISMATCH_MESSAGE } from './version-check.js';
 
@@ -365,16 +365,41 @@ function setupPanel(model, callbacks) {
     ? olympiadSetup(panel, model, callbacks)
     : quickSetup(panel, model, callbacks);
 
-  const fillOptions = [];
-  for (let count = 0; count <= 8; count += 1) {
-    fillOptions.push({ value: count, label: String(count) });
+  // Player count and the fill button sit side by side: the count picks
+  // how many participants the game should have, and the button says how
+  // many bots that adds right now (its click applies the count). The
+  // count is a personal choice until the button applies it, so changing
+  // it never surprises anyone with a sudden roomful of bots.
+  const fillTo = Number.isInteger(lobby.bots.fillTo) ? lobby.bots.fillTo : 4;
+  const botTarget = Number.isInteger(model.botTarget) ? model.botTarget : fillTo;
+  const targetOptions = [];
+  for (let count = 1; count <= 8; count += 1) {
+    targetOptions.push({ value: count, label: String(count) });
   }
-  setupRow(settings, 'Fill with bots up to', segmented(
-    fillOptions,
-    lobby.bots.fillTo,
-    (count) => callbacks.onBotFillTo(count),
+  const prospective = { ...lobby, bots: { ...lobby.bots, fillTo: botTarget, removed: [] } };
+  const botsToAdd = buildParticipants(prospective, model.humans || [], model.games)
+    .filter((participant) => participant.isBot).length;
+  const botFillControls = element('div', 'bot-fill-controls');
+  botFillControls.appendChild(segmented(
+    targetOptions,
+    botTarget,
+    (count) => {
+      if (callbacks.onBotTarget) callbacks.onBotTarget(count);
+      else callbacks.onBotFillTo(count);
+    },
     !isHost,
   ));
+  const fillButton = button(
+    `Fill with bots (${botsToAdd})`,
+    'btn bot-fill-btn',
+    () => callbacks.onBotFillTo(botTarget),
+    !isHost || botsToAdd === 0,
+  );
+  fillButton.title = botsToAdd === 0
+    ? 'No bots to add for this player count'
+    : `Add ${botsToAdd} bot${botsToAdd === 1 ? '' : 's'}`;
+  botFillControls.appendChild(fillButton);
+  setupRow(settings, 'Players', botFillControls);
   setupRow(settings, 'Bot difficulty', segmented(
     ['easy', 'normal', 'hard'].map((level) => ({
       value: level,

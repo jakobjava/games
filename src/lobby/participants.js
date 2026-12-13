@@ -1,6 +1,7 @@
 import { botNames } from '../bots/names.js';
-import { freeSlots, syncAssignments } from './assignments.js';
-import { botCountFor, getActiveTeamCount } from './catalog.js';
+import { normalizeLook, botLookFor } from '../gfx/avatar-look.js';
+import { syncAssignments } from './assignments.js';
+import { botFillSlots, botSlotsFor, getActiveTeamCount } from './catalog.js';
 import {
   countTeams,
   smallestTeamIndex,
@@ -26,27 +27,33 @@ export function buildParticipants(state, humans, games) {
     team: synced.assignments[human.id].team,
     isBot: false,
     difficulty: null,
+    look: normalizeLook(synced.assignments[human.id].look),
   }));
-  const count = botCountFor(synced, humanList.length, games);
+  const slots = botSlotsFor(synced, games);
+  const count = slots.length;
   if (count > 0) {
     const teamCount = getActiveTeamCount(synced);
     const counts = teamCount ? countTeams(synced.assignments, teamCount) : null;
-    const names = botNames(count, participants.map((participant) => participant.name));
-    const slots = freeSlots(synced.assignments).slice(0, count);
-    slots.forEach((slot, index) => {
+    // Names key to a slot's place in the full fill (before removals), so
+    // removing one bot never renames or redresses the others.
+    const fillSlots = botFillSlots(synced, games);
+    const names = botNames(fillSlots.length, participants.map((participant) => participant.name));
+    slots.forEach((slot) => {
       let team = null;
       if (teamCount && counts) {
         const best = smallestTeamIndex(counts);
         team = teamIdForIndex(best);
         counts[best] += 1;
       }
+      const name = names[fillSlots.indexOf(slot)] || names[0] || 'Bot';
       participants.push({
         id: `bot-${slot}`,
-        name: names[index],
+        name,
         slot,
         team,
         isBot: true,
         difficulty: synced.bots.difficulty,
+        look: botLookFor(slot, name),
       });
     });
   }

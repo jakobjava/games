@@ -185,9 +185,12 @@ export function drawStandings(r, session) {
       maxWidth: panelWidth - 160,
     });
   }
-  r.text('Press Space or click to continue', centreX, panelY + panelHeight - 54, {
-    size: 23, align: 'center', baseline: 'top', color: palette.textMuted,
-  });
+  r.text(
+    session.continueReady ? 'Waiting for the host to continue.' : 'Press Space or click to continue',
+    centreX, panelY + panelHeight - 54, {
+      size: 23, align: 'center', baseline: 'top', color: palette.textMuted,
+    },
+  );
   drawProgress(r, session, panelX + 44, panelY + panelHeight - 18, panelWidth - 88);
 }
 
@@ -291,9 +294,14 @@ export function drawFinal(r, session) {
       color: palette.text, alpha,
     });
   });
-  r.text('Press Space or click to return to the lobby', centreX, tableY + rows.length * rowHeight + 44, {
-    size: 24, align: 'center', baseline: 'top', color: palette.textMuted,
-  });
+  r.text(
+    session.continueReady
+      ? 'Waiting for the host to continue.'
+      : 'Press Space or click to return to the lobby',
+    centreX, tableY + rows.length * rowHeight + 44, {
+      size: 24, align: 'center', baseline: 'top', color: palette.textMuted,
+    },
+  );
 }
 
 /**
@@ -344,6 +352,11 @@ export function drawShowdown(r, session) {
   if (session.gameTitle) {
     r.text(`Next game: ${session.gameTitle}`, centreX, panelY + 440, {
       size: 28, align: 'center', baseline: 'top', color: palette.textMuted, maxWidth: panelWidth - 160,
+    });
+  }
+  if (session.continueReady) {
+    r.text('Waiting for the host to continue.', centreX, panelY + panelHeight - 70, {
+      size: 23, align: 'center', baseline: 'top', color: palette.textMuted,
     });
   }
   drawProgress(r, session, panelX + 64, panelY + panelHeight - 26, panelWidth - 128);

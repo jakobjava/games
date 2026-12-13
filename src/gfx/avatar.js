@@ -1,4 +1,8 @@
 import { palette, SLOT_SYMBOLS, shade, tint, mix, colorFor } from './palette.js';
+import { normalizeLook } from './avatar-look.js';
+import {
+  drawAccessory, drawHat, drawSymbolShape, hatTopY,
+} from './avatar-clothes.js';
 
 const EYE_Y = -60;
 const MOUTH_Y = -41;
@@ -19,108 +23,6 @@ function buildBodyPath(ctx) {
   ctx.bezierCurveTo(33, -20, 30, -11, 24, -11);
   ctx.bezierCurveTo(12, -8, -12, -8, -24, -11);
   ctx.closePath();
-}
-
-/**
- * Draw a belly symbol centered on a point.
- * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
- * @param {string} symbol - The symbol name.
- * @param {string} color - The symbol color.
- * @param {number} cx - The centre x.
- * @param {number} cy - The centre y.
- * @param {number} width - The stroke width for the ring symbol.
- * @returns {void}
- */
-function drawSymbolShape(ctx, symbol, color, cx, cy, width) {
-  switch (symbol) {
-    case 'triangle':
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - 10);
-      ctx.lineTo(cx + 9, cy + 8);
-      ctx.lineTo(cx - 9, cy + 8);
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-      break;
-    case 'square':
-      ctx.fillStyle = color;
-      ctx.fillRect(cx - 8.5, cy - 8.5, 17, 17);
-      break;
-    case 'diamond':
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - 11);
-      ctx.lineTo(cx + 8, cy);
-      ctx.lineTo(cx, cy + 11);
-      ctx.lineTo(cx - 8, cy);
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-      break;
-    case 'star':
-      ctx.beginPath();
-      for (let index = 0; index < 10; index += 1) {
-        const angle = -Math.PI / 2 + (index * Math.PI) / 5;
-        const radius = index % 2 === 0 ? 11 : 4.6;
-        const pointX = cx + Math.cos(angle) * radius;
-        const pointY = cy + Math.sin(angle) * radius;
-        if (index === 0) {
-          ctx.moveTo(pointX, pointY);
-        } else {
-          ctx.lineTo(pointX, pointY);
-        }
-      }
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-      break;
-    case 'cross':
-      ctx.beginPath();
-      ctx.moveTo(cx - 3.5, cy - 9.5);
-      ctx.lineTo(cx + 3.5, cy - 9.5);
-      ctx.lineTo(cx + 3.5, cy - 3.5);
-      ctx.lineTo(cx + 9.5, cy - 3.5);
-      ctx.lineTo(cx + 9.5, cy + 3.5);
-      ctx.lineTo(cx + 3.5, cy + 3.5);
-      ctx.lineTo(cx + 3.5, cy + 9.5);
-      ctx.lineTo(cx - 3.5, cy + 9.5);
-      ctx.lineTo(cx - 3.5, cy + 3.5);
-      ctx.lineTo(cx - 9.5, cy + 3.5);
-      ctx.lineTo(cx - 9.5, cy - 3.5);
-      ctx.lineTo(cx - 3.5, cy - 3.5);
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-      break;
-    case 'hexagon':
-      ctx.beginPath();
-      for (let index = 0; index < 6; index += 1) {
-        const angle = -Math.PI / 2 + (index * Math.PI) / 3;
-        const pointX = cx + Math.cos(angle) * 10;
-        const pointY = cy + Math.sin(angle) * 10;
-        if (index === 0) {
-          ctx.moveTo(pointX, pointY);
-        } else {
-          ctx.lineTo(pointX, pointY);
-        }
-      }
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-      break;
-    case 'ring':
-      ctx.beginPath();
-      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.stroke();
-      break;
-    default:
-      ctx.beginPath();
-      ctx.arc(cx, cy, 9, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
-      break;
-  }
 }
 
 /**
@@ -187,6 +89,32 @@ function drawSpiral(ctx, cx, cy, rotation, width) {
 }
 
 /**
+ * Draw a four-point sparkle pupil for the starry face.
+ * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
+ * @param {number} cx - The pupil centre x.
+ * @param {number} cy - The pupil centre y.
+ * @param {number} radius - The sparkle radius.
+ * @returns {void}
+ */
+function drawSparklePupil(ctx, cx, cy, radius) {
+  ctx.beginPath();
+  for (let index = 0; index < 8; index += 1) {
+    const angle = (index * Math.PI) / 4;
+    const pointRadius = index % 2 === 0 ? radius : radius * 0.32;
+    const pointX = cx + Math.cos(angle) * pointRadius;
+    const pointY = cy + Math.sin(angle) * pointRadius;
+    if (index === 0) {
+      ctx.moveTo(pointX, pointY);
+    } else {
+      ctx.lineTo(pointX, pointY);
+    }
+  }
+  ctx.closePath();
+  ctx.fillStyle = palette.ink;
+  ctx.fill();
+}
+
+/**
  * Draw one open eye with a pupil, or a spiral for the dizzy expression.
  * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
  * @param {number} cx - The eye centre x.
@@ -196,11 +124,14 @@ function drawSpiral(ctx, cx, cy, rotation, width) {
  * @param {number} spiralWidth - The spiral stroke width.
  * @param {string} expression - The facial expression.
  * @param {number} time - The animation time in seconds.
+ * @param {string} [face='round'] - The chosen face variant.
  * @returns {void}
  */
-function drawOpenEye(ctx, cx, pupilX, pupilY, eyeWidth, spiralWidth, expression, time) {
+function drawOpenEye(ctx, cx, pupilX, pupilY, eyeWidth, spiralWidth, expression, time, face = 'round') {
+  const radiusX = face === 'dots' ? 6 : face === 'sleepy' ? 8 : 8;
+  const radiusY = face === 'dots' ? 8 : face === 'sleepy' ? 5.5 : 10;
   ctx.beginPath();
-  ctx.ellipse(cx, EYE_Y, 8, 10, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, EYE_Y, radiusX, radiusY, 0, 0, Math.PI * 2);
   ctx.fillStyle = palette.text;
   ctx.fill();
   ctx.strokeStyle = palette.ink;
@@ -208,11 +139,24 @@ function drawOpenEye(ctx, cx, pupilX, pupilY, eyeWidth, spiralWidth, expression,
   ctx.stroke();
   if (expression === 'dizzy') {
     drawSpiral(ctx, cx, EYE_Y, time * 4 + cx, spiralWidth);
+  } else if (face === 'starry') {
+    drawSparklePupil(ctx, cx + pupilX, EYE_Y + pupilY, 6);
   } else {
     ctx.beginPath();
-    ctx.arc(cx + pupilX, EYE_Y + pupilY, 4, 0, Math.PI * 2);
+    const pupilRadius = face === 'dots' ? 3.2 : 4;
+    ctx.arc(cx + pupilX, EYE_Y + pupilY, pupilRadius, 0, Math.PI * 2);
     ctx.fillStyle = palette.ink;
     ctx.fill();
+  }
+  if (face === 'sleepy') {
+    // A heavy lid line over the top half sells the sleepy variant.
+    ctx.beginPath();
+    ctx.moveTo(cx - radiusX, EYE_Y - 1);
+    ctx.quadraticCurveTo(cx, EYE_Y - radiusY - 1, cx + radiusX, EYE_Y - 1);
+    ctx.strokeStyle = palette.ink;
+    ctx.lineWidth = eyeWidth;
+    ctx.lineCap = 'round';
+    ctx.stroke();
   }
 }
 
@@ -302,16 +246,17 @@ function transformScaleOf(ctx) {
  * @param {number} widthFactor - The squash width factor.
  * @param {number} heightFactor - The squash height factor.
  * @param {number} tilt - The rotation in radians.
+ * @param {number} [topY=-96] - The highest hat point in local units.
  * @returns {{minX: number, minY: number, width: number, height: number}} The bounds.
  */
-function avatarLayerBounds(scaleValue, widthFactor, heightFactor, tilt) {
+function avatarLayerBounds(scaleValue, widthFactor, heightFactor, tilt, topY = -96) {
   const cos = Math.cos(tilt);
   const sin = Math.sin(tilt);
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  const corners = [[-42, -96], [42, -96], [-42, 8], [42, 8]];
+  const corners = [[-44, topY], [44, topY], [-44, 8], [44, 8]];
   for (const [cornerX, cornerY] of corners) {
     const localX = cornerX * scaleValue * widthFactor;
     const localY = cornerY * scaleValue * heightFactor;
@@ -338,7 +283,7 @@ function drawAvatarArt(ctx, x, y, pose) {
   const {
     player, bodyColor, highlightColor, bodyWidth, smallWidth, faceWidth, browWidth, spiralWidth,
     widthFactor, heightFactor, scaleValue, tilt, expression, time, isBlinking,
-    pupilX, pupilY,
+    pupilX, pupilY, look,
   } = pose;
 
   ctx.save();
@@ -431,9 +376,20 @@ function drawAvatarArt(ctx, x, y, pose) {
     ctx.lineWidth = faceWidth;
     ctx.lineCap = 'round';
     ctx.stroke();
+  } else if (look && look.face === 'wink' && expression !== 'dizzy') {
+    // The wink variant closes the left eye with a smiling curve.
+    ctx.beginPath();
+    ctx.moveTo(-18, EYE_Y);
+    ctx.quadraticCurveTo(-11, EYE_Y - 5, -4, EYE_Y);
+    ctx.strokeStyle = palette.ink;
+    ctx.lineWidth = faceWidth;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    drawOpenEye(ctx, 11, pupilX, pupilY, smallWidth, spiralWidth, expression, time, look.face);
   } else {
-    drawOpenEye(ctx, -11, pupilX, pupilY, smallWidth, spiralWidth, expression, time);
-    drawOpenEye(ctx, 11, pupilX, pupilY, smallWidth, spiralWidth, expression, time);
+    const face = look ? look.face : 'round';
+    drawOpenEye(ctx, -11, pupilX, pupilY, smallWidth, spiralWidth, expression, time, face);
+    drawOpenEye(ctx, 11, pupilX, pupilY, smallWidth, spiralWidth, expression, time, face);
   }
 
   if (expression === 'determined') {
@@ -498,6 +454,13 @@ function drawAvatarArt(ctx, x, y, pose) {
     ctx.stroke();
   }
 
+  // The chosen outfit goes over the finished face: one accessory, then
+  // the hat over the crown.
+  if (look) {
+    drawAccessory(ctx, look.accessory, smallWidth);
+    drawHat(ctx, look.hat, smallWidth);
+  }
+
   ctx.restore();
 }
 
@@ -509,7 +472,7 @@ function drawAvatarArt(ctx, x, y, pose) {
  * @param {CanvasRenderingContext2D} ctx - The 2D context to draw with.
  * @param {number} x - The ground contact x, between the feet.
  * @param {number} y - The ground contact y.
- * @param {object} opts - Player, mode, facing, expression, scale, squash, tilt, alpha, time, blink and highlight ('accent' for an outer accent outline) options.
+ * @param {object} opts - Player, mode, facing, expression, scale, squash, tilt, alpha, time, blink, look (a hat/face/accessory outfit, defaulting to player.look) and highlight ('accent' for an outer accent outline) options.
  * @returns {void}
  */
 export function avatar(ctx, x, y, opts = {}) {
@@ -547,10 +510,12 @@ export function avatar(ctx, x, y, opts = {}) {
 
   const highlightColor = opts.highlight === 'accent' ? palette.accent : null;
 
+  const look = normalizeLook(opts.look ?? player.look);
+
   const pose = {
     player, bodyColor, highlightColor, bodyWidth, smallWidth, faceWidth, browWidth, spiralWidth,
     widthFactor, heightFactor, scaleValue, tilt, expression, time, isBlinking,
-    pupilX, pupilY,
+    pupilX, pupilY, look,
   };
 
   if (alphaValue <= 0) {
@@ -564,7 +529,7 @@ export function avatar(ctx, x, y, opts = {}) {
     return;
   }
 
-  const bounds = avatarLayerBounds(scaleValue, widthFactor, heightFactor, tilt);
+  const bounds = avatarLayerBounds(scaleValue, widthFactor, heightFactor, tilt, hatTopY(look.hat));
   const resolution = transformScaleOf(ctx);
   const layerWidth = Math.max(1, Math.ceil(bounds.width * resolution));
   const layerHeight = Math.max(1, Math.ceil(bounds.height * resolution));

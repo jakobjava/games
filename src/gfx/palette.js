@@ -19,7 +19,7 @@ export const palette = {
   p0: '#ff5a5f',
   p1: '#4f7cff',
   p2: '#ffd23f',
-  p3: '#3ddc84',
+  p3: '#0e7a3d',
   p4: '#ff9f1c',
   p5: '#a66cff',
   p6: '#2ec4d6',
@@ -27,7 +27,7 @@ export const palette = {
   team0: '#ff5a5f',
   team1: '#4f7cff',
   team2: '#ffd23f',
-  team3: '#3ddc84',
+  team3: '#0e7a3d',
   // Prop families (see docs/props.md). Deeper and less saturated than the
   // player colors so a prop is never mistaken for a player; every prop also
   // carries a pattern (chevrons, swirl, stripes) so it reads without color.

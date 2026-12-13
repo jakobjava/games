@@ -6,6 +6,7 @@ import {
   getActiveTeamCount,
   visibleGames,
 } from './catalog.js';
+import { applyLookPatch, isValidLookPatch, normalizeLook } from '../gfx/avatar-look.js';
 import { normalizeOlympiadFilters, olympiadFilters } from './olympiad-setup.js';
 import { buildParticipants } from './participants.js';
 import { isValidTeam } from './teams.js';
@@ -20,6 +21,9 @@ export {
   maximumPlayers,
   effectiveFillTo,
   botCountFor,
+  botFillSlots,
+  botSlotsFor,
+  removedBotSlots,
 } from './catalog.js';
 export { teamIdForIndex, teamIndex, countTeams, smallestTeamId } from './teams.js';
 export {
@@ -65,7 +69,7 @@ export function createLobbyState(games = []) {
       showdown: true,
       teamCount: 2,
     },
-    bots: { fillTo: 4, difficulty: 'normal' },
+    bots: { fillTo: 4, difficulty: 'normal', removed: [] },
     assignments: {},
     ready: {},
   };
@@ -116,10 +120,20 @@ export function restoreLobbyState(saved, games = []) {
   }
   if (saved.bots && typeof saved.bots === 'object') {
     restored.bots = { ...fresh.bots, ...saved.bots };
+    restored.bots.removed = Array.isArray(saved.bots.removed)
+      ? [...new Set(saved.bots.removed.filter(
+        (slot) => Number.isInteger(slot) && slot >= 0 && slot <= 7,
+      ))]
+      : [];
   }
   if (saved.assignments && typeof saved.assignments === 'object'
     && !Array.isArray(saved.assignments)) {
     restored.assignments = cloneValue(saved.assignments);
+    for (const assignment of Object.values(restored.assignments)) {
+      if (assignment && typeof assignment === 'object') {
+        assignment.look = normalizeLook(assignment.look);
+      }
+    }
   }
   if (saved.ready && typeof saved.ready === 'object' && !Array.isArray(saved.ready)) {
     restored.ready = cloneValue(saved.ready);
@@ -164,6 +178,11 @@ export function validateLobbyRequest(state, request, actorId, isHost) {
     if (typeof request.ready !== 'boolean') return fail('Ready needs to be on or off.');
     return { ok: true };
   }
+  if (request.type === 'look') {
+    if (actorId !== playerId) return fail('You can only change your own look.');
+    if (!isValidLookPatch(request.look)) return fail('That outfit is not available.');
+    return { ok: true };
+  }
   return fail('That request was not understood.');
 }
 
@@ -182,6 +201,9 @@ export function applyLobbyRequest(state, request, actorId, isHost) {
   if (request.type === 'slot') assignment.slot = request.slot;
   if (request.type === 'team') assignment.team = request.team;
   if (request.type === 'ready') next.ready[request.playerId] = request.ready;
+  if (request.type === 'look') {
+    assignment.look = applyLookPatch(assignment.look, request.look);
+  }
   return next;
 }
 
@@ -283,6 +305,23 @@ export function setBotFillTo(state, fillTo) {
   const next = cloneLobby(state);
   if (!Number.isFinite(fillTo)) return next;
   next.bots.fillTo = Math.min(8, Math.max(0, Math.trunc(fillTo)));
+  // A fresh fill starts from every free slot again.
+  next.bots.removed = [];
+  return next;
+}
+
+/**
+ * Remove one bot (by its slot) from the fill, leaving the others alone.
+ * @param {object} state - The lobby state.
+ * @param {number} slot - The slot of the bot to remove, 0 to 7.
+ * @returns {object} A new state.
+ */
+export function removeBot(state, slot) {
+  const next = cloneLobby(state);
+  if (!Number.isInteger(slot) || slot < 0 || slot > 7) return next;
+  if (!next.bots || typeof next.bots !== 'object') next.bots = { fillTo: 4, difficulty: 'normal' };
+  const removed = Array.isArray(next.bots.removed) ? next.bots.removed : [];
+  if (!removed.includes(slot)) next.bots.removed = [...removed, slot];
   return next;
 }
 

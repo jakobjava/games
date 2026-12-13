@@ -347,7 +347,7 @@ export default {
       if (index >= 0) castVote(session, index);
     };
     session.onKey = (event) => {
-      if (session.destroyed || session.done || !event) return;
+      if (session.destroyed || session.done || !event || event.repeat) return;
       const match = /^Digit([1-9])$/.exec(event.code || '');
       if (match) castVote(session, Number(match[1]) - 1);
     };

@@ -55,7 +55,8 @@ test('settings sit in their own block that can scroll instead of pushing the foo
   assert.match(cssBlock('.setup-settings-scroll'), /min-height:\s*0/);
   // Quick play puts the settings in a block below the game list.
   assert.match(view, /const settings = element\('div', 'setup-settings'\)/);
-  assert.match(view, /setupRow\(settings, 'Fill with bots up to'/);
+  assert.match(view, /setupRow\(settings, 'Players', botFillControls\)/);
+  assert.match(view, /Fill with bots \(\$\{botsToAdd\}\)/);
 });
 
 test('the Start button and ready toggle live in the footer outside the scrolling panels', () => {

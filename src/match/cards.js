@@ -166,7 +166,7 @@ export function drawIntro(r, opts = {}) {
     });
   }
 
-  r.text('Press Space or click to start', centreX, panelY + panelHeight + 18, {
+  r.text(opts.hintText || 'Press Space or click to start', centreX, panelY + panelHeight + 18, {
     size: 24,
     align: 'center',
     baseline: 'top',
@@ -410,7 +410,7 @@ export function drawResults(r, opts = {}) {
     }
   }
 
-  r.text('Press Space or click to continue', centreX, panelY + panelHeight - promptHeight + 2, {
+  r.text(opts.hintText || 'Press Space or click to continue', centreX, panelY + panelHeight - promptHeight + 2, {
     size: 24,
     align: 'center',
     baseline: 'top',

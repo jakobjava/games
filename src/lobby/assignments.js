@@ -1,3 +1,4 @@
+import { normalizeLook } from '../gfx/avatar-look.js';
 import { getActiveMode, getActiveTeamCount } from './catalog.js';
 import {
   isValidTeam,
@@ -90,6 +91,7 @@ export function syncAssignments(state, playerIds) {
       assignment = {
         slot: slot === null ? usedSlots.size : slot,
         team: mode === 'teams' ? smallestTeamId(next.assignments, teamCount, playerId) : null,
+        look: normalizeLook(assignment && assignment.look),
       };
     }
     if (mode === 'teams') {
@@ -102,6 +104,7 @@ export function syncAssignments(state, playerIds) {
     } else {
       assignment = { ...assignment, team: null };
     }
+    assignment = { ...assignment, look: normalizeLook(assignment.look) };
     next.assignments[playerId] = assignment;
     usedSlots.add(assignment.slot);
     if (typeof next.ready[playerId] !== 'boolean') next.ready[playerId] = false;
@@ -124,6 +127,7 @@ export function assignPlayer(state, playerId) {
   next.assignments[playerId] = {
     slot,
     team: teamCount ? smallestTeamId(next.assignments, teamCount) : null,
+    look: normalizeLook(null),
   };
   next.ready[playerId] = false;
   return next;

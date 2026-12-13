@@ -112,7 +112,7 @@ test('default lobby state picks the first game with its default settings', () =>
   assert.equal(lobby.quick.gameId, 'brawl');
   assert.equal(lobby.quick.mode, 'ffa');
   assert.deepEqual(lobby.quick.settings, { arena: 'random' });
-  assert.deepEqual(lobby.bots, { fillTo: 4, difficulty: 'normal' });
+  assert.deepEqual(lobby.bots, { fillTo: 4, difficulty: 'normal', removed: [] });
   assert.deepEqual(lobby.olympiad, {
     type: 'solo',
     gameChoice: 'random',
@@ -434,7 +434,15 @@ test('match params builder assembles participants, teams, seed and settings', ()
   assert.deepEqual(params.teams.map((team) => team.members.length), [2, 2]);
   assert.deepEqual(
     params.participants.find((entry) => entry.id === 'p1'),
-    { id: 'p1', name: 'Name p1', slot: 0, team: 't0', isBot: false, difficulty: null },
+    {
+      id: 'p1',
+      name: 'Name p1',
+      slot: 0,
+      team: 't0',
+      isBot: false,
+      difficulty: null,
+      look: { hat: 'none', face: 'round', accessory: 'none' },
+    },
   );
 
   const ffa = buildQuickPlayParams(
@@ -452,7 +460,7 @@ test('restoreLobbyState brings a saved solo setup back over the defaults', () =>
   assert.equal(restored.quick.gameId, 'brawl');
   assert.equal(restored.quick.mode, 'teams');
   assert.deepEqual(restored.quick.settings, { arena: 'pit' });
-  assert.deepEqual(restored.bots, { fillTo: 6, difficulty: 'hard' });
+  assert.deepEqual(restored.bots, { fillTo: 6, difficulty: 'hard', removed: [] });
   assert.equal(restored.assignments.p1.slot, 0);
   restored.assignments.p1.slot = 5;
   assert.equal(saved.assignments.p1.slot, 0);
@@ -464,7 +472,7 @@ test('restoreLobbyState brings a saved solo setup back over the defaults', () =>
   assert.deepEqual(restoreLobbyState(null, GAMES), createLobbyState(GAMES));
   assert.deepEqual(restoreLobbyState('junk', GAMES), createLobbyState(GAMES));
   const partial = restoreLobbyState({ bots: { fillTo: 2 }, quick: { gameId: 'missing' } }, GAMES);
-  assert.deepEqual(partial.bots, { fillTo: 2, difficulty: 'normal' });
+  assert.deepEqual(partial.bots, { fillTo: 2, difficulty: 'normal', removed: [] });
   assert.equal(partial.quick.gameId, 'brawl');
 });
 

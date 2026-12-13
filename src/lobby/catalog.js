@@ -114,6 +114,51 @@ export function effectiveFillTo(state, games) {
 }
 
 /**
+ * The slots a fresh fill would give the bots, before individual removals:
+ * the first free slots up to the fill target. Bot names and outfits are
+ * keyed to a slot's place in this list, so removing one bot never renames
+ * or redresses the others.
+ * @param {object} state - The lobby state (assignments synced to humans).
+ * @param {Array<object>} games - Registry entries.
+ * @returns {Array<number>} The bot slots, ascending.
+ */
+export function botFillSlots(state, games) {
+  const assignments = (state && state.assignments) || {};
+  const humans = Object.keys(assignments).length;
+  const wanted = clampInt(effectiveFillTo(state, games) - humans, 0, 8 - humans, 0);
+  const used = new Set(Object.values(assignments).map((entry) => entry && entry.slot));
+  const free = [];
+  for (let slot = 0; slot < 8; slot += 1) {
+    if (!used.has(slot)) free.push(slot);
+  }
+  return free.slice(0, wanted);
+}
+
+/**
+ * The slots the host removed individually from the fill.
+ * @param {object} state - The lobby state.
+ * @returns {Set<number>} The removed bot slots.
+ */
+export function removedBotSlots(state) {
+  return new Set(
+    (state && state.bots && Array.isArray(state.bots.removed) ? state.bots.removed : [])
+      .filter((slot) => Number.isInteger(slot) && slot >= 0 && slot <= 7),
+  );
+}
+
+/**
+ * The bot slots after individual removals: the fill slots minus the
+ * slots the host removed.
+ * @param {object} state - The lobby state (assignments synced to humans).
+ * @param {Array<object>} games - Registry entries.
+ * @returns {Array<number>} The bot slots, ascending.
+ */
+export function botSlotsFor(state, games) {
+  const removed = removedBotSlots(state);
+  return botFillSlots(state, games).filter((slot) => !removed.has(slot));
+}
+
+/**
  * Count how many bots the fill rules add for a group of humans.
  * @param {object} state - The lobby state.
  * @param {number} humanCount - How many humans are present.
@@ -122,5 +167,13 @@ export function effectiveFillTo(state, games) {
  */
 export function botCountFor(state, humanCount, games) {
   const humans = clampInt(humanCount, 0, 8, 0);
-  return clampInt(effectiveFillTo(state, games) - humans, 0, 8 - humans, 0);
+  const assignments = (state && state.assignments) || {};
+  if (Object.keys(assignments).length === humans) {
+    return botSlotsFor(state, games).length;
+  }
+  const wanted = clampInt(effectiveFillTo(state, games) - humans, 0, 8 - humans, 0);
+  const removed = state && state.bots && Array.isArray(state.bots.removed)
+    ? state.bots.removed.length
+    : 0;
+  return Math.max(0, wanted - removed);
 }

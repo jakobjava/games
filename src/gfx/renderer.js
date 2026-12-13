@@ -1,4 +1,5 @@
 import { palette, shade, tint, mix, alpha } from './palette.js';
+import { normalizeLook } from './avatar-look.js';
 import { createShapes } from './shapes.js';
 import { createText } from './text.js';
 import { avatar as drawAvatar } from './avatar.js';
@@ -29,6 +30,11 @@ export function createRenderer(canvas) {
   const view = typeof window !== 'undefined' ? window : globalThis;
   const particles = createParticles();
   const camera = createCamera();
+  // Looks by slot, registered by the match scene from its participants.
+  // Some games hand the avatar only {slot, team}; the slot is unique per
+  // participant, so the full outfit (hat, face, accessory) is filled in
+  // here without every game having to pass it through.
+  const lookBySlot = new Map();
   let afterEffectsQueue = [];
   let currentMedia = null;
   let logicalScale = 1;
@@ -291,7 +297,22 @@ export function createRenderer(canvas) {
     begin,
     end,
     destroy,
-    avatar: (x, y, opts) => drawAvatar(ctx, x, y, opts),
+    avatar: (x, y, opts) => {
+      const player = opts && opts.player;
+      if (opts && player && typeof player.slot === 'number'
+        && !opts.look && !player.look && lookBySlot.has(player.slot)) {
+        return drawAvatar(ctx, x, y, { ...opts, look: lookBySlot.get(player.slot) });
+      }
+      return drawAvatar(ctx, x, y, opts);
+    },
+    setPlayerLooks: (players) => {
+      lookBySlot.clear();
+      for (const player of players || []) {
+        if (player && typeof player.slot === 'number') {
+          lookBySlot.set(player.slot, normalizeLook(player.look));
+        }
+      }
+    },
     shape: createShapes(ctx),
     text: createText(ctx),
     particles,

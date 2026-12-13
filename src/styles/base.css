@@ -33,7 +33,7 @@
   --p0: #FF5A5F;
   --p1: #4F7CFF;
   --p2: #FFD23F;
-  --p3: #3DDC84;
+  --p3: #0E7A3D;
   --p4: #FF9F1C;
   --p5: #A66CFF;
   --p6: #2EC4D6;
@@ -41,7 +41,7 @@
   --team0: #FF5A5F;
   --team1: #4F7CFF;
   --team2: #FFD23F;
-  --team3: #3DDC84;
+  --team3: #0E7A3D;
   --props-movement: #178A8C;
   --props-travel: #7A4FD3;
   --props-danger: #D84C2A;
@@ -474,6 +474,84 @@ button.team-badge:hover {
 .swatch:disabled {
   opacity: 0.25;
   cursor: default;
+}
+
+/* Outfit picker under the colour swatches: a live preview beside the
+   label, then one wrapping row of chips per outfit part. */
+.look-panel {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-sizing: border-box;
+}
+
+.look-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.look-preview {
+  width: 76px;
+  height: 76px;
+  flex: none;
+}
+
+.look-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.look-row-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.look-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.look-chip {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.look-chip-selected {
+  background: var(--text);
+  color: var(--ink);
+}
+
+.bot-fill-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bot-fill-btn {
+  font-size: 13px;
+  padding: 8px 14px;
+  flex: none;
+}
+
+.bot-remove-btn {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 9px;
+  border-radius: 999px;
+  flex: none;
 }
 
 .ready-btn {

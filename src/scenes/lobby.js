@@ -8,6 +8,7 @@ import {
   createLobbyState,
   getActiveTeamCount,
   movePickedGame,
+  removeBot,
   removePickedGame,
   restoreLobbyState,
   setBotDifficulty,
@@ -30,6 +31,9 @@ import { normalizeGameFilter } from '../lobby/game-cards.js';
 import {
   buildClientMatchParams, buildClientSceneParams, createSharedSceneWatcher,
 } from '../lobby/watcher.js';
+import {
+  loadStoredLook, looksEqual, normalizeLook, saveStoredLook,
+} from '../gfx/avatar-look.js';
 import { hasVersionMismatch } from '../lobby/version-check.js';
 import { VERSION } from '../version.js';
 
@@ -110,6 +114,11 @@ export default {
     // than in the shared lobby state so every player can browse the
     // list without repainting everyone else's screen.
     let gameFilter = 'all';
+    // The player count picked beside the Fill button (personal until the
+    // host applies it), and this visit's saved outfit, applied once.
+    let botTarget = null;
+    const storedLook = loadStoredLook();
+    let storedLookApplied = false;
 
     /**
      * List the humans currently present.
@@ -179,7 +188,18 @@ export default {
         startReason: versionMismatch ? null : reason,
         versionMismatch,
         notice,
+        botTarget: botTarget === null ? effective.bots.fillTo : botTarget,
       }, callbacks);
+      // Apply the outfit saved on this machine once per lobby visit, so
+      // a returning player starts dressed as they left (the host echoes
+      // it into the shared lobby for everyone else).
+      if (!storedLookApplied && storedLook) {
+        storedLookApplied = true;
+        const mine = effective.assignments[myId];
+        if (mine && !looksEqual(mine.look, storedLook)) {
+          requestChange({ type: 'look', playerId: myId, look: storedLook });
+        }
+      }
     }
 
     // Following the host through an online Olympiad: the shared scene
@@ -342,13 +362,13 @@ export default {
         return;
       }
       const latest = shared ? shared.get() : null;
-      if (!latest || latest.scene !== 'match' || !latest.match
-        || latest.match.startAt !== matchData.startAt) {
+      if (!latest || latest.scene !== 'match' || !latest.match) {
         followingKey = null;
         return;
       }
+      // The host may have moved the start time while the game loaded.
       followingKey = sharedSceneKey(latest);
-      app.goto('match', buildClientMatchParams(matchData, game, {
+      app.goto('match', buildClientMatchParams(latest.match, game, {
         room,
         myId,
         name: lobbyReturnForClient().name,
@@ -488,6 +508,36 @@ export default {
        */
       onBotFillTo(count) {
         hostSetup((state) => setBotFillTo(state, count));
+      },
+      /**
+       * Pick the player count beside the Fill button (personal, applied
+       * only when the host clicks "Fill with bots (N)").
+       * @param {number} count - The chosen participant count.
+       * @returns {void}
+       */
+      onBotTarget(count) {
+        botTarget = count;
+        render();
+      },
+      /**
+       * Remove one bot by slot (host only).
+       * @param {number} slot - The bot's slot.
+       * @returns {void}
+       */
+      onRemoveBot(slot) {
+        hostSetup((state) => removeBot(state, slot));
+      },
+      /**
+       * Change part of this player's outfit: saved locally at once, then
+       * asked for through the usual lobby request path.
+       * @param {object} patch - The outfit fields to change.
+       * @returns {void}
+       */
+      onPickLook(patch) {
+        const effective = effectiveLobby();
+        const mine = effective.assignments[myId];
+        if (mine) saveStoredLook(normalizeLook({ ...mine.look, ...patch }));
+        requestChange({ type: 'look', playerId: myId, look: patch });
       },
       /**
        * Set the bot difficulty (host only).

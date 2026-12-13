@@ -335,6 +335,57 @@ export function sendContinueMessage(session) {
 }
 
 /**
+ * Send a one-way match message from the host to every client (the
+ * finale-skip and results-done broadcasts). The host never receives
+ * its own message, which is fine: it acts locally at the same moment.
+ * @param {object} session - The match session (host side).
+ * @param {string} type - The message type.
+ * @param {object} [data] - The message payload.
+ * @returns {boolean} True when a message was sent.
+ */
+export function sendMatchMessage(session, type, data = null) {
+  const setup = session && session.netSetup;
+  const room = setup && setup.room;
+  if (!setup || !setup.isHost || !room || typeof type !== 'string') return false;
+  if (typeof room.send === 'function') {
+    room.send(type, data);
+    return true;
+  }
+  if (typeof room.broadcast === 'function') {
+    room.broadcast(type, data);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Skip the shared intro (or countdown) online, host only: move the
+ * shared start time so every machine enters the countdown (or play)
+ * together, exactly as if the match had been started now. Clients
+ * following the shared state pick the new start time up in
+ * attachNetListeners. Returns false when there is nothing to skip.
+ * @param {object} session - The match session.
+ * @returns {boolean} True when the start time moved.
+ */
+export function skipOnlineStart(session) {
+  const setup = session && session.netSetup;
+  if (!setup || !setup.isHost || !setup.room || !setup.clock) return false;
+  if (session.phase !== 'intro' && session.phase !== 'countdown') return false;
+  const delayMs = session.phase === 'intro' ? COUNTDOWN_SECONDS * 1000 : 50;
+  const startAt = setup.clock.hostNow() + delayMs;
+  session.netStartAt = startAt;
+  const room = setup.room;
+  if (typeof room.sharedState === 'function') {
+    const shared = room.sharedState('app');
+    const current = shared && typeof shared.get === 'function' ? shared.get() : null;
+    if (current && current.match) {
+      shared.set({ ...current, match: { ...current.match, startAt } });
+    }
+  }
+  return true;
+}
+
+/**
  * Move an online session through intro, countdown and play using the
  * shared start time on the host clock.
  * @param {object} session - The match session.
@@ -385,7 +436,7 @@ export function syncNetPhase(session, handlers = {}) {
  * Listen for host changes, shared-state aborts, results and mid-match
  * leaves, and report them through the handlers. Returns unsubscribes.
  * @param {object} session - The match session.
- * @param {object} [handlers] - Optional `onHostLeft()`, `onResults(results)` and `onAllContinue()` callbacks.
+ * @param {object} [handlers] - Optional `onHostLeft()`, `onResults(results)`, `onAllContinue()`, `onStartAt(startAt)`, `onMatchDone()` and `onSkipFinale()` callbacks.
  * @returns {Array<Function>} Cleanup functions.
  */
 export function attachNetListeners(session, handlers = {}) {
@@ -412,12 +463,29 @@ export function attachNetListeners(session, handlers = {}) {
       add(shared && typeof shared.onChange === 'function'
         ? shared.onChange(() => {
           const state = typeof shared.get === 'function' ? shared.get() : null;
-          if (state && state.scene === 'lobby'
+          if (!state) return;
+          if (state.scene === 'lobby'
             && typeof handlers.onHostLeft === 'function') {
             handlers.onHostLeft();
+            return;
+          }
+          // The host skipped the shared intro: follow the new start.
+          if (state.scene === 'match' && state.match
+            && typeof state.match.startAt === 'number'
+            && state.match.startAt !== session.netStartAt
+            && typeof handlers.onStartAt === 'function') {
+            handlers.onStartAt(state.match.startAt);
           }
         })
         : null);
+    }
+    if (room && typeof room.on === 'function') {
+      add(room.on('matchDone', () => {
+        if (typeof handlers.onMatchDone === 'function') handlers.onMatchDone();
+      }));
+      add(room.on('matchSkipFinale', () => {
+        if (typeof handlers.onSkipFinale === 'function') handlers.onSkipFinale();
+      }));
     }
     if (setup.sync && typeof setup.sync.onResults === 'function') {
       setup.sync.onResults((results) => {

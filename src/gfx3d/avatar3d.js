@@ -6,7 +6,9 @@ import { toonMesh } from './helpers.js';
 import {
   UNIT, FACE_BOX, FACE_TEXTURE_SCALE, BELLY_BOX, BELLY_CANVAS_SIZE, sharedGeometries,
 } from './avatar3dGeometry.js';
+import { normalizeLook as normalizeOutfit } from '../gfx/avatar-look.js';
 import { createFacePainter, isBlinkingAt, makeCanvas } from './avatar3dFace.js';
+import { createAccessory3d, createHat3d } from './avatar3dHat.js';
 
 const EXPRESSIONS = new Set(['normal', 'happy', 'hurt', 'dizzy', 'ko', 'determined']);
 const FACE_CANVAS_WIDTH = (FACE_BOX.xMax - FACE_BOX.xMin) * FACE_TEXTURE_SCALE;
@@ -33,7 +35,7 @@ function normalizeLook(look) {
  * Create the 3D bean avatar: the same character as the 2D avatar, built as
  * a lathe body with canvas-texture face and belly decals.
  * @param {object} [config] - The player and mode.
- * @param {object} [config.player] - The player ({slot, team}); slot 0 is used when missing.
+ * @param {object} [config.player] - The player ({slot, team, look}); slot 0 is used when missing, and look is the hat/face/accessory outfit from the lobby.
  * @param {string} [config.mode] - The mode, 'ffa' or 'teams' (default 'ffa').
  * @returns {{object: THREE.Group, update: Function, dispose: Function}} The avatar kit:
  *   object is a Group with its origin at the feet, about 1.6 units tall, and
@@ -50,7 +52,8 @@ export function createAvatar3d(config = {}) {
   const rawPlayer = config.player && typeof config.player === 'object' ? config.player : {};
   const slotValue = typeof rawPlayer.slot === 'number' ? rawPlayer.slot : 0;
   const slot = Math.min(7, Math.max(0, Math.trunc(slotValue)));
-  const player = { ...rawPlayer, slot };
+  const look = normalizeOutfit(rawPlayer.look ?? config.look);
+  const player = { ...rawPlayer, slot, look };
   const baseColor = colorFor(player, mode) ?? palette.p0;
 
   const geometries = sharedGeometries();
@@ -117,6 +120,13 @@ export function createAvatar3d(config = {}) {
   faceMesh.renderOrder = 3;
   faceMesh.raycast = () => undefined;
   squashGroup.add(faceMesh);
+
+  // The outfit: hat geometry over the crown, and worn accessories that
+  // wrap the body (glasses, blush and the mustache ride the face decal).
+  const hat = createHat3d(look.hat);
+  squashGroup.add(hat.group);
+  const accessory = createAccessory3d(look.accessory);
+  squashGroup.add(accessory.group);
 
   // Held items attach here. It sits in the tilt group but outside the
   // squash group, so items tilt with the body about the feet without being
@@ -256,6 +266,7 @@ export function createAvatar3d(config = {}) {
     const faceKey = [
       currentExpression,
       currentBodyColor,
+      `${look.hat}:${look.face}:${look.accessory}`,
       showsPupils && hasPupilDirection ? `${pupilCanvasX},${pupilCanvasY}` : 'centre',
       blinking ? 'blink' : 'open',
       currentExpression === 'dizzy' ? Math.floor(time * 20) : 0,
@@ -281,6 +292,8 @@ export function createAvatar3d(config = {}) {
     bellyTexture.dispose();
     faceMaterial.dispose();
     bellyMaterial.dispose();
+    hat.dispose();
+    accessory.dispose();
   }
 
   drawBellySymbol();

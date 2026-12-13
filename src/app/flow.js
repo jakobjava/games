@@ -585,12 +585,15 @@ export function startOlympiad(ctx = {}) {
       });
     };
     const presentStandingsOnline = (payload) => {
+      const stepId = nextStepId();
       writeSharedApp(room, {
         scene: 'standings',
         match: null,
-        olympiad: { ...payload, stepId: nextStepId() },
+        olympiad: { ...payload, stepId },
       });
-      return showScene('standings', payload);
+      // The host's own standings scene uses the room to hear clients
+      // pressing continue, so it can end the card for everyone early.
+      return showScene('standings', { ...payload, stepId, room, isHost: true, myId: ctx.myId });
     };
     const showStandingsOnline = (step) => presentStandingsOnline({
       kind: 'standings', state: step.state, participants: step.participants,

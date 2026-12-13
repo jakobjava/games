@@ -109,6 +109,8 @@ export function buildClientSceneParams(sceneName, payload = {}, options = {}) {
   return {
     ...base,
     kind: payload.kind || 'standings',
+    stepId: payload.stepId,
+    myId,
     state: payload.state || {},
     participants: payload.participants || [],
     teams: payload.teams || [],
@@ -197,12 +199,13 @@ export function createSharedSceneWatcher({
     if (destroyed) return;
     // The match may have ended while the game was loading.
     const latest = currentState();
-    if (!latest || latest.scene !== 'match' || !latest.match
-      || latest.match.startAt !== match.startAt) {
+    if (!latest || latest.scene !== 'match' || !latest.match) {
       entryStarted = false;
       return;
     }
-    onEnterMatch(match, game);
+    // The host may have moved the start time (skipping the intro)
+    // while the game loaded: enter with the freshest match data.
+    onEnterMatch(latest.match, game);
   }
 
   /**

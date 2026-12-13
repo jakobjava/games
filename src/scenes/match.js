@@ -28,7 +28,9 @@ import {
   rankLeaversLast,
   receiveResults,
   sendContinueMessage,
+  sendMatchMessage,
   setupMatchNet,
+  skipOnlineStart,
   startHostLeft,
   syncNetPhase,
 } from './match-net.js';
@@ -133,11 +135,25 @@ function sharedIsOlympiad(params, netSetup) {
 }
 
 /**
+ * Finish the results card on the host and tell every client to do the
+ * same, so nobody is left on a frozen card waiting for a timer. Used
+ * when every human continued and when the host's own timer runs out.
+ * @param {object} session - The match session (host side).
+ * @returns {void}
+ */
+function finishResultsOnHost(session) {
+  sendMatchMessage(session, 'matchDone');
+  finishSession(session, session.resultsData);
+}
+
+/**
  * Continue pressed (Space or click) on the finale or results card.
- * Offline the local human skips ahead at once; online the host ends the
- * card once every human continued, and a client tells the host and
- * moves on locally while the shared scene catches up. The timers in
- * advancePhase remain the fallback everywhere.
+ * Offline the local human skips ahead at once. Online the host decides:
+ * it may skip the finale for everyone, and it ends the results card
+ * once every human continued (broadcasting the end); a client's press
+ * only tells the host, and the client waits for the host's word (or its
+ * own timer, kept as the fallback). Space during play is the jump
+ * button and never reaches here.
  * @param {object} session - The match session.
  * @returns {void}
  */
@@ -148,6 +164,9 @@ function continueFromResults(session) {
   if (session.phase === 'finale') {
     if (!session.netSetup) {
       enterResultsPhase(session);
+    } else if (session.netSetup.isHost) {
+      enterResultsPhase(session);
+      sendMatchMessage(session, 'matchSkipFinale');
     }
     return;
   }
@@ -160,12 +179,35 @@ function continueFromResults(session) {
   }
   if (session.netSetup.isHost) {
     if (!session.isParticipant || noteContinue(session, session.myId)) {
-      finishSession(session, session.resultsData);
+      finishResultsOnHost(session);
     }
     return;
   }
+  session.continuePressed = true;
   sendContinueMessage(session);
-  finishSession(session, session.resultsData);
+}
+
+/**
+ * Space or click on the intro or countdown card. Offline the local
+ * human starts at once (and a second press ends the countdown). Online
+ * only the host may skip, by moving the shared start time for everyone.
+ * @param {object} session - The match session.
+ * @returns {void}
+ */
+function skipFromIntro(session) {
+  if (session.phase === 'intro') {
+    if (!session.netSetup) {
+      startCountdown(session);
+    } else if (session.netSetup.isHost) {
+      skipOnlineStart(session);
+    }
+  } else if (session.phase === 'countdown') {
+    if (!session.netSetup) {
+      startPlay(session);
+    } else if (session.netSetup.isHost) {
+      skipOnlineStart(session);
+    }
+  }
 }
 
 /**
@@ -266,7 +308,11 @@ function advancePhase(session, dt) {
     if (session.phase === 'results') {
       session.phaseTime += dt;
       if (session.phaseTime >= session.resultsSeconds) {
-        finishSession(session, session.resultsData);
+        if (session.netSetup.isHost) {
+          finishResultsOnHost(session);
+        } else {
+          finishSession(session, session.resultsData);
+        }
       }
       return;
     }
@@ -419,6 +465,7 @@ export default {
       finaleHitPlayed: false,
       continueIds: new Set(),
       continueSent: false,
+      continuePressed: false,
       done: false,
       destroyed: false,
       onSkipKey: null,
@@ -437,6 +484,9 @@ export default {
       leftOrder: [],
     };
     activeSession = session;
+    if (renderer && typeof renderer.setPlayerLooks === 'function') {
+      renderer.setPlayerLooks(participants);
+    }
 
     // Local-judgment games: every machine (host stepping, clients only
     // holding the setup view) stamps the shared song start from the
@@ -452,7 +502,23 @@ export default {
         onResults: (results) => receiveResults(session, results),
         onAllContinue: () => {
           if (session.phase === 'results') {
+            finishResultsOnHost(session);
+          }
+        },
+        onStartAt: (startAt) => {
+          if ((session.phase === 'intro' || session.phase === 'countdown')
+            && typeof startAt === 'number') {
+            session.netStartAt = startAt;
+          }
+        },
+        onMatchDone: () => {
+          if (session.phase === 'results' || session.phase === 'finale') {
             finishSession(session, session.resultsData);
+          }
+        },
+        onSkipFinale: () => {
+          if (session.phase === 'finale') {
+            enterResultsPhase(session);
           }
         },
       })) {
@@ -481,16 +547,16 @@ export default {
     startSession3d(session, renderContext(session));
 
     session.onSkipKey = (event) => {
-      // Intro stays synced online (timed by the shared start time);
-      // finale and results continue through continueFromResults, which
-      // keeps every online machine in step.
+      // Space skips the intro/countdown, the finale and the results
+      // card (never play: there it is the jump button). Held-key
+      // repeats are ignored so a held jump cannot skip the next card.
       if (session.destroyed || session.done
         || (session.menu && session.menu.isOpen)
         || !event || event.code !== 'Space' || event.repeat) {
         return;
       }
-      if (session.phase === 'intro' && !session.netSetup) {
-        startCountdown(session);
+      if (session.phase === 'intro' || session.phase === 'countdown') {
+        skipFromIntro(session);
       } else if (session.phase === 'finale' || session.phase === 'results') {
         continueFromResults(session);
       }
@@ -504,8 +570,8 @@ export default {
         || (session.menu && session.menu.isOpen)) {
         return;
       }
-      if (session.phase === 'intro' && !session.netSetup) {
-        startCountdown(session);
+      if (session.phase === 'intro' || session.phase === 'countdown') {
+        skipFromIntro(session);
       } else if (session.phase === 'finale' || session.phase === 'results') {
         continueFromResults(session);
       }

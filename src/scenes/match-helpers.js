@@ -118,8 +118,23 @@ export function sessionClock(session) {
  *   tick input (aim in world coordinates), or null when not playing.
  */
 export function renderContext(session) {
+  // Online clients never step their local simulation, so its clock sits
+  // at zero forever. Handing that to games froze every render-clock
+  // animation on clients and, worse, never expired their time-based
+  // trails: dash ghosts and ball trails keyed on ctx.time accumulated
+  // as permanent smudges behind moving players. The snapshot tick the
+  // client is interpolating around is the same clock the host simulated
+  // on, so use it for the render time instead.
+  let time = session.simulation ? session.simulation.time : 0;
+  const net = session.netSetup;
+  if (net && !net.isHost && net.sync && typeof net.sync.getViewTick === 'function') {
+    const viewTick = net.sync.getViewTick();
+    if (typeof viewTick === 'number' && Number.isFinite(viewTick)) {
+      time = viewTick * (1 / 60);
+    }
+  }
   return {
-    time: session.simulation.time,
+    time,
     dt: session.lastFrameSeconds,
     myId: session.myId,
     mode: session.mode,
@@ -410,6 +425,11 @@ export function drawPhaseOverlay(session, renderer, view) {
       teams,
       time: session.elapsed,
       alpha: ease.outCubic(clamp(session.phaseTime / 0.25, 0, 1)),
+      // Online the host alone may skip the shared intro; guests should
+      // not be promised a key that would do nothing for them.
+      hintText: session.netSetup && !session.netSetup.isHost
+        ? 'The host can skip with Space.'
+        : undefined,
     });
     // A game may add its own extras on the intro card (for example a
     // rhythm game's audio-offset calibration hint and screen).
@@ -450,6 +470,9 @@ export function drawPhaseOverlay(session, renderer, view) {
       time: session.elapsed,
       alpha: ease.outCubic(clamp(session.phaseTime / 0.25, 0, 1)),
       progress: progressFraction(session.phaseTime, session.resultsSeconds),
+      hintText: session.continuePressed
+        ? 'Waiting for the host to continue.'
+        : undefined,
     });
   } else {
     session.hud.draw(renderer, view, {

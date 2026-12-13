@@ -33,6 +33,10 @@ function teardownSession(session) {
     session.hostOff();
     session.hostOff = null;
   }
+  if (session.continueOff) {
+    session.continueOff();
+    session.continueOff = null;
+  }
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', session.onKey);
   }
@@ -56,6 +60,30 @@ function finishSession(session) {
 }
 
 /**
+ * Space or click pressed to continue. Offline and on the host it ends
+ * the card at once; an online client only tells the host it is ready
+ * and keeps showing the card until the host moves everyone on.
+ * @param {object} session - The scene session.
+ * @returns {void}
+ */
+function handleContinue(session) {
+  if (session.destroyed || session.done) return;
+  if (!session.onlineClient || session.isHost) {
+    finishSession(session);
+    return;
+  }
+  if (session.continueReady) return;
+  session.continueReady = true;
+  const room = session.room;
+  const message = { stepId: session.stepId, playerId: session.myId };
+  if (room && typeof room.sendToHost === 'function') {
+    room.sendToHost('standingsContinue', message);
+  } else if (room && typeof room.send === 'function' && room.hostId) {
+    room.send('standingsContinue', message, room.hostId);
+  }
+}
+
+/**
  * Advance scene timers, burst confetti on the podium, and time out.
  * @param {object} session - The scene session.
  * @param {number} dt - Frame time in seconds.
@@ -73,7 +101,11 @@ function advanceSession(session, dt) {
       life: [1.1, 2.1], gravity: 260, drag: 0.6, spin: 6,
     });
   }
-  if (Number.isFinite(session.duration) && session.elapsed >= session.duration) {
+  // An online client's own timer must not end the card locally: the
+  // host moves everyone on together (the shared-state listener above
+  // finishes this scene then), so the client just keeps showing it.
+  if (!session.onlineClient
+    && Number.isFinite(session.duration) && session.elapsed >= session.duration) {
     finishSession(session);
   }
 }
@@ -153,6 +185,11 @@ export default {
       gameTitle: params.gameTitle || params.game?.title || '',
       duration, elapsed: 0, lastConfetti: -1,
       onDone: params.onDone, canvas: app.canvas, sharedOff: null, hostOff: null,
+      continueOff: null, continueReady: false, continueIds: new Set(),
+      stepId: params.stepId, myId: params.myId || null,
+      room: params.room || null,
+      isHost: params.isHost !== undefined ? Boolean(params.isHost) : !params.sharedState,
+      onlineClient: Boolean(params.sharedState),
       renderer: createRenderer(app.canvas),
       loop: null, done: false, destroyed: false,
       rng: createRng(params.seed ?? 99),
@@ -163,14 +200,16 @@ export default {
 
     // Space or click continues on every standings screen, once the
     // entry animation has had a beat so a held key cannot skip it.
+    // Held-key repeats are ignored, so holding Space down through the
+    // previous screen (a jump, say) can never skip this one either.
     const canContinue = () => session.elapsed >= 0.7;
     session.onKey = (event) => {
-      if (!event || event.code !== 'Space' || !canContinue()) return;
-      finishSession(session);
+      if (!event || event.code !== 'Space' || event.repeat || !canContinue()) return;
+      handleContinue(session);
     };
     if (typeof window !== 'undefined') window.addEventListener('keydown', session.onKey);
     session.onClick = () => {
-      if (session.elapsed >= 0.5 && canContinue()) finishSession(session);
+      if (canContinue()) handleContinue(session);
     };
     if (app.canvas && typeof app.canvas.addEventListener === 'function') {
       app.canvas.addEventListener('mousedown', session.onClick);
@@ -184,6 +223,26 @@ export default {
         if (state && state.scene !== 'standings') finishSession(session);
       });
       if (typeof off === 'function') session.sharedOff = off;
+    }
+    // Online host: end the card early once every human has pressed
+    // continue (the host pressing alone always ends it, above).
+    if (session.isHost && session.room && typeof session.room.on === 'function') {
+      const off = session.room.on('standingsContinue', (data, from) => {
+        if (session.destroyed || session.done) return;
+        if (data && data.stepId !== undefined && session.stepId !== undefined
+          && data.stepId !== session.stepId) return;
+        const id = String((data && data.playerId) || (from && from.id) || '');
+        if (!id) return;
+        const humans = session.participants
+          .filter((player) => player && !player.isBot && player.id)
+          .map((player) => String(player.id));
+        if (!humans.includes(id)) return;
+        session.continueIds.add(id);
+        if (humans.length > 0 && humans.every((human) => session.continueIds.has(human))) {
+          finishSession(session);
+        }
+      });
+      if (typeof off === 'function') session.continueOff = off;
     }
     // Online: if the host goes away here (the podium timer never ends
     // on its own), leave instead of waiting for a scene change.
