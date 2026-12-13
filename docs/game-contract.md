@@ -153,8 +153,8 @@ The shared kit in `src/gfx/finale.js` gives every game the same building blocks
 winner banner, confetti), so finales feel like one family. Games use the kit and add
 their own signature moment.
 
-The framework results card after the finale is short (about 4 s, or until every human
-presses continue). In the Olympiad, the framework skips that card and goes straight to
+The framework results card after the finale stays at least 8 s (skippable after 3 s,
+or ended once every human pressed continue), so everyone can read the scores. In the Olympiad, the framework skips that card and goes straight to
 the standings, which already show the round's points.
 
 ## Rendering `render(r, view, ctx)`

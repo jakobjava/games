@@ -76,11 +76,13 @@ round wins.
 
 ## Standings screen
 
-It is shown between rounds for about 6 seconds, or until every human presses
-continue (or the host continues). Transitions stay short: from the end of a game's
-finale to the next game's intro card takes at most about 10 seconds, plus the vote
-when the next round is voted (8 seconds, ending early once everyone has voted). The
-per-game results card is skipped in the Olympiad. The standings screen shows:
+It is the single score screen of each Olympiad round (the per-game results card is
+skipped). It stays at least 8 seconds with a visible timer; after 3 seconds the host's
+Space skips it, and it ends early once every human pressed continue. The next intro
+card waits until every human is ready (Space) or 15 seconds, so players can read the
+controls. The vote takes 8 seconds, ending early once everyone has voted. The
+standings screen shows:
+- This round: places and points gained.
 - Animated bars: last round's points slide onto the totals, and players overtaking
   each other swap places visibly.
 - The round's highlights (from `results.highlights`).
