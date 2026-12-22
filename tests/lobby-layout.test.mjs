@@ -128,6 +128,7 @@ test('the 2D and 3D sections sit side by side, sized by their counts', () => {
   ]);
   assert.equal(gameSectionColumns(sections(10, 2)), '78fr minmax(0, 22fr)');
   assert.equal(gameSectionColumns(sections(14, 2)), '78fr minmax(0, 22fr)');
+  assert.equal(gameSectionColumns(sections(10, 3)), '72fr minmax(0, 28fr)');
   assert.equal(gameSectionColumns(sections(2, 6)), '60fr minmax(0, 40fr)');
   assert.equal(gameSectionColumns(sections(10, 0)), 'minmax(0, 1fr)');
   assert.equal(gameSectionColumns([]), 'minmax(0, 1fr)');

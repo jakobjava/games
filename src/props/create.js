@@ -1,12 +1,14 @@
 // Prop catalog: types, per-dimension defaults and createProps, which turns
 // plain map data ({type, x, y, ...params}) into plain JSON prop state.
 import { numOr } from './geometry.js';
+import { SCENERY } from './scenery.js';
 
 /** Every prop type in the library, in catalog order. */
 export const PROP_TYPES = [
   'jumpPad', 'boost', 'conveyor', 'teleporter', 'crate', 'barrel', 'switch',
   'plate', 'gate', 'bumper', 'mirror', 'spinner', 'movingBlock', 'ice',
   'mud', 'water', 'pedestal', 'capture', 'glass', 'spikes', 'pit',
+  'scenery',
 ];
 
 const ALIASES = {
@@ -35,7 +37,7 @@ const ALIASES = {
 export const PROP_ALIASES = ALIASES;
 
 const CIRCLE_TYPES = new Set([
-  'teleporter', 'barrel', 'bumper', 'switch', 'pedestal', 'capture',
+  'teleporter', 'barrel', 'bumper', 'switch', 'pedestal', 'capture', 'scenery',
 ]);
 const SEGMENT_TYPES = new Set(['gate', 'mirror', 'spinner']);
 
@@ -77,6 +79,7 @@ export const PROP_INFO = {
   glass: { solid: true, danger: 0.05, label: 'Glass panel' },
   spikes: { solid: false, danger: 0.85, label: 'Spike strip' },
   pit: { solid: false, danger: 1, label: 'Pit' },
+  scenery: { solid: true, danger: 0, label: 'Scenery' },
 };
 
 // Library defaults per type and dimension. 2D sizes are logical pixels and
@@ -103,6 +106,7 @@ const DEFAULTS_2D = {
   capture: { r: 145 },
   spikes: { w: 250, h: 115 },
   pit: { r: 95 },
+  scenery: { model: 'tree', variant: 0 },
 };
 
 const DEFAULTS_3D = {
@@ -127,6 +131,7 @@ const DEFAULTS_3D = {
   capture: { r: 2.3 },
   spikes: { w: 2.8, h: 0.3, d: 1.7 },
   pit: { r: 1.4 },
+  scenery: { model: 'tree', variant: 0 },
 };
 
 /**
@@ -258,6 +263,15 @@ export function createProps(defs = [], opts = {}) {
       ...table[type],
     };
     overlayDef(prop, raw);
+    if (type === 'scenery') {
+      // The footprint follows the model: meters in 3D, 48 px per meter in 2D.
+      const info = SCENERY[prop.model];
+      if (!info) {
+        throw new TypeError(`createProps: unknown scenery model "${prop.model}" at index ${index}`);
+      }
+      prop.r = numOr(raw.r, info.r * (is3d ? 1 : 48));
+      prop.h = numOr(raw.h, info.h * (is3d ? 1 : 48));
+    }
 
     // Field aliases from map data.
     const linkRaw = raw.link ?? raw.pair ?? raw.target;

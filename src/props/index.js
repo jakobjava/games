@@ -12,6 +12,7 @@ export {
   PROP_TYPES, PROP_ALIASES, PROP_INFO, SURFACES,
   createProps, normalizePropType, propExtent,
 } from './create.js';
+export { SCENERY, SCENERY_MODELS } from './scenery.js';
 export { stepProps } from './step.js';
 export { damageProp, explodeAt, findProp } from './damage.js';
 export { propsView, applyPropsView } from './view.js';

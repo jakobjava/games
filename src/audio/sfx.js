@@ -202,6 +202,28 @@ const DEFINITIONS = {
     tone({ freq: 210, freqEnd: 520, dur: 0.16, gain: 0.17, attack: 0.003 });
     tone({ type: 'triangle', freq: 320, freqEnd: 640, at: 0.03, dur: 0.14, gain: 0.07, attack: 0.003 }); return 0.19;
   },
+  // Swallowing (Bottomless): a soft, round gulp that rises with a combo
+  // (pitch option), a deep one for buildings, and the size-up chord.
+  gulp({ tone }) {
+    tone({ freq: 190, freqEnd: 330, dur: 0.075, gain: 0.13, attack: 0.006 });
+    tone({ type: 'triangle', freq: 330, freqEnd: 250, at: 0.045, dur: 0.05, gain: 0.05, attack: 0.004 }); return 0.1;
+  },
+  gulpBig({ tone, noise }) {
+    noise({ dur: 0.34, gain: 0.13, filterFreq: 520, filterFreqEnd: 120, attack: 0.012 });
+    tone({ freq: 130, freqEnd: 46, dur: 0.36, gain: 0.24, attack: 0.008 });
+    tone({ freq: 150, freqEnd: 260, at: 0.27, dur: 0.12, gain: 0.12, attack: 0.008 }); return 0.42;
+  },
+  sizeUp({ tone }) {
+    [261.63, 329.63, 392, 523.25].forEach((freq, i) => {
+      tone({ type: 'triangle', freq, at: i * 0.055, dur: 0.24, gain: 0.12, attack: 0.006 });
+    });
+    tone({ freq: 98, freqEnd: 131, dur: 0.3, gain: 0.14, attack: 0.02 }); return 0.44;
+  },
+  burp({ tone, noise }) {
+    tone({ type: 'sawtooth', freq: 105, freqEnd: 72, dur: 0.38, gain: 0.13, attack: 0.02, filterFreq: 420 });
+    tone({ freq: 88, freqEnd: 60, at: 0.05, dur: 0.34, gain: 0.12, attack: 0.02 });
+    noise({ dur: 0.3, gain: 0.05, filterFreq: 380, filterFreqEnd: 160, attack: 0.03 }); return 0.42;
+  },
   propFuse({ noise }) {
     noise({ dur: 0.3, gain: 0.06, filterType: 'highpass', filterFreq: 2600, attack: 0.01 }); return 0.32;
   },

@@ -529,6 +529,7 @@ test('registry metadata matches the loaded game modules', async () => {
     tanks: ['skill', '2d'],
     fuse: ['simple', '2d'],
     marble: ['skill', '3d'],
+    bottomless: ['simple', '3d'],
     thruster: ['simple', '2d'],
     football: ['skill', '2d'],
     beat: ['skill', '2d'],

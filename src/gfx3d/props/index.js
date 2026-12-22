@@ -15,7 +15,9 @@ import {
 import {
   buildIce3d, buildMud3d, buildPit3d, buildSpikes3d, buildWater3d,
 } from './surfaces.js';
+import { buildScenery3d } from './scenery.js';
 
+export { buildScenery3d, sceneryGeometry, sceneryOutlineGeometry } from './scenery.js';
 export {
   buildJumpPad3d, buildBoost3d, buildConveyor3d, buildBumper3d,
   buildSpinner3d, buildMovingBlock3d, buildMirror3d,
@@ -49,6 +51,7 @@ const BUILDERS = {
   water: buildWater3d,
   spikes: buildSpikes3d,
   pit: buildPit3d,
+  scenery: buildScenery3d,
 };
 
 /**

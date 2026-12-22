@@ -62,7 +62,24 @@ they read without color too.
 | Moving block | moves on a path, pure function of time; carries what stands on it in 3D | yes | yes |
 | Ice, mud, water | surface zones: less grip, slower, or slow plus no firing | yes | yes |
 | Pickup pedestal | spawns an item (game-defined: health, shield, ammo, speed) on a timer | yes | yes |
+| Scenery | 45 everyday objects (trees, cars, houses, a clock tower): solid decoration, see below | yes | yes |
 | Capture zone | a ring that tracks who is inside (for game modes like king of the hill) | yes | yes |
+
+## Scenery
+
+`{ type: 'scenery', model: 'tree', variant: 0 }` places one of the everyday objects: plants and
+animals, street furniture, vehicles and buildings. All are on show in `dev/scenery.html`
+(V switches between 2D and 3D, the arrow keys change the variant).
+
+- `src/props/scenery.js`: names, footprint radius and height in meters (simulation data).
+- `src/gfx/scenery/`: the look. A model is a list of simple parts (box, cylinder, ball, roof)
+  in palette colors. One mesher turns it into faces; the 3D builder makes geometry from them
+  and the 2D drawer projects the same faces, so both versions always match.
+- `drawSceneryModel(r, model, x, y, { size })` draws a model anywhere in 2D, for example as an
+  icon. `sceneryGeometry(model, variant)` gives the geometry for instancing.
+
+To add a model: write its parts, add its size to the catalog. `tests/scenery.test.mjs` checks
+that both agree.
 
 ## Code layout
 
@@ -88,4 +105,5 @@ library's `step` and queries from their own `step`, include changing prop state 
 | Chaos Golf | already has conveyors, boost and water: move them onto the library later |
 | Brawl Ring | bumpers, jump pads, explosive barrels, spinners |
 | Hot Fuse | teleporters, ice, bumpers, conveyors |
+| Bottomless | scenery (everything edible), explosive barrels |
 | Drift Derby | boost strips (already), jump pads, ice, mud |

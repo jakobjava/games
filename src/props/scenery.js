@@ -1,0 +1,56 @@
+// Scenery catalog: the everyday objects that dress a map (trees, cars,
+// houses). Plain data for the simulation: the footprint radius r and the
+// height h in meters. The look lives in src/gfx/scenery/ (one part list per
+// model, shared by the 2D and the 3D version).
+
+/** Every scenery model: footprint radius, height and family. */
+export const SCENERY = {
+  cone: { label: 'Traffic cone', r: 0.34, h: 0.8, family: 'street' },
+  flower: { label: 'Flower', r: 0.28, h: 0.75, family: 'nature' },
+  tulips: { label: 'Tulip bed', r: 0.45, h: 0.6, family: 'nature' },
+  mushroom: { label: 'Mushroom', r: 0.36, h: 0.65, family: 'nature' },
+  pumpkin: { label: 'Pumpkin', r: 0.42, h: 0.62, family: 'nature' },
+  duck: { label: 'Duck', r: 0.38, h: 0.75, family: 'nature' },
+  gnome: { label: 'Garden gnome', r: 0.32, h: 1.05, family: 'street' },
+  hydrant: { label: 'Hydrant', r: 0.36, h: 0.95, family: 'street' },
+  mailbox: { label: 'Mailbox', r: 0.42, h: 1.3, family: 'street' },
+  bin: { label: 'Bin', r: 0.44, h: 1.1, family: 'street' },
+  bush: { label: 'Bush', r: 0.72, h: 0.95, family: 'nature' },
+  parcels: { label: 'Parcels', r: 0.68, h: 1.15, family: 'street' },
+  bench: { label: 'Bench', r: 0.95, h: 0.95, family: 'street' },
+  sheep: { label: 'Sheep', r: 0.75, h: 1.15, family: 'nature' },
+  hay: { label: 'Hay bale', r: 0.8, h: 1.3, family: 'nature' },
+  lamp: { label: 'Street lamp', r: 0.42, h: 3.6, family: 'street' },
+  trafficLight: { label: 'Traffic light', r: 0.42, h: 3.1, family: 'street' },
+  picnic: { label: 'Picnic table', r: 1.15, h: 0.9, family: 'street' },
+  parasol: { label: 'Parasol', r: 1.25, h: 2.5, family: 'street' },
+  tree: { label: 'Tree', r: 1.25, h: 3.7, family: 'nature' },
+  pine: { label: 'Pine', r: 1.15, h: 4.2, family: 'nature' },
+  phoneBooth: { label: 'Phone booth', r: 0.85, h: 2.6, family: 'street' },
+  slide: { label: 'Slide', r: 1.5, h: 2.3, family: 'street' },
+  snackCart: { label: 'Snack cart', r: 1.35, h: 2.5, family: 'street' },
+  car: { label: 'Car', r: 1.65, h: 1.55, family: 'vehicle' },
+  taxi: { label: 'Taxi', r: 1.65, h: 1.8, family: 'vehicle' },
+  statue: { label: 'Statue', r: 1.3, h: 3.9, family: 'building' },
+  boat: { label: 'Boat', r: 1.9, h: 3.6, family: 'vehicle' },
+  tractor: { label: 'Tractor', r: 1.9, h: 2.6, family: 'vehicle' },
+  fountain: { label: 'Fountain', r: 2.2, h: 2.4, family: 'building' },
+  iceCreamVan: { label: 'Ice cream van', r: 2.2, h: 3.5, family: 'vehicle' },
+  digger: { label: 'Digger', r: 2.4, h: 3.3, family: 'vehicle' },
+  bus: { label: 'Bus', r: 3, h: 2.9, family: 'vehicle' },
+  kiosk: { label: 'Kiosk', r: 2.3, h: 3.5, family: 'building' },
+  greenhouse: { label: 'Greenhouse', r: 2.9, h: 2.9, family: 'building' },
+  house: { label: 'House', r: 3.7, h: 5.6, family: 'building' },
+  barn: { label: 'Barn', r: 4.2, h: 6.3, family: 'building' },
+  windmill: { label: 'Windmill', r: 3.6, h: 9.2, family: 'building' },
+  waterTower: { label: 'Water tower', r: 3.1, h: 9.4, family: 'building' },
+  shop: { label: 'Shop', r: 4.4, h: 5.9, family: 'building' },
+  crane: { label: 'Crane', r: 3.4, h: 12.5, family: 'building' },
+  ferrisWheel: { label: 'Ferris wheel', r: 4.8, h: 11, family: 'building' },
+  tower: { label: 'Tower block', r: 4.8, h: 13.5, family: 'building' },
+  clockTower: { label: 'Clock tower', r: 5.2, h: 17, family: 'building' },
+  goldenDuck: { label: 'Golden duck', r: 0.8, h: 2.1, family: 'nature' },
+};
+
+/** Every scenery model name, in catalog order. */
+export const SCENERY_MODELS = Object.keys(SCENERY);

@@ -311,6 +311,29 @@ export const games = [
     thumb: () => import('./tanks/thumb.js'),
   },
   {
+    id: 'bottomless',
+    title: 'Bottomless',
+    tagline: 'You are a hole. Eat the town, grow, then eat your friends.',
+    modes: [
+      'ffa',
+      'teams'
+    ],
+    players: {
+      min: 2,
+      max: 8
+    },
+    teams: {
+      min: 2,
+      max: 4
+    },
+    roundSeconds: 130,
+    kind: 'simple',
+    dimension: '3d',
+    settings: [],
+    thumb: () => import('./bottomless/thumb.js'),
+    load: () => import('./bottomless/game.js'),
+  },
+  {
     id: 'marble',
     title: 'Marble Run',
     tagline: 'Roll, bump and leap down a sky obstacle course.',

@@ -54,7 +54,9 @@ export function gameSectionColumns(sections) {
   const twoCount = twoD ? twoD.games.length : 0;
   const threeCount = threeD ? threeD.games.length : 0;
   if (twoCount === 0 || threeCount === 0) return 'minmax(0, 1fr)';
-  const share = Math.min(0.78, Math.max(0.6, twoCount / (twoCount + threeCount)));
+  // From three 3D games on, their column has to fit two cards side by side.
+  const most = threeCount > 2 ? 0.72 : 0.78;
+  const share = Math.min(most, Math.max(0.6, twoCount / (twoCount + threeCount)));
   const twoShare = Math.round(share * 100);
   return `${twoShare}fr minmax(0, ${100 - twoShare}fr)`;
 }

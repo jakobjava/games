@@ -521,6 +521,7 @@ button.team-badge:hover {
 }
 
 .look-chip {
+  font-family: inherit;
   font-size: 12px;
   font-weight: 700;
   padding: 4px 10px;

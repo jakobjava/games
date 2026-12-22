@@ -9,7 +9,9 @@ import { drawBumper, drawMirror } from './bounce.js';
 import { drawTeleporter } from './travel.js';
 import { drawBarrel, drawCrate, drawGlass } from './objects.js';
 import { drawCapture, drawGate, drawPedestal, drawPlate, drawSwitch } from './control.js';
+import { drawScenery } from '../scenery/index.js';
 
+export { drawScenery, drawSceneryModel, sceneryVariants } from '../scenery/index.js';
 export { drawIce, drawMud, drawWater, drawSpikes, drawPit } from './surfaces.js';
 export { drawJumpPad, drawBoost, drawConveyor, drawSpinner, drawMovingBlock } from './movement.js';
 export { drawBumper, drawMirror } from './bounce.js';
@@ -39,6 +41,7 @@ const DRAWERS = {
   glass: drawGlass,
   barrel: drawBarrel,
   switch: drawSwitch,
+  scenery: drawScenery,
 };
 
 /**
@@ -54,7 +57,7 @@ const LAYERS = [
   'jumpPad', 'pedestal', 'teleporter',
   'mirror', 'gate',
   'bumper', 'spinner', 'movingBlock',
-  'crate', 'glass', 'barrel', 'switch',
+  'crate', 'glass', 'barrel', 'switch', 'scenery',
 ];
 const LAYER_OF = new Map(LAYERS.map((type, index) => [type, index]));
 

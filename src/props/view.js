@@ -6,7 +6,7 @@
 // rules. a/b/c are type-specific (see rowFor); c is the hit flash (0..1).
 import { round1, round2, wrapAngle } from '../engine/math.js';
 
-const STATIC_TYPES = new Set(['ice', 'mud', 'water', 'pit']);
+const STATIC_TYPES = new Set(['ice', 'mud', 'water', 'pit', 'scenery']);
 
 /**
  * One full-view prop: everything a client needs to draw it, rounded.
@@ -43,6 +43,7 @@ function fullProp(prop) {
     coolFrac: round2(prop.coolFrac ?? 1),
     spawnFrac: round2(prop.spawnFrac ?? 1),
     drop: prop.drop || null,
+    ...(prop.type === 'scenery' ? { model: prop.model, variant: prop.variant || 0 } : {}),
     sx: round1(prop.sx ?? prop.x),
     sy: round1(prop.sy ?? prop.y),
     sz: round1(prop.sz ?? prop.z ?? 0),
